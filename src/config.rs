@@ -146,8 +146,7 @@ fn valid_path_text(path: &Path) -> bool {
         !s.is_empty()
             && s.len() <= 4096
             && !s.chars().any(char::is_control)
-            && !s.starts_with(r"\\")
-            && !s.starts_with("//")
+            && !matches!(s.as_bytes(), [b'/' | b'\\', b'/' | b'\\', ..])
     })
 }
 
@@ -240,7 +239,15 @@ pub struct Home(PathBuf);
 
 impl Home {
     pub fn at(path: PathBuf) -> Result<Self> {
-        Ok(Self(std::path::absolute(path)?))
+        let absolute = std::path::absolute(path)?;
+        #[cfg(windows)]
+        ensure!(
+            matches!(absolute.components().next(),
+                Some(Component::Prefix(p)) if matches!(p.kind(),
+                std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_))),
+            "保存先にはローカルドライブのフォルダーを使ってください。"
+        );
+        Ok(Self(absolute))
     }
     pub fn detect(override_path: Option<PathBuf>) -> Result<Self> {
         match override_path {
@@ -400,5 +407,9 @@ pub fn roots(cfg: &Config) -> Vec<(Provider, PathBuf)> {
             result.extend(source.paths.iter().cloned().map(|path| (p, path)));
         }
     }
+    // WalkDir preserves the spelling of its root, including mixed Windows separators.
     result
+        .into_iter()
+        .map(|(p, dir)| (p, dir.components().collect()))
+        .collect()
 }

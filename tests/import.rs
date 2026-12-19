@@ -65,6 +65,32 @@ fn meta() -> String {
 }
 
 #[test]
+#[cfg(windows)]
+fn windows_separator_styles_share_one_source_and_cursor() {
+    let (_d, home, mut cfg) = setup();
+    let parent = home.root().join("codex").join("nested");
+    fs::create_dir(&parent).unwrap();
+    let log = parent.join("response.jsonl");
+    fs::write(&log, modern("r1", 13, 13)).unwrap();
+    cfg.collectors.codex.paths = vec![parent];
+    assert_eq!(scan(&home, &cfg, false).unwrap().total_tokens, 13);
+    cfg.collectors.codex.paths = vec![home.root().join("codex/nested")];
+    let again = scan(&home, &cfg, false).unwrap();
+    assert_eq!(
+        (
+            again.files,
+            again.stats.retained_files,
+            again.stats.parsed_bytes
+        ),
+        (1, 0, 0)
+    );
+    append(&log, &modern("r2", 5, 18));
+    let added = scan(&home, &cfg, false).unwrap();
+    assert_eq!((added.total_tokens, added.files), (18, 1));
+    assert_eq!(added.stats.parsed_bytes, modern("r2", 5, 18).len() as u64);
+}
+
+#[test]
 fn changing_roots_keeps_history_visible_and_moves_ownership_of_unchanged_files() {
     let (_d, home, mut cfg) = setup();
     let sub = home.root().join("codex/sub");

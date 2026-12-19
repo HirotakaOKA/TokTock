@@ -71,6 +71,22 @@ fn blocked_config_does_not_recreate_or_destroy_any_file() {
 }
 
 #[test]
+fn reject_network_roots_before_checking_for_files() {
+    let mut cfg = Config::default();
+    for dir in [
+        r"\\host\share\logs",
+        "//host/share/logs",
+        r"/\host\share\logs",
+        r"\/host\share\logs",
+    ] {
+        cfg.collectors.codex.paths = vec![dir.into()];
+        assert!(cfg.validate().is_err());
+        #[cfg(windows)]
+        assert!(Home::at(dir.into()).is_err());
+    }
+}
+
+#[test]
 fn example_matches_current_defaults() {
     let example: Config = toml::from_str(include_str!("../config/config.example.toml")).unwrap();
     assert_eq!(example, Config::default());

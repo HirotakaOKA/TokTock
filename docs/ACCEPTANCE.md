@@ -48,7 +48,6 @@
 
 - `scripts/native_logs.py` で実際の Linux 版と Wine 上の Windows 版の CLI に合成応答を書き出させた。Codex CLI は新旧2形式を残し、Claude Code は同じ応答を2行に分けた。両方のログを両方の TokTock で検査した。再起動と全件検査を経ても110と2,650の計2,760トークン。モデル名は1件がターンでの指定、1件が応答の記録で、不明は0件だった。
 - `4f12382` で作成した DB 形式3を読み取り専用で開くと、新版は変更せずに移行を促した。`scan` で形式4に移行すると、元の DB のバックアップが読めた。旧版で書き込みを試しても移行後の DB は変わらなかった。
-
 - 配布テストでは Codex と Claude Code の2ファイルに3応答を用意した。総数は2,727、キャッシュ読み取り2,041、書き込み560、推論5。時刻を固定した CLI の3期間、MCP のモデル別と24区間の合計が一致した。
 - `scripts/replay_check.py` は提供元ごとに8セッション、各30応答を作り、重複や訂正を入れる前の数値を正解とする。Linux で32通り、Windows 版を Wine で4通り試した。各480応答について、書きかけ、追記、再起動、複製、元ファイル削除、完全な再検査の各段階で内訳と合計が一致した。
 - `scripts/mcp_client.py` は日付が変わる時刻の違いを利用し、一方の「今日」だけに入る101トークンを用意する。試験時の日本時間の今日、今週、今月は19,739、237,310、293,226。UTC に変えると19,840、197,915、293,226。30トークンを追記した後は19,870、197,945、293,256だった。実行する日によって週と月が変わる。
@@ -62,6 +61,8 @@ Windows の ZIP を展開し、Python MCP SDK から同時に3つのサーバー
 同じ条件を Windows で再現するために、Python の標準ライブラリだけで動く `packaging/windows/parallel_mcp.py` も用意した。Wine 上では3接続で747回照会した。書き込みにかかる時間に応じて照会回数は変わる。読み取りごとに確定前か確定後のどちらかの値になること、内訳の合計が一致することを確認する。
 
 ## 更新と配布の試験
+
+Linux では `strace` 6.13 で通常起動、`tui --once`、`scan`、`doctor`、`summary`、`sessions`、`mcp` の7通りを調べた。既定の状態では外部コマンドの起動も、IPv4、IPv6、パケット用のソケットの作成もなかった。通常起動では最初の集計表示から32秒間待った。比較のために Python で接続先のないソケットを作ると記録された。`update check` を明示すると、試験用の `gh` に届き、模擬した失敗が利用者に伝わった。
 
 GitHub CLI の応答をローカルで再現した。Linux 版と、Wine 上の Windows 版の両方で設定画面を開き、更新の自動取得を切り替えた。初期状態では通信を始めず、有効にして保存すると検証済みの ZIP を取得し、適用前に止まった。同じ配布物を再取得せず、無効にした後は起動しても確認を始めなかった。`scan`、`doctor`、`tui --once` も更新を確認しなかった。
 
@@ -82,6 +83,7 @@ cargo test --locked
 cargo build --release --locked
 python scripts/replay_check.py target/release/toktock --seeds 32
 python scripts/terminal_check.py target/release/toktock
+python scripts/offline_check.py target/release/toktock
 python scripts/mcp_client.py target/release/toktock
 python scripts/calendar_check.py target/release/toktock
 python scripts/client_check.py target/release/toktock
@@ -90,7 +92,7 @@ python scripts/native_logs.py target/release/toktock
 
 `native_logs.py` は Linux x64 用で、`bwrap`（bubblewrap）、Python 3、Codex CLI 0.172.0-alpha.2、Claude Code 2.1.353 を使った。`--codex` と `--claude` に各 CLI 本体のパスを指定できる。起動用のスクリプトは使わず、単体で動くバイナリを指定する。外部通信を遮断できなければ終了する。両 CLI と同じ OS 向けの TokTock があれば、合成ログの検査後に MCP の登録、照会、削除も試す。
 
-Wine で再現するには、Debian 版 Wine 10 の `usr` ディレクトリ、x64 用の zlib1.dll、Windows 版の各 CLI 本体を用意する。公式 npm パッケージ `@openai/codex@0.172.0-alpha.2-win32-x64` と `@anthropic-ai/claude-code-win32-x64@2.1.353` は取得時にレジストリの SHA-512 と照合した。次の例では `WINE_USR` をそのディレクトリ、`CODEX_EXE` と `CLAUDE_EXE` を各実行ファイルのパスとする。テスト用の Wine 環境は毎回作り直す。 先に Windows 版をビルドしておく。検証に使う実行ファイルには、同じ版の ZIP を展開したものも指定できる。
+Wine で再現するには、Debian 版 Wine 10 の `usr` ディレクトリ、x64 用の zlib1.dll、Windows 版の各 CLI 本体を用意する。公式 npm パッケージ `@openai/codex@0.172.0-alpha.2-win32-x64` と `@anthropic-ai/claude-code-win32-x64@2.1.353` は取得時にレジストリの SHA-512 と照合した。次の例では `WINE_USR` をそのディレクトリ、`CODEX_EXE` と `CLAUDE_EXE` を各実行ファイルのパスとする。テスト用の Wine 環境は毎回作り直す。先に Windows 版をビルドしておく。検証に使う実行ファイルには、同じ版の ZIP を展開したものも指定できる。
 
 ```sh
 python scripts/native_logs.py target/x86_64-pc-windows-gnu/release/toktock.exe \
@@ -100,14 +102,17 @@ python scripts/native_logs.py target/release/toktock --wine-usr "$WINE_USR" \
   --also target/x86_64-pc-windows-gnu/release/toktock.exe
 ```
 
-Linux から Windows 用の検証版を作るには、Rust 1.100.1、Python 3.12、GNU binutils の `objdump` を使う。以下は専用の仮想環境を有効にしてから実行する。MSVC 版のビルドとは別に検査した。
+Linux から Windows 用の検証版を作るには、Rust 1.100.1、Python 3.12.14、zlib 1.3.2、GNU binutils 2.44 の `objdump` を使った。以下はソースを新しいフォルダーに展開し、専用の仮想環境を有効にしてから実行する。
 
 ```sh
 rustup target add x86_64-pc-windows-gnu
 uv pip install cargo-zigbuild==0.25.1 ziglang==0.15.2
-python packaging/windows/build.py --cross
+SOURCE_DATE_EPOCH=1797705558 python packaging/windows/build.py --cross
+sha256sum target/x86_64-pc-windows-gnu/release/toktock.exe
 python packaging/windows/test_publish.py --package
 ```
+
+別のフォルダーでビルドすると、実行ファイルのヘッダーにある日時だけが変わった。そこで [SOURCE_DATE_EPOCH](https://sourceware.org/binutils/docs/ld/Options.html) を、最初に検査した実行ファイルの日時（2026年12月19日 18時39分18秒 UTC）に合わせた。ソース ZIP からビルドした実行ファイルの SHA-256 は `18d287730be2ac2d959a0b2de47326da6d789f3d9ed168c915ff63da97dd8e4f`。同じ文書を含めて作り直した配布 ZIP も元のファイルと全バイトが一致した。すでにビルド済みのフォルダーでは、日時の指定を変えてもリンクし直さないことがある。
 
 Windows の開発環境では Visual Studio の C++ ビルドツール、Windows SDK、Rust の MSVC 版、Python 3.13 を使う。次のコマンドで ZIP を作り、展開後の動作と復元を試す。ZIP を使う人はこれらの開発用ツールをインストールする必要はない。
 

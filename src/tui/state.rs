@@ -59,6 +59,7 @@ pub struct App {
     pub watching: bool,
     pub update: Option<String>,
     pub area: Rect,
+    focused: bool,
     last_action: Instant,
     previous: Page,
     config_only: bool,
@@ -89,6 +90,7 @@ impl App {
             watching: false,
             update: None,
             area: Rect::default(),
+            focused: true,
             last_action: Instant::now(),
             config_only,
             cfg,
@@ -131,7 +133,8 @@ impl App {
         Effect::Query
     }
     pub fn expire(&mut self, now: Instant) -> bool {
-        if self.page != Page::Compact
+        if self.focused
+            && self.page != Page::Compact
             && self.page != Page::Settings
             && self.dates.is_none()
             && !self.pinned
@@ -145,6 +148,15 @@ impl App {
     }
     pub fn touch(&mut self) {
         self.last_action = Instant::now();
+    }
+    pub fn focus(&mut self, gained: bool) -> Effect {
+        self.focused = gained;
+        if gained {
+            self.touch();
+            Effect::Draw
+        } else {
+            Effect::None
+        }
     }
     fn date_key(&mut self, code: KeyCode) -> Effect {
         let input = self.dates.as_mut().unwrap();
@@ -349,6 +361,19 @@ mod tests {
     use super::*;
     fn key(app: &mut App, c: KeyCode) -> Effect {
         app.key(KeyEvent::new(c, KeyModifiers::NONE))
+    }
+    #[test]
+    fn losing_focus_suspends_idle_collapse_until_the_window_is_active_again() {
+        let mut a = App::new(Config::default(), false);
+        key(&mut a, KeyCode::Char('2'));
+        a.last_action = Instant::now() - Duration::from_secs(12);
+        a.focus(false);
+        assert!(!a.expire(Instant::now()));
+        a.focus(true);
+        assert!(!a.expire(Instant::now()));
+        assert_eq!(a.page, Page::Trend);
+        assert!(a.expire(Instant::now() + Duration::from_secs(12)));
+        assert_eq!(a.page, Page::Compact);
     }
     #[test]
     fn hover_respects_area_pin_settings_and_idle() {

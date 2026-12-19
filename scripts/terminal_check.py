@@ -142,7 +142,12 @@ def exercise(exe, root, record):
     assert 'タイムゾーン' in app.wait()
     app.key('\033')
     app.key('\033', 'Enter 詳細')
-    app.key('\033[O\033[I')
+    app.key('\r', '概況')
+    app.child.send('\033[O')
+    time.sleep(1.3)
+    assert '概況' in app.wait(), 'lost detail while switching window focus'
+    app.key('\033[I', '概況')
+    app.wait('Enter 詳細', timeout=2)
     app.resize(30, 8)
     narrow = app.wait('今日')
     print(narrow)

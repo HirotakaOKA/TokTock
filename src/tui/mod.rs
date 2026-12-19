@@ -250,7 +250,9 @@ pub fn run(home: Home, config_only: bool, single: bool) -> Result<()> {
         let effect = match event::read()? {
             Event::Key(key) => a.key(key),
             Event::Mouse(mouse) => a.mouse(mouse),
-            Event::Resize(..) | Event::FocusGained => {
+            Event::FocusLost => a.focus(false),
+            Event::FocusGained => a.focus(true),
+            Event::Resize(..) => {
                 a.touch();
                 Effect::Draw
             }

@@ -186,19 +186,42 @@ struct Stamp {
 }
 
 impl Stamp {
+    fn path(path: &Path) -> io::Result<Self> {
+        #[cfg(windows)]
+        {
+            Self::opened(&crate::windows::open_attributes(path)?)
+        }
+        #[cfg(not(windows))]
+        {
+            Ok(Self::from(&fs::symlink_metadata(path)?))
+        }
+    }
+
+    fn opened(file: &File) -> io::Result<Self> {
+        let metadata = file.metadata()?;
+        #[cfg(windows)]
+        {
+            Ok(Self::new(&metadata, crate::windows::file_stamp(file)?))
+        }
+        #[cfg(not(windows))]
+        {
+            Ok(Self::from(&metadata))
+        }
+    }
+
+    #[cfg(not(windows))]
     fn from(m: &Metadata) -> Self {
         #[cfg(unix)]
         let identity = {
             use std::os::unix::fs::MetadataExt;
-            format!("{}-{}", m.dev(), m.ino())
+            format!("{}-{}-{}-{}", m.dev(), m.ino(), m.ctime(), m.ctime_nsec())
         };
-        #[cfg(windows)]
-        let identity = {
-            use std::os::windows::fs::MetadataExt;
-            m.creation_time().to_string()
-        };
-        #[cfg(not(any(unix, windows)))]
+        #[cfg(not(unix))]
         let identity = String::new();
+        Self::new(m, identity)
+    }
+
+    fn new(m: &Metadata, identity: String) -> Self {
         let modified_ns = m
             .modified()
             .ok()
@@ -270,7 +293,7 @@ fn open_log(path: &Path) -> io::Result<File> {
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
-        options.custom_flags(0x00200000);
+        options.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
     }
     let file = options.open(path)?;
     let meta = file.metadata()?;
@@ -348,7 +371,7 @@ impl Scanner<'_> {
         {
             return Ok(());
         }
-        let stamp = Stamp::from(&fs::symlink_metadata(path)?);
+        let stamp = Stamp::path(path)?;
         let prev = previous(self.db, &key)?;
         if !self.verify
             && stamp.modified_ns != 0
@@ -360,7 +383,7 @@ impl Scanner<'_> {
             return Ok(());
         }
         let mut file = open_log(path)?;
-        if Stamp::from(&file.metadata()?) != stamp {
+        if Stamp::opened(&file)? != stamp {
             self.stats.unstable_files += 1;
             return Ok(());
         }
@@ -411,9 +434,7 @@ impl Scanner<'_> {
         } else {
             stream::process(&tx, source, p, stream, &mut progress, hash, false)?
         };
-        if Stamp::from(&file.metadata()?) != stamp
-            || Stamp::from(&fs::symlink_metadata(path)?) != stamp
-        {
+        if Stamp::opened(&file)? != stamp || Stamp::path(path)? != stamp {
             self.stats.unstable_files += 1;
             return Ok(());
         }

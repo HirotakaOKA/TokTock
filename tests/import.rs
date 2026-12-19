@@ -493,6 +493,70 @@ fn each_record_without_an_endpoint_covers_at_most_one_equal_legacy_increment() {
 }
 
 #[test]
+fn replacement_with_matching_length_and_timestamps_is_not_an_unchanged_log() {
+    let (_d, home, cfg) = setup();
+    let log = home.root().join("claude/entry.jsonl");
+    let other = log.with_extension("tmp");
+    fs::write(&log, claude("old", 1, true)).unwrap();
+    assert_eq!(scan(&home, &cfg, false).unwrap().total_tokens, 11);
+    let original = log.metadata().unwrap();
+    let times = fs::FileTimes::new().set_modified(original.modified().unwrap());
+    #[cfg(windows)]
+    let times = {
+        use std::os::windows::fs::FileTimesExt;
+        times.set_created(original.created().unwrap())
+    };
+    fs::write(&other, claude("new", 9, true)).unwrap();
+    OpenOptions::new()
+        .write(true)
+        .open(&other)
+        .unwrap()
+        .set_times(times)
+        .unwrap();
+    fs::rename(&other, &log).unwrap();
+    let replacement = log.metadata().unwrap();
+    assert_eq!(
+        original.modified().unwrap(),
+        replacement.modified().unwrap()
+    );
+    assert_eq!(original.len(), replacement.len());
+    let changed = scan(&home, &cfg, false).unwrap();
+    assert_eq!((changed.stats.updated_files, changed.total_tokens), (1, 19));
+    assert_eq!(get(&home, &cfg), (1, 19));
+    let same = scan(&home, &cfg, false).unwrap();
+    assert_eq!(
+        (same.stats.unchanged_files, same.stats.parsed_bytes),
+        (1, 0)
+    );
+}
+
+#[test]
+fn same_size_correction_with_restored_mtime_is_detected() {
+    let (_d, h, cfg) = setup();
+    let log = h.root().join("claude/entry.jsonl");
+    fs::write(&log, claude("a", 1, true)).unwrap();
+    let modified = log.metadata().unwrap().modified().unwrap();
+    assert_eq!(scan(&h, &cfg, false).unwrap().total_tokens, 11);
+    // Keep both writes out of the same filesystem timestamp tick on Windows.
+    #[cfg(windows)]
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    fs::write(&log, claude("a", 6, true)).unwrap();
+    OpenOptions::new()
+        .write(true)
+        .open(&log)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    assert_eq!(log.metadata().unwrap().modified().unwrap(), modified);
+    let corrected = scan(&h, &cfg, false).unwrap();
+    assert_eq!(
+        (corrected.stats.updated_files, corrected.total_tokens),
+        (1, 16)
+    );
+    assert_eq!(scan(&h, &cfg, true).unwrap().total_tokens, 16);
+}
+
+#[test]
 fn replaced_file_can_reuse_only_an_identical_committed_prefix() {
     let (_d, h, c) = setup();
     let path = h.root().join("claude/test.jsonl");

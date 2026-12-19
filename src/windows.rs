@@ -11,8 +11,58 @@ use windows_sys::Win32::{
         EqualSid, GetTokenInformation, OWNER_SECURITY_INFORMATION, SECURITY_MAX_SID_SIZE,
         TOKEN_QUERY, TOKEN_USER, TokenUser,
     },
+    Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_BASIC_INFO, FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_INFO,
+        FILE_READ_ATTRIBUTES, FileBasicInfo, FileIdInfo, GetFileInformationByHandle,
+        GetFileInformationByHandleEx,
+    },
     System::Threading::{GetCurrentProcess, OpenProcessToken},
 };
+
+pub fn open_attributes(path: &std::path::Path) -> io::Result<File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    File::options()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+}
+
+pub fn file_stamp(file: &File) -> io::Result<String> {
+    let mut hash = blake3::Hasher::new();
+    let mut wide = FILE_ID_INFO::default();
+    // SAFETY: each call borrows a live file handle and writes to a matching stack value.
+    unsafe {
+        if GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileIdInfo,
+            (&raw mut wide).cast(),
+            size_of::<FILE_ID_INFO>() as u32,
+        ) != 0
+        {
+            hash.update(&wide.VolumeSerialNumber.to_le_bytes());
+            hash.update(&wide.FileId.Identifier);
+        } else {
+            let mut info = BY_HANDLE_FILE_INFORMATION::default();
+            if GetFileInformationByHandle(file.as_raw_handle(), &mut info) == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            hash.update(&info.dwVolumeSerialNumber.to_le_bytes());
+            hash.update(&info.nFileIndexHigh.to_le_bytes());
+            hash.update(&info.nFileIndexLow.to_le_bytes());
+        }
+        let mut basic = FILE_BASIC_INFO::default();
+        if GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileBasicInfo,
+            (&raw mut basic).cast(),
+            size_of::<FILE_BASIC_INFO>() as u32,
+        ) != 0
+        {
+            hash.update(&basic.ChangeTime.to_le_bytes());
+        }
+    }
+    Ok(hash.finalize().to_hex()[..32].to_owned())
+}
 
 #[repr(C)]
 struct UserBuffer {

@@ -73,6 +73,7 @@ pub struct Totals {
     pub partial: i64,
     pub unknown: i64,
     pub unknown_model_events: i64,
+    pub turn_model_events: i64,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -130,7 +131,8 @@ pub fn totals(db: &Connection, range: Window, filter: &Filter) -> Result<Totals>
                 count(*) FILTER (WHERE quality='derived'),
                 count(*) FILTER (WHERE quality='partial'),
                 count(*) FILTER (WHERE quality='unknown'),
-                count(*) FILTER (WHERE model='unknown')
+                count(*) FILTER (WHERE model='unknown'),
+                count(*) FILTER (WHERE model_from_turn=1)
          {USAGE}"
     );
     Ok(db.prepare_cached(&sql)?.query_row(params, |r| {
@@ -147,6 +149,7 @@ pub fn totals(db: &Connection, range: Window, filter: &Filter) -> Result<Totals>
             partial: r.get(9)?,
             unknown: r.get(10)?,
             unknown_model_events: r.get(11)?,
+            turn_model_events: r.get(12)?,
         })
     })?)
 }

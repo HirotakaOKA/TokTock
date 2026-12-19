@@ -85,7 +85,7 @@ pub fn sessions(
          SUM(input_uncached),SUM(cache_read),SUM(cache_write),SUM(output),SUM(reasoning),SUM(total),COUNT(*),
          COUNT(*) FILTER(WHERE quality='confirmed'),COUNT(*) FILTER(WHERE quality='derived'),
          COUNT(*) FILTER(WHERE quality='partial'),COUNT(*) FILTER(WHERE quality='unknown'),
-         COUNT(*) FILTER(WHERE model='unknown')
+         COUNT(*) FILTER(WHERE model='unknown'),COUNT(*) FILTER(WHERE model_from_turn=1)
          FROM usage WHERE (?1 IS NULL OR session_key=?1) AND (?2 IS NULL OR provider=?2)
          AND session_key NOT IN (?4,?5)
          GROUP BY session_key,provider ORDER BY MAX(time_ms) DESC,session_key LIMIT ?3")?;
@@ -124,6 +124,7 @@ pub fn sessions(
                     partial: row.get(17)?,
                     unknown: row.get(18)?,
                     unknown_model_events: row.get(19)?,
+                    turn_model_events: row.get(20)?,
                 },
             })
         },

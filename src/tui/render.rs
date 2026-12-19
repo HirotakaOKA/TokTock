@@ -461,6 +461,13 @@ fn breakdown(a: &App, d: &Dashboard, p: Palette, w: usize) -> Vec<Text> {
         format!("{} 件   モデル不明 {} 件", t.events, t.unknown_model_events),
         p,
     ));
+    if t.turn_model_events > 0 {
+        lines.push(pair(
+            "モデル名",
+            format!("ターン指定から {} 件", t.turn_model_events),
+            p,
+        ));
+    }
     lines.push(pair(
         "品質",
         format!(
@@ -683,6 +690,11 @@ fn diagnostics(a: &App, d: &Dashboard, p: Palette, w: usize) -> Vec<Text> {
                 "{} 件   一部欠損 {} 件",
                 s.unknown_model_events, s.partial_events
             ),
+            p,
+        ),
+        pair(
+            "ターン指定のモデル",
+            format!("{} 件", s.turn_model_events),
             p,
         ),
         pair(

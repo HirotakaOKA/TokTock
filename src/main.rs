@@ -158,6 +158,12 @@ fn run() -> Result<()> {
                         "時刻不明 {} 件 ({} トークン)   モデル不明 {} 件   保留 {} ファイル",
                         r.undated_events, r.undated_tokens, r.unknown_model_events, r.pending_files
                     );
+                    if r.turn_model_events > 0 {
+                        println!(
+                            "ターンの指定をモデル名に使った応答 {} 件",
+                            r.turn_model_events
+                        );
+                    }
                     if r.stats.retained_files != 0 {
                         println!(
                             "今回見つからなかった {} ファイルは前回の記録を集計しています。",

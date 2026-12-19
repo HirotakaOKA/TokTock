@@ -278,6 +278,71 @@ fn fresh() -> Log {
 }
 
 #[test]
+fn record_without_a_model_uses_only_the_same_thread_and_explicit_turn() {
+    let mut log = fresh();
+    let mut item = record("one");
+    item["payload"].as_object_mut().unwrap().remove("model");
+    item["payload"]["turn_id"] = json!("t1");
+    let linked = log.push(CODEX, item.clone()).unwrap();
+    assert_eq!(linked.model, "gpt-old");
+    assert!(linked.model_from_turn);
+    assert_eq!(linked.quality, Quality::Derived);
+    for (field, value) in [
+        ("turn_id", json!("t2")),
+        ("turn_id", Value::Null),
+        ("thread_id", json!("child")),
+        ("thread_id", Value::Null),
+        ("model", json!("bad/model")),
+    ] {
+        let mut other = item.clone();
+        other["payload"][field] = value;
+        let event = log.push(CODEX, other).unwrap();
+        assert_eq!(event.model, "unknown", "{field}");
+        assert!(!event.model_from_turn);
+        assert_eq!(event.quality, Quality::Partial);
+    }
+    let mut explicit = item.clone();
+    explicit["payload"]["model"] = json!("gpt-response");
+    let direct = log.push(CODEX, explicit).unwrap();
+    assert_eq!(direct.model, "gpt-response");
+    assert!(!direct.model_from_turn);
+    assert_eq!(direct.quality, Quality::Confirmed);
+    log.push(
+        CODEX,
+        json!({"type":"event_msg","payload":{"type":"task_complete"}}),
+    );
+    assert_eq!(log.push(CODEX, item).unwrap().model, "unknown");
+}
+
+#[test]
+fn claude_request_metadata_and_cumulative_costs_are_not_assistant_responses() {
+    let mut log = Log::default();
+    for kind in [
+        "api-request-route",
+        "api-request-blob",
+        "api-request-shape",
+        "api-request",
+        "atis-latch",
+        "cost-state",
+    ] {
+        assert!(
+            log.push(
+                CLAUDE,
+                json!({"type":kind,"modelUsage":{"total_tokens":500},
+            "message":{"id":"not-an-assistant","usage":{"output_tokens":3}}})
+            )
+            .is_none()
+        );
+    }
+    assert_eq!(log.issues, Issues::default());
+    assert!(
+        log.push(CLAUDE, json!({"type":"new-unknown-format"}))
+            .is_none()
+    );
+    assert_eq!(log.issues.unsupported, 1);
+}
+
+#[test]
 fn legacy_counters_resume_across_restarts_and_ignore_repeated_totals() {
     let mut log = fresh();
     let first = log

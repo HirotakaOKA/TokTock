@@ -136,6 +136,12 @@ pub fn parse(
             | "attachment"
             | "file-history-snapshot"
             | "queue-operation"
+            | "api-request-route"
+            | "api-request-blob"
+            | "api-request-shape"
+            | "api-request"
+            | "atis-latch"
+            | "cost-state"
             | "last-prompt"
             | "custom-title"
             | "agent-name"
@@ -234,6 +240,7 @@ impl Cursor {
             .to_owned(),
             time_ms,
             model: model.unwrap_or_else(|| "unknown".to_owned()),
+            model_from_turn: false,
             tokens: usage.tokens,
             original_total: usage.original_total,
             quality,

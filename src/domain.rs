@@ -117,6 +117,7 @@ pub struct Event {
     pub agent: String,
     pub time_ms: Option<i64>,
     pub model: String,
+    pub model_from_turn: bool,
     pub tokens: Tokens,
     pub original_total: Option<i64>,
     pub quality: Quality,

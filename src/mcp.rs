@@ -347,6 +347,7 @@ fn execute(home: &Home, kind: Kind, args: JsonObject, now: Timestamp) -> Answer<
             "pending_files": status.pending_files, "retained_files": status.stats.retained_files,
             "excluded_tokens": status.issues.excluded_tokens, "unallocated_tokens": status.unallocated_tokens,
             "ambiguous_records": status.ambiguous_records, "unknown_model_events": status.unknown_model_events,
+            "turn_model_events": status.turn_model_events,
             "unknown_session_events": status.unknown_session_events
         },
         "last_scan_utc": status.last_scan_utc,

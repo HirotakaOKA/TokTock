@@ -114,7 +114,7 @@ fn usage() -> Connection {
             time_ms INTEGER, provider TEXT, model TEXT, session_key TEXT, quality TEXT,
             input_uncached INTEGER, cache_read INTEGER, cache_write INTEGER,
             output INTEGER, reasoning INTEGER, total INTEGER);
-         CREATE VIEW usage AS SELECT * FROM events;",
+         CREATE VIEW usage AS SELECT *, 0 AS model_from_turn FROM events;",
     )
     .unwrap();
     db

@@ -18,7 +18,7 @@ use std::{
 };
 use walkdir::WalkDir;
 
-const PARSER: i64 = 4;
+const PARSER: i64 = 5;
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -67,6 +67,7 @@ pub struct Status {
     pub undated_events: u64,
     pub undated_tokens: i64,
     pub unknown_model_events: u64,
+    pub turn_model_events: u64,
     pub unknown_session_events: u64,
     pub partial_events: u64,
     pub derived_events: u64,
@@ -153,11 +154,12 @@ pub fn status(db: &Connection) -> Result<Status> {
     db.query_row("SELECT COUNT(*),COALESCE(SUM(total),0),COUNT(*) FILTER (WHERE time_ms IS NULL),
         COALESCE(SUM(total) FILTER (WHERE time_ms IS NULL),0),COUNT(*) FILTER (WHERE model='unknown'),
         COUNT(*) FILTER (WHERE quality='partial'),COUNT(*) FILTER (WHERE quality='derived'),
-        COUNT(*) FILTER (WHERE quality='unknown'), COUNT(*) FILTER (WHERE session_key IN (?1,?2))
+        COUNT(*) FILTER (WHERE quality='unknown'), COUNT(*) FILTER (WHERE session_key IN (?1,?2)),
+        COUNT(*) FILTER (WHERE model_from_turn=1)
         FROM usage",[Provider::Codex.unknown_session(), Provider::ClaudeCode.unknown_session()],|r|{
         s.events=r.get(0)?;s.total_tokens=r.get(1)?;s.undated_events=r.get(2)?;s.undated_tokens=r.get(3)?;
         s.unknown_model_events=r.get(4)?;s.partial_events=r.get(5)?;s.derived_events=r.get(6)?;s.unknown_events=r.get(7)?;
-        s.unknown_session_events=r.get(8)?;
+        s.unknown_session_events=r.get(8)?;s.turn_model_events=r.get(9)?;
         Ok(())
     })?;
     db.query_row("SELECT COUNT(*) FILTER (WHERE chosen=0 OR covered=1),COUNT(*) FILTER (WHERE chosen=1 AND covered=2),

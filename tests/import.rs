@@ -65,6 +65,49 @@ fn meta() -> String {
 }
 
 #[test]
+fn turn_model_provenance_survives_resume_but_loses_to_response_metadata() {
+    use toktock::{aggregate::Filter, report};
+    let (_dir, home, cfg) = setup();
+    let path = home.root().join("codex/turn.jsonl");
+    let copy = home.root().join("codex/copy.jsonl");
+    let context = json!({"type":"turn_context","payload":{"turn_id":"first","model":"gpt-turn"}});
+    fs::write(&path, format!("{}{context}\n", meta())).unwrap();
+    assert_eq!(scan(&home, &cfg, false).unwrap().events, 0);
+    let mut record: serde_json::Value = serde_json::from_str(&modern("r", 13, 13)).unwrap();
+    record["payload"]["turn_id"] = json!("first");
+    record["payload"]["model"] = json!(null);
+    let linked = format!("{record}\n");
+    append(&path, &linked);
+    let check = |model: &str, contextual: i64| {
+        let status = scan(&home, &cfg, false).unwrap();
+        assert_eq!((status.events, status.total_tokens), (1, 13));
+        assert_eq!(status.turn_model_events, contextual as u64);
+        assert_eq!(status.unknown_model_events, 0);
+        let db = db::reader(&home.database(&cfg).unwrap()).unwrap();
+        let now = "2026-02-01T11:01:00Z".parse().unwrap();
+        let summary = report::summary(&db, &cfg, now, &Filter::default()).unwrap();
+        assert_eq!(summary.week_by_model[0].name, model);
+        assert_eq!(summary.today.turn_model_events, contextual);
+        assert_eq!(summary.today.derived, contextual);
+        assert_eq!(
+            report::sessions(&db, None, None, 10).unwrap()[0].totals,
+            summary.today
+        );
+    };
+    check("gpt-turn", 1);
+    fs::write(&copy, modern("r", 13, 13)).unwrap();
+    check("gpt-test", 0);
+    fs::remove_file(&copy).unwrap();
+    check("gpt-turn", 1);
+    append(&path, &modern("r", 13, 13));
+    append(&path, &linked);
+    check("gpt-test", 0);
+    record["timestamp"] = json!("2026-02-01T11:00:03Z");
+    append(&path, &format!("{record}\n"));
+    check("gpt-turn", 1);
+}
+
+#[test]
 #[cfg(windows)]
 fn windows_separator_styles_share_one_source_and_cursor() {
     let (_d, home, mut cfg) = setup();

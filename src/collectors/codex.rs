@@ -49,6 +49,25 @@ struct Subagent<'a> {
     thread_spawn: Field<'a>,
 }
 
+fn usage_model(raw: Field<'_>, cursor: &Cursor, linked: bool) -> (Option<String>, bool) {
+    if raw.is_none()
+        && linked
+        && let Some(name) = &cursor.model
+        && name != "unknown"
+    {
+        return (Some(name.clone()), true);
+    }
+    (model(raw), false)
+}
+
+fn attribute(mut event: Event, from_turn: bool) -> Event {
+    event.model_from_turn = from_turn;
+    if from_turn && event.quality == Quality::Confirmed {
+        event.quality = Quality::Derived;
+    }
+    event
+}
+
 pub(super) fn parse(
     line: Line<'_>,
     time_ms: Option<i64>,
@@ -109,6 +128,11 @@ pub(super) fn parse(
         "token_usage_record" => {
             let usage = Usage::read(CODEX, p.usage, issues)?;
             let session = key(CODEX, "session", p.thread_id.or(p.session_id));
+            let same_turn = session.is_some()
+                && session == cursor.session
+                && turn.is_some()
+                && turn == cursor.turn;
+            let (model, from_turn) = usage_model(p.model, cursor, same_turn);
             if cursor.session.is_none() {
                 cursor.session.clone_from(&session);
             }
@@ -122,7 +146,7 @@ pub(super) fn parse(
             } else {
                 &*cursor
             };
-            let mut event = context.event(Kind::Record, time_ms, model(p.model), usage);
+            let mut event = context.event(Kind::Record, time_ms, model, usage);
             if p.thread_token_usage.is_some() {
                 let total = Usage::counter(p.thread_token_usage, issues);
                 if let Some(v) = total.filter(|v| v.tokens.total() >= usage.tokens.total()) {
@@ -138,7 +162,7 @@ pub(super) fn parse(
                 event.quality = Quality::Partial;
                 fingerprint(&event, turn.as_deref())
             });
-            return Some(event);
+            return Some(attribute(event, from_turn));
         }
         "event_msg" => match string(p.kind).as_deref() {
             Some("token_count") => {
@@ -146,14 +170,10 @@ pub(super) fn parse(
                     issues.missing_usage += 1;
                     return None;
                 };
-                let model = model(p.model).or_else(|| {
-                    if turn.is_none() || turn == cursor.turn {
-                        cursor.model.clone()
-                    } else {
-                        None
-                    }
-                });
-                return snapshot(cursor, info, time_ms, model, issues);
+                let (model, from_turn) =
+                    usage_model(p.model, cursor, turn.is_none() || turn == cursor.turn);
+                return snapshot(cursor, info, time_ms, model, issues)
+                    .map(|event| attribute(event, from_turn));
             }
             Some(
                 "task_complete" | "turn_complete" | "turn_aborted" | "turn_started"

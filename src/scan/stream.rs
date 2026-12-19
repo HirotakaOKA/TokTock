@@ -103,7 +103,8 @@ fn save(stmt: &mut rusqlite::Statement<'_>, source: i64, ordinal: u64, e: &Event
         e.epoch,
         e.endpoint,
         revision.as_str(),
-        e.request_key
+        e.request_key,
+        e.model_from_turn
     ])?;
     Ok(())
 }

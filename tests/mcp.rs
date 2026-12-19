@@ -146,6 +146,7 @@ impl Client {
                 "excluded_tokens",
                 "unallocated_tokens",
                 "ambiguous_records",
+                "turn_model_events",
                 "unknown_session_events",
             ] {
                 assert!(body["data_quality"][field].is_number(), "{field}");

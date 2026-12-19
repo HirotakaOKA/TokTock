@@ -337,7 +337,7 @@ fn spark(buckets: &[Bucket], width: usize, p: Palette, selected: Option<usize>) 
         parts.push(Span::styled(
             symbols,
             if chosen {
-                p.selected
+                p.accent.add_modifier(Modifier::UNDERLINED)
             } else if index == 0 {
                 p.muted
             } else {
@@ -1044,4 +1044,45 @@ pub fn draw(frame: &mut Frame, a: &mut App) {
         a.scroll.min(lines.len().saturating_sub(height))
     };
     frame.render_widget(Paragraph::new(lines).scroll((a.scroll as u16, 0)), area);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Ui;
+    use ratatui::{buffer::Buffer, widgets::Widget};
+
+    #[test]
+    fn selecting_a_trend_bar_keeps_its_height_and_background() {
+        let buckets = [0, 1, 8].map(|total| Bucket {
+            start: Timestamp::UNIX_EPOCH,
+            end: Timestamp::UNIX_EPOCH,
+            total,
+            events: total,
+        });
+        for (theme, border) in [("dark", "rounded"), ("light", "rounded"), ("mono", "ascii")] {
+            let p = Palette::new(&Ui {
+                theme: theme.into(),
+                border: border.into(),
+                color: "truecolor".into(),
+                ..Ui::default()
+            });
+            let draw = |selected| {
+                let area = Rect::new(0, 0, 3, 1);
+                let mut row = Buffer::empty(area);
+                spark(&buckets, 3, p, selected).render(area, &mut row);
+                row
+            };
+            let plain = draw(None);
+            for i in 0..buckets.len() {
+                let marked = draw(Some(i));
+                let pos = (i as u16, 0);
+                let bar = &marked[pos];
+                assert_eq!(bar.symbol(), plain[pos].symbol());
+                assert_eq!(bar.bg, plain[pos].bg);
+                assert!(!bar.modifier.contains(Modifier::REVERSED));
+                assert_ne!(bar.style(), plain[pos].style());
+            }
+        }
+    }
 }

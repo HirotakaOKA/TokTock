@@ -1,4 +1,5 @@
 """Run the binary in a POSIX PTY. Use synthetic data and record output only."""
+
 import argparse
 import datetime as dt
 import json
@@ -13,27 +14,73 @@ import pyte
 
 
 def fixture(root):
-    codex = root / 'cx' / 'sessions'
-    claude = root / 'cc' / 'projects' / 'demo'
+    codex = root / "cx" / "sessions"
+    claude = root / "cc" / "projects" / "demo"
     codex.mkdir(parents=True)
     claude.mkdir(parents=True)
-    env = dict(os.environ, CODEX_HOME=str(codex.parent), CLAUDE_CONFIG_DIR=str(claude.parents[1]),
-               TERM='xterm-256color', COLORTERM='truecolor')
-    env.pop('NO_COLOR', None)
+    env = dict(
+        os.environ,
+        CODEX_HOME=str(codex.parent),
+        CLAUDE_CONFIG_DIR=str(claude.parents[1]),
+        TERM="xterm-256color",
+        COLORTERM="truecolor",
+    )
+    env.pop("NO_COLOR", None)
     now = dt.datetime.now(dt.timezone.utc)
-    with (codex / 'demo.jsonl').open('w') as a, (claude / 'demo.jsonl').open('w') as b:
-        for i, count in enumerate([10920, 43800, 18800, 27200, 10800, 4400, 23400, 2890, 7450, 6100, 2800, 8200]):
+    with (codex / "demo.jsonl").open("w") as a, (claude / "demo.jsonl").open("w") as b:
+        for i, count in enumerate(
+            [10920, 43800, 18800, 27200, 10800, 4400, 23400, 2890, 7450, 6100, 2800, 8200]
+        ):
             date = (now - dt.timedelta(days=i)).isoformat()
-            print(json.dumps(dict(type='token_usage_record', timestamp=date, payload=dict(
-                thread_id='alpha', session_id='alpha', turn_id=f't{i}', root_turn_id=f't{i}',
-                response_id=f'r{i}', model='demo-large', usage=dict(input_tokens=count,
-                cached_input_tokens=count // 2, output_tokens=count // 5, reasoning_output_tokens=60,
-                total_tokens=count + count // 5)))), file=a)
-            for j, model in enumerate(['demo-fast', 'demo-small'], 1):
-                print(json.dumps(dict(type='assistant', timestamp=date, sessionId='bravo', isSidechain=False,
-                    requestId=f'req{i}-{j}', message=dict(id=f'msg{i}-{j}', model=model, role='assistant',
-                    stop_reason='end_turn', usage=dict(input_tokens=count // (4*j), cache_read_input_tokens=900,
-                    cache_creation_input_tokens=140, output_tokens=230)))), file=b)
+            print(
+                json.dumps(
+                    dict(
+                        type="token_usage_record",
+                        timestamp=date,
+                        payload=dict(
+                            thread_id="alpha",
+                            session_id="alpha",
+                            turn_id=f"t{i}",
+                            root_turn_id=f"t{i}",
+                            response_id=f"r{i}",
+                            model="demo-large",
+                            usage=dict(
+                                input_tokens=count,
+                                cached_input_tokens=count // 2,
+                                output_tokens=count // 5,
+                                reasoning_output_tokens=60,
+                                total_tokens=count + count // 5,
+                            ),
+                        ),
+                    )
+                ),
+                file=a,
+            )
+            for j, model in enumerate(["demo-fast", "demo-small"], 1):
+                print(
+                    json.dumps(
+                        dict(
+                            type="assistant",
+                            timestamp=date,
+                            sessionId="bravo",
+                            isSidechain=False,
+                            requestId=f"req{i}-{j}",
+                            message=dict(
+                                id=f"msg{i}-{j}",
+                                model=model,
+                                role="assistant",
+                                stop_reason="end_turn",
+                                usage=dict(
+                                    input_tokens=count // (4 * j),
+                                    cache_read_input_tokens=900,
+                                    cache_creation_input_tokens=140,
+                                    output_tokens=230,
+                                ),
+                            ),
+                        )
+                    ),
+                    file=b,
+                )
     return env
 
 
@@ -43,10 +90,23 @@ class Console:
         self.recording = recording
         self.screen = pyte.Screen(width, height)
         self.stream = pyte.Stream(self.screen)
-        self.header = dict(version=2, width=width, height=height, title="TokTock / synthetic usage", env={"TERM": env['TERM']})
+        self.header = dict(
+            version=2,
+            width=width,
+            height=height,
+            title="TokTock / synthetic usage",
+            env={"TERM": env["TERM"]},
+        )
         self.began = time.monotonic()
-        self.child = pexpect.spawn(str(exe), ['--home', str(root), *args], cwd=str(root), env=env,
-                                   encoding='utf-8', dimensions=(height, width), timeout=4)
+        self.child = pexpect.spawn(
+            str(exe),
+            ["--home", str(root), *args],
+            cwd=str(root),
+            env=env,
+            encoding="utf-8",
+            dimensions=(height, width),
+            timeout=4,
+        )
         self.child.delaybeforesend = None
 
     def resize(self, width, height):
@@ -55,8 +115,10 @@ class Console:
 
     def contents(self):
         # pyte 0.8.2 keeps trailing wide-character cells as empty strings after a redraw.
-        return '\n'.join(''.join(self.screen.buffer[y][x].data for x in range(self.screen.columns)).rstrip()
-                         for y in range(self.screen.lines)).strip()
+        return "\n".join(
+            "".join(self.screen.buffer[y][x].data for x in range(self.screen.columns)).rstrip()
+            for y in range(self.screen.lines)
+        ).strip()
 
     def wait(self, want=None, timeout=3, stable=0.055):
         end = time.monotonic() + timeout
@@ -64,7 +126,7 @@ class Console:
             try:
                 text = self.child.read_nonblocking(size=65536, timeout=stable)
                 self.stream.feed(text)
-                self.events.append([round(time.monotonic()-self.began, 4), 'o', text])
+                self.events.append([round(time.monotonic() - self.began, 4), "o", text])
             except pexpect.TIMEOUT:
                 if want is None or want in self.contents():
                     return self.contents()
@@ -79,16 +141,18 @@ class Console:
         return self.wait(want)
 
     def close(self):
-        self.child.send('q')
+        self.child.send("q")
         self.child.expect(pexpect.EOF)
         self.child.close()
         assert self.child.exitstatus == 0
         if self.recording:
             if self.child.before:
-                self.events.append([round(time.monotonic()-self.began, 4), 'o', self.child.before])
-            data = ''.join(json.dumps(e, ensure_ascii=False) + '\n' for e in [self.header, *self.events])
-            assert all(v not in data for v in ('/workspace/', '/home/', '/tmp/', 'Users\\', 'TOKEN=', 'PRIVATE KEY'))
-            self.recording.write_text(data, encoding='utf-8')
+                self.events.append([round(time.monotonic() - self.began, 4), "o", self.child.before])
+            data = "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in [self.header, *self.events])
+            assert all(
+                v not in data for v in ("/workspace/", "/home/", "/tmp/", "Users\\", "TOKEN=", "PRIVATE KEY")
+            )
+            self.recording.write_text(data, encoding="utf-8")
 
 
 def exercise(exe, root, record):
@@ -96,86 +160,101 @@ def exercise(exe, root, record):
     app = Console(exe, root, env, recording=record)
     start = app.wait("demo-large")
     print(start)
-    assert all(s in start for s in ('今日', '今週', '今月', 'Other', 'Enter'))
-    assert '概況' not in app.key('\033[<35;5;10M')
-    print(app.key('\033[<35;5;2M', '概況'))
-    app.key(' ', '固定中')
-    print(app.key('2', '日別'))
-    app.key('[', '時間別')
-    app.key(']', '7日間')
-    app.key('3', '今週のモデル')
-    app.key('b', '今週の提供元')
-    app.key('b', '今週の親子別')
-    app.key('b', '今週のプロジェクト')
-    app.key('b', '今週のモデル')
-    app.key('p', 'Codex')
-    app.key('0', 'すべて')
-    app.key('d', '収集状態')
-    app.key('?', 'キー操作')
-    app.key('4', 'タイムゾーン')
-    app.key('\033', 'キー操作')
-    app.key('\033', 'Enter 詳細')
+    assert all(s in start for s in ("今日", "今週", "今月", "Other", "Enter"))
+    assert "概況" not in app.key("\033[<35;5;10M")
+    print(app.key("\033[<35;5;2M", "概況"))
+    app.key(" ", "固定中")
+    print(app.key("2", "日別"))
+
+    def trend_bars():
+        for row in app.screen.buffer.values():
+            cells = [row[x] for x in range(app.screen.columns) if row[x].data in tuple("▁▂▃▄▅▆▇█")]
+            if len(cells) >= 7 and any(c.data != "█" for c in cells):
+                assert len({c.bg for c in cells}) == 1 and not any(c.reverse for c in cells)
+                return [c.data for c in cells], [c.fg for c in cells]
+        raise AssertionError("seven daily bars not found")
+
+    bars, colors = trend_bars()
+    app.key("\033[A", "日別")
+    previous, selection = trend_bars()
+    assert bars == previous and colors != selection
+    app.key("\033[B", "日別")
+    assert trend_bars() == (bars, colors)
+    app.key("[", "時間別")
+    app.key("]", "7日間")
+    app.key("3", "今週のモデル")
+    app.key("b", "今週の提供元")
+    app.key("b", "今週の親子別")
+    app.key("b", "今週のプロジェクト")
+    app.key("b", "今週のモデル")
+    app.key("p", "Codex")
+    app.key("0", "すべて")
+    app.key("d", "収集状態")
+    app.key("?", "キー操作")
+    app.key("4", "タイムゾーン")
+    app.key("\033", "キー操作")
+    app.key("\033", "Enter 詳細")
     app.close()
     print("PASS  default start, hover, pin, history, group, filters, diagnostics, help, settings")
 
-    app = Console(exe, root, env, args=['config'])
-    app.wait('タイムゾーン')
-    app.key('\r\x15Oops\r', '不明なタイムゾーン')
-    app.key('\x15UTC\r', 'UTC')
-    app.key('\t' * 8 + '\r\x151\r')
-    app.child.send('s')
+    app = Console(exe, root, env, args=["config"])
+    app.wait("タイムゾーン")
+    app.key("\r\x15Oops\r", "不明なタイムゾーン")
+    app.key("\x15UTC\r", "UTC")
+    app.key("\t" * 8 + "\r\x151\r")
+    app.child.send("s")
     app.child.expect(pexpect.EOF)
     app.child.close()
     assert app.child.exitstatus == 0
-    cfg = tomllib.loads((root / 'config/config.toml').read_text(encoding='utf-8'))
-    assert cfg['general']['timezone'] == 'UTC' and cfg['ui']['compact_after_seconds'] == 1
+    cfg = tomllib.loads((root / "config/config.toml").read_text(encoding="utf-8"))
+    assert cfg["general"]["timezone"] == "UTC" and cfg["ui"]["compact_after_seconds"] == 1
     app = Console(exe, root, env)
     app.wait("demo-large")
-    app.key('\033[<35;3;2M', 'UTC')
-    app.wait('Enter 詳細', timeout=2)
-    app.key(' ', '固定中')
+    app.key("\033[<35;3;2M", "UTC")
+    app.wait("Enter 詳細", timeout=2)
+    app.key(" ", "固定中")
     time.sleep(1.3)
-    assert '固定中' in app.wait()
-    app.key('\033', 'Enter 詳細')
-    app.key('4\r', 'Enter 確定')
+    assert "固定中" in app.wait()
+    app.key("\033", "Enter 詳細")
+    app.key("4\r", "Enter 確定")
     time.sleep(1.3)
-    assert 'タイムゾーン' in app.wait()
-    app.key('\033')
-    app.key('\033', 'Enter 詳細')
-    app.key('\r', '概況')
-    app.child.send('\033[O')
+    assert "タイムゾーン" in app.wait()
+    app.key("\033")
+    app.key("\033", "Enter 詳細")
+    app.key("\r", "概況")
+    app.child.send("\033[O")
     time.sleep(1.3)
-    assert '概況' in app.wait(), 'lost detail while switching window focus'
-    app.key('\033[I', '概況')
-    app.wait('Enter 詳細', timeout=2)
+    assert "概況" in app.wait(), "lost detail while switching window focus"
+    app.key("\033[I", "概況")
+    app.wait("Enter 詳細", timeout=2)
     app.resize(30, 8)
-    narrow = app.wait('今日')
+    narrow = app.wait("今日")
     print(narrow)
-    assert all(s in narrow for s in ('今日', '今週', '今月', '%'))
+    assert all(s in narrow for s in ("今日", "今週", "今月", "%"))
     app.resize(84, 24)
     app.wait("demo-large")
-    app.key('c', 'YYYY-MM-DD')
-    app.key('2024-02-28..2024-03-01\r', '2024/02/28')
-    app.key('\033', 'Enter 詳細')
-    app.key('4' + '\t'*7 + '\r' + 's', '保存しました')
+    app.key("c", "YYYY-MM-DD")
+    app.key("2024-02-28..2024-03-01\r", "2024/02/28")
+    app.key("\033", "Enter 詳細")
+    app.key("4" + "\t" * 7 + "\r" + "s", "保存しました")
     app.close()
-    cfg = tomllib.loads((root / 'config/config.toml').read_text(encoding='utf-8'))
-    assert not cfg['ui']['hover_expand']
+    cfg = tomllib.loads((root / "config/config.toml").read_text(encoding="utf-8"))
+    assert not cfg["ui"]["hover_expand"]
 
-    app = Console(exe, root, dict(env, TERM='dumb', NO_COLOR='1'), args=['tui'])
-    assert '+ TokTock ' in app.wait("demo-large")
-    assert '概況' not in app.key('\033[<35;3;2M')
-    app.key('\r', '概況')
-    app.key('r')
-    app.key('R')
+    app = Console(exe, root, dict(env, TERM="dumb", NO_COLOR="1"), args=["tui"])
+    assert "+ TokTock " in app.wait("demo-large")
+    assert "概況" not in app.key("\033[<35;3;2M")
+    app.key("\r", "概況")
+    app.key("r")
+    app.key("R")
     app.close()
     print("PASS  save, restart, timezone, idle, edit, focus, resize, dates, keyboard-only, ASCII")
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument('exe', type=pathlib.Path)
-    parser.add_argument('--record', type=pathlib.Path)
+    parser.add_argument("exe", type=pathlib.Path)
+    parser.add_argument("--record", type=pathlib.Path)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         exercise(args.exe.resolve(), pathlib.Path(tmp), args.record)

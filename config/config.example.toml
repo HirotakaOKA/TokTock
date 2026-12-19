@@ -1,0 +1,36 @@
+[general]
+timezone = "Asia/Tokyo"
+refresh_interval_seconds = 15
+
+[collectors.codex]
+enabled = true
+paths = []
+
+[collectors.claude_code]
+enabled = true
+paths = []
+
+[ui]
+theme = "dark"
+start_view = "compact"
+hover_expand = true
+compact_after_seconds = 8
+show_metrics = ["today", "week", "month", "model_share"]
+max_models = 5
+share_by = "model"
+provider = "all"
+range = "7d"
+granularity = "auto"
+units = "auto"
+border = "rounded"
+color = "auto"
+
+[storage]
+path = "data/usage.sqlite3"
+diagnostic_log = false
+
+[mcp]
+hide_models = false
+
+[update]
+auto_download = false

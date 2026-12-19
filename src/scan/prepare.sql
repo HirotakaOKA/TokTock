@@ -1,5 +1,7 @@
 CREATE TEMP TABLE dirty (event_key TEXT PRIMARY KEY) WITHOUT ROWID;
 CREATE TEMP TABLE affected (session_key TEXT PRIMARY KEY) WITHOUT ROWID;
+CREATE TEMP TABLE changed_requests (request_key TEXT PRIMARY KEY) WITHOUT ROWID;
+CREATE TEMP TABLE merged (pending INTEGER PRIMARY KEY, identified INTEGER, alternatives INTEGER, prefer_pending INTEGER);
 CREATE TEMP TABLE seen (path_key TEXT PRIMARY KEY) WITHOUT ROWID;
 CREATE TEMP TABLE refreshed (root_key TEXT PRIMARY KEY) WITHOUT ROWID;
 
@@ -10,10 +12,19 @@ END;
 CREATE TEMP TRIGGER replaced AFTER UPDATE OF ordinal ON main.records
 BEGIN
   INSERT INTO dirty VALUES (NEW.event_key) ON CONFLICT DO NOTHING;
+  INSERT INTO changed_requests SELECT OLD.request_key WHERE OLD.request_key IS NOT NULL ON CONFLICT DO NOTHING;
   INSERT INTO affected SELECT OLD.session_key WHERE OLD.provider='codex' ON CONFLICT DO NOTHING;
 END;
 CREATE TEMP TRIGGER removed BEFORE DELETE ON main.records
 BEGIN
   INSERT INTO dirty VALUES (OLD.event_key) ON CONFLICT DO NOTHING;
+  INSERT INTO changed_requests SELECT OLD.request_key WHERE OLD.request_key IS NOT NULL ON CONFLICT DO NOTHING;
   INSERT INTO affected SELECT OLD.session_key WHERE OLD.provider='codex' ON CONFLICT DO NOTHING;
 END;
+
+CREATE TEMP TABLE unmatched (
+  id INTEGER PRIMARY KEY, session_key TEXT, source_id INTEGER,
+  epoch INTEGER,total INTEGER,output INTEGER,time_ms INTEGER,endpoint INTEGER
+);
+CREATE INDEX pool ON unmatched(session_key,epoch,total,output,time_ms);
+CREATE TEMP TABLE uncertain(id INTEGER PRIMARY KEY);

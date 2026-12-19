@@ -107,6 +107,7 @@ pub struct Event {
     pub provider: Provider,
     pub session_key: String,
     pub event_key: String,
+    pub request_key: Option<String>,
     pub parent_key: Option<String>,
     pub project_key: Option<String>,
     pub agent: String,

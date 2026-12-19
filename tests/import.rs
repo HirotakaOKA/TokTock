@@ -275,3 +275,79 @@ fn failed_write_rolls_back_offset_and_all_new_rows() {
     assert_eq!(s.stats.parsed_bytes, extra.len() as u64);
     assert_eq!(get(&h, &c), (2, 23));
 }
+
+fn request_only(out: i64, finalized: bool) -> String {
+    let mut data: serde_json::Value =
+        serde_json::from_str(&claude("unused", out, finalized)).unwrap();
+    data["message"].as_object_mut().unwrap().remove("id");
+    data.to_string() + "\n"
+}
+
+#[test]
+fn request_id_connects_claude_revisions_with_and_without_message_id() {
+    let (_d, h, c) = setup();
+    let p = h.root().join("claude/partial.jsonl");
+    let q = h.root().join("claude/final.jsonl");
+    fs::write(&p, request_only(230, false)).unwrap();
+    scan(&h, &c, false).unwrap();
+    assert_eq!(get(&h, &c), (1, 240));
+    fs::write(&q, claude("r", 4, true)).unwrap();
+    for verify in [false, true, false] {
+        scan(&h, &c, verify).unwrap();
+        assert_eq!(get(&h, &c), (1, 14));
+    }
+    fs::remove_file(&q).unwrap();
+    scan(&h, &c, false).unwrap();
+    assert_eq!(get(&h, &c), (1, 240));
+    fs::write(&p, claude("r", 230, false) + &request_only(2, true)).unwrap();
+    scan(&h, &c, false).unwrap();
+    assert_eq!(get(&h, &c), (1, 12));
+    fs::write(&p, claude("r", 230, false)).unwrap();
+    scan(&h, &c, false).unwrap();
+    assert_eq!(get(&h, &c), (1, 240));
+}
+
+#[test]
+fn request_id_alone_cannot_replace_two_distinct_message_ids() {
+    let (_d, h, c) = setup();
+    let p = h.root().join("claude/messages.jsonl");
+    fs::write(
+        &p,
+        claude("r", 20, true) + &claude("r2", 30, true) + &request_only(45, true),
+    )
+    .unwrap();
+    let result = scan(&h, &c, false).unwrap();
+    assert_eq!(get(&h, &c), (2, 70));
+    assert_eq!(
+        (result.ambiguous_records, result.unallocated_tokens),
+        (1, 55)
+    );
+}
+
+fn without_endpoint(id: &str) -> String {
+    let mut data: serde_json::Value = serde_json::from_str(&modern(id, 7, 7)).unwrap();
+    data["payload"]
+        .as_object_mut()
+        .unwrap()
+        .remove("thread_token_usage");
+    data.to_string() + "\n"
+}
+
+#[test]
+fn each_record_without_an_endpoint_covers_at_most_one_equal_legacy_increment() {
+    let (_d, h, c) = setup();
+    let p = h.root().join("codex/records.jsonl");
+    fs::write(
+        &p,
+        meta() + &snap(7, 7) + &snap(14, 7) + &without_endpoint("r1"),
+    )
+    .unwrap();
+    scan(&h, &c, false).unwrap();
+    assert_eq!(get(&h, &c), (2, 14));
+    append(&p, &without_endpoint("r2"));
+    scan(&h, &c, false).unwrap();
+    assert_eq!(get(&h, &c), (2, 14));
+    append(&p, &without_endpoint("r3"));
+    scan(&h, &c, false).unwrap();
+    assert_eq!(get(&h, &c), (3, 21));
+}

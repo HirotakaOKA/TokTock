@@ -18,7 +18,7 @@ use std::{
 };
 use walkdir::WalkDir;
 
-const PARSER: i64 = 1;
+const PARSER: i64 = 2;
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -281,6 +281,49 @@ fn open_log(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
+fn reconcile(tx: &Connection) -> Result<()> {
+    tx.execute_batch(include_str!("reconcile.sql"))?;
+    if tx.query_row("SELECT EXISTS(SELECT 1 FROM unmatched)", [], |r| {
+        r.get::<_, bool>(0)
+    })? {
+        let unknown = crate::domain::digest(&[Provider::Codex.name(), "unknown"]);
+        let mut legacy=tx.prepare_cached(
+            "SELECT id,session_key,source_id,epoch,total,output,time_ms,endpoint FROM records
+             WHERE session_key IN affected AND kind IN ('increment','snapshot') AND chosen=1 AND covered=0
+             ORDER BY time_ms IS NULL,time_ms,ordinal,event_key")?;
+        let mut matches = tx.prepare_cached(
+            "DELETE FROM unmatched WHERE id=(
+             SELECT id FROM unmatched WHERE session_key=?1 AND epoch=?2 AND total=?3 AND output=?4
+               AND (endpoint IS NULL OR ?5 IS NULL)
+               AND (time_ms BETWEEN ?6-5000 AND ?6+5000 OR time_ms IS NULL OR ?6 IS NULL)
+               AND (session_key<>?7 OR source_id=?8)
+             ORDER BY time_ms IS NULL, ABS(time_ms-?6),time_ms,id LIMIT 1)",
+        )?;
+        let mut hold = tx.prepare_cached("INSERT INTO uncertain VALUES (?)")?;
+        let mut rows = legacy.query([])?;
+        while let Some(r) = rows.next()? {
+            if matches.execute(params![
+                r.get_ref(1)?,
+                r.get_ref(3)?,
+                r.get_ref(4)?,
+                r.get_ref(5)?,
+                r.get_ref(7)?,
+                r.get_ref(6)?,
+                unknown,
+                r.get_ref(2)?
+            ])? == 1
+            {
+                hold.execute([r.get_ref(0)?])?;
+            }
+        }
+    }
+    tx.execute_batch(
+        "UPDATE records SET covered=2 WHERE id IN uncertain;
+        DELETE FROM uncertain; DELETE FROM unmatched; DELETE FROM affected;",
+    )?;
+    Ok(())
+}
+
 struct Scanner<'a> {
     db: &'a mut Connection,
     stats: Stats,
@@ -377,7 +420,7 @@ impl Scanner<'_> {
         tx.execute("UPDATE sources SET root_key=?,identity=?,bytes=?,modified_ns=?,committed=?,prefix=?,cursor=?,issues=?,pending=?,lines=?,parser=? WHERE id=?",
             params![root_key,stamp.identity,stamp.bytes,stamp.modified_ns,progress.committed,progress.prefix,
                 serde_json::to_string(&progress.cursor)?,serde_json::to_string(&progress.issues)?,progress.pending,progress.lines,PARSER,source])?;
-        tx.execute_batch(include_str!("reconcile.sql"))?;
+        reconcile(&tx)?;
         tx.commit()?;
         self.stats.parsed_bytes += parsed;
         self.stats.updated_files += 1;
@@ -469,7 +512,7 @@ impl Scanner<'_> {
             [],
         )? as u64;
         if self.stats.removed_files > 0 {
-            tx.execute_batch(include_str!("reconcile.sql"))?;
+            reconcile(&tx)?;
         }
         let now = Utc::now().timestamp_millis();
         let success = (self.stats.errors() == 0 && self.stats.folders > 0).then_some(now);

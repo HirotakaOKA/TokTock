@@ -188,8 +188,9 @@ fn assistant(line: Line<'_>, time_ms: Option<i64>, issues: &mut Issues) -> Optio
     if id.is_none() {
         event.quality = Quality::Partial;
     }
+    event.request_key = key(provider, "request", line.request_id);
     event.event_key = id
-        .or_else(|| key(provider, "request", line.request_id))
+        .or_else(|| event.request_key.clone())
         .unwrap_or_else(|| fingerprint(&event, None));
     Some(event)
 }
@@ -222,6 +223,7 @@ impl Cursor {
                 .clone()
                 .unwrap_or_else(|| digest(&[provider.name(), "unknown"])),
             event_key: String::new(),
+            request_key: None,
             parent_key: self.parent.clone(),
             project_key: self.project.clone(),
             agent: match self.agent {

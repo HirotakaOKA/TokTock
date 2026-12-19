@@ -4,7 +4,7 @@ use rusqlite::{Connection, MAIN_DB, OpenFlags};
 use std::{fs, path::Path, time::Duration};
 
 const APP_ID: i64 = 0x544f4b54;
-const SCHEMA: i64 = 2;
+const SCHEMA: i64 = 3;
 
 fn version(db: &Connection) -> Result<i64> {
     let id: i64 = db
@@ -63,7 +63,7 @@ pub fn writer(path: &Path) -> Result<Connection> {
     let v = version(&db)?;
     if v > 0 && v < SCHEMA {
         let backup = tempfile::Builder::new()
-            .prefix("toktock-v1-")
+            .prefix(&format!("toktock-v{v}-"))
             .suffix(".bak")
             .tempfile_in(dir)?;
         db.backup(
@@ -88,11 +88,18 @@ pub fn writer(path: &Path) -> Result<Connection> {
         if v == 0 {
             tx.execute_batch(include_str!("schema.sql"))?;
         }
-        tx.execute_batch("CREATE INDEX models ON records(model,time_ms) WHERE chosen=1 AND covered=0;
+        if v < 2 {
+            tx.execute_batch("CREATE INDEX models ON records(model,time_ms) WHERE chosen=1 AND covered=0;
         CREATE INDEX providers ON records(provider,time_ms) WHERE chosen=1 AND covered=0;
         CREATE INDEX responses ON records(session_key,total,time_ms) WHERE chosen=1 AND kind='record';
         CREATE INDEX sessions ON records(session_key,time_ms) WHERE chosen=1 AND covered=0;
         PRAGMA user_version=2;")?;
+        }
+        tx.execute_batch(
+            "ALTER TABLE records ADD COLUMN request_key TEXT;
+            CREATE INDEX requests ON records(request_key,event_key) WHERE request_key IS NOT NULL;
+            PRAGMA user_version=3;",
+        )?;
         tx.commit()?;
     }
     Ok(db)

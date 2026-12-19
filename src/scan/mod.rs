@@ -300,14 +300,7 @@ fn reconcile(tx: &Connection) -> Result<()> {
             "SELECT id,session_key,source_id,epoch,total,output,time_ms,endpoint FROM records
              WHERE session_key IN affected AND kind IN ('increment','snapshot') AND chosen=1 AND covered=0
              ORDER BY time_ms IS NULL,time_ms,ordinal,event_key")?;
-        let mut matches = tx.prepare_cached(
-            "DELETE FROM unmatched WHERE id=(
-             SELECT id FROM unmatched WHERE session_key=?1 AND epoch=?2 AND total=?3 AND output=?4
-               AND (endpoint IS NULL OR ?5 IS NULL)
-               AND (time_ms BETWEEN ?6-5000 AND ?6+5000 OR time_ms IS NULL OR ?6 IS NULL)
-               AND (session_key NOT IN anonymous OR source_id=?7)
-             ORDER BY time_ms IS NULL, ABS(time_ms-?6),time_ms,id LIMIT 1)",
-        )?;
+        let mut matches = tx.prepare_cached(include_str!("pair.sql"))?;
         let mut hold = tx.prepare_cached("INSERT INTO uncertain VALUES (?)")?;
         let mut rows = legacy.query([])?;
         while let Some(r) = rows.next()? {

@@ -433,6 +433,47 @@ fn without_endpoint(id: &str) -> String {
 }
 
 #[test]
+fn missing_endpoints_pair_nearest_times_once_and_keep_outside_records() {
+    fn at(line: String, ms: Option<i64>) -> String {
+        let mut data: serde_json::Value = serde_json::from_str(&line).unwrap();
+        if let Some(ms) = ms {
+            let time = chrono::DateTime::from_timestamp_millis(1_760_000_000_000 + ms).unwrap();
+            data["timestamp"] = json!(time.to_rfc3339());
+        } else {
+            data.as_object_mut().unwrap().remove("timestamp");
+        }
+        data.to_string() + "\n"
+    }
+    for (old, new, expected) in [
+        (vec![Some(0), Some(8000)], vec![Some(4000), Some(-4000)], 2),
+        (vec![Some(0), Some(8000)], vec![Some(4000), Some(0)], 2),
+        (vec![Some(0)], vec![Some(-5000)], 1),
+        (vec![Some(0)], vec![Some(5000)], 1),
+        (vec![Some(0)], vec![Some(5001)], 2),
+        (vec![Some(0), Some(20000)], vec![None, Some(4000)], 2),
+        (vec![None], vec![Some(5001)], 1),
+        (vec![None], vec![None], 1),
+    ] {
+        let (_d, h, cfg) = setup();
+        let mut log = meta();
+        for (i, stamp) in old.iter().enumerate() {
+            log += &at(snap(7 * (i as i64 + 1), 7), *stamp);
+        }
+        for (i, stamp) in new.iter().enumerate() {
+            log += &at(without_endpoint(&format!("r{i}")), *stamp);
+        }
+        fs::write(h.root().join("codex/sample.jsonl"), log).unwrap();
+        let s = scan(&h, &cfg, false).unwrap();
+        assert_eq!(s.events, expected, "{old:?} {new:?}");
+        assert_eq!(s.total_tokens, 7 * expected as i64);
+        assert_eq!(
+            s.ambiguous_records + s.events,
+            (old.len() + new.len()) as u64
+        );
+    }
+}
+
+#[test]
 fn each_record_without_an_endpoint_covers_at_most_one_equal_legacy_increment() {
     let (_d, h, c) = setup();
     let p = h.root().join("codex/records.jsonl");

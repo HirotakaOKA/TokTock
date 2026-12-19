@@ -1,6 +1,6 @@
+use crate::clock::Zone;
 use crate::domain::Provider;
 use anyhow::{Context, Result, bail, ensure};
-use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 use std::{
     env,
@@ -23,14 +23,14 @@ pub struct Config {
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct General {
-    pub timezone: Tz,
+    pub timezone: Zone,
     pub refresh_interval_seconds: u64,
 }
 
 impl Default for General {
     fn default() -> Self {
         Self {
-            timezone: chrono_tz::Asia::Tokyo,
+            timezone: "Asia/Tokyo".parse().expect("bundled time zone"),
             refresh_interval_seconds: 15,
         }
     }

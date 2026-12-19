@@ -10,7 +10,6 @@ use crate::{
     db, scan,
 };
 use anyhow::{Context, Result, bail};
-use chrono::Utc;
 use crossterm::{
     cursor::{Hide, Show},
     event::{
@@ -19,6 +18,7 @@ use crossterm::{
     execute,
     terminal::{self, EnterAlternateScreen, LeaveAlternateScreen},
 };
+use jiff::Timestamp;
 use ratatui::{
     Terminal,
     backend::{CrosstermBackend, TestBackend},
@@ -37,7 +37,7 @@ use worker::{Command, Worker};
 fn snapshot(home: &Home, cfg: &Config, selection: Selection) -> Result<Dashboard> {
     let mut reader = db::reader(&home.database(cfg)?)?;
     let tx = reader.transaction()?;
-    Dashboard::read(&tx, cfg, selection, Utc::now())
+    Dashboard::read(&tx, cfg, selection, Timestamp::now())
 }
 
 struct Reader {

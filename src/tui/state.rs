@@ -171,7 +171,7 @@ impl App {
             {
                 input.push(c)
             }
-            KeyCode::Enter => match Range::parse(input, self.cfg.general.timezone) {
+            KeyCode::Enter => match Range::parse(input, &self.cfg.general.timezone) {
                 Ok(range) => {
                     self.selection.range = range;
                     self.dates = None;

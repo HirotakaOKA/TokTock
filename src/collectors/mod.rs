@@ -1,4 +1,4 @@
-use chrono::DateTime;
+use crate::clock::{floor_ms, timestamp};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
@@ -107,8 +107,8 @@ pub fn parse(
         }
     };
     let time_ms = string(line.timestamp)
-        .and_then(|s| DateTime::parse_from_rfc3339(&s).ok())
-        .map(|dt| dt.timestamp_millis());
+        .and_then(|s| timestamp(&s).ok())
+        .map(floor_ms);
     match (provider, line.kind.as_str()) {
         (Provider::Codex, "session_meta" | "turn_context" | "token_usage_record" | "event_msg") => {
             codex::parse(line, time_ms, cursor, issues)

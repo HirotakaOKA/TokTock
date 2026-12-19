@@ -1,3 +1,4 @@
+use crate::clock::Zone;
 use crate::{
     aggregate::{self, Bucket, Filter, Granularity, Group, Period, Row, Totals, Window},
     config::{Config, Ui},
@@ -5,24 +6,22 @@ use crate::{
     report::{self, Summary},
 };
 use anyhow::{Context, Result, ensure};
-use chrono::{DateTime, Datelike, Days, Duration, Months, NaiveDate, Timelike, Utc};
-use chrono_tz::Tz;
+use jiff::{SignedDuration as Duration, Timestamp, ToSpan, civil::Date};
 use rusqlite::Connection;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Range {
     Preset(usize),
-    Dates(NaiveDate, NaiveDate),
+    Dates(Date, Date),
 }
 
 impl Range {
-    pub fn parse(value: &str, tz: Tz) -> Result<Self> {
+    pub fn parse(value: &str, tz: &Zone) -> Result<Self> {
         let (a, b) = value
             .split_once("..")
             .context("YYYY-MM-DD..YYYY-MM-DD の形で入力してください。")?;
-        let date = |s: &str| -> Result<NaiveDate> {
-            let d = NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d")
-                .context("年月日を確認してください。")?;
+        let date = |s: &str| -> Result<Date> {
+            let d = Date::strptime("%Y-%m-%d", s.trim()).context("年月日を確認してください。")?;
             ensure!(
                 (1..=9999).contains(&d.year()),
                 "年は1～9999で指定してください。"
@@ -32,7 +31,7 @@ impl Range {
         let (a, b) = (date(a)?, date(b)?);
         let range = Self::Dates(a, b);
         range
-            .window(Utc::now(), tz)
+            .window(Timestamp::now(), tz)
             .context("開始日と終了日を確認してください。最長3660日です。")?;
         Ok(range)
     }
@@ -53,36 +52,36 @@ impl Range {
             Self::Dates(_, _) => "指定期間".to_string(),
         }
     }
-    fn window(&self, now: DateTime<Utc>, tz: Tz) -> Result<Window> {
-        let today = now.with_timezone(&tz).date_naive();
+    fn window(&self, now: Timestamp, tz: &Zone) -> Result<Window> {
+        let today = tz.local(now).date();
         let calendar = |p| Window::calendar(now, tz, p);
         match self {
-            Self::Dates(a, b) => Window::dates(*a, b.succ_opt().context("invalid end")?, tz),
+            Self::Dates(a, b) => Window::dates(*a, b.tomorrow().context("invalid end")?, tz),
             Self::Preset(i) => match Ui::RANGES[*i] {
                 "24h" => {
-                    let local = now.with_timezone(&tz);
-                    let floor = now
-                        - Duration::seconds((local.minute() * 60 + local.second()).into())
-                        - Duration::nanoseconds(local.nanosecond().into());
-                    Window::new(floor - Duration::hours(23), floor + Duration::hours(1))
+                    let floor = now - tz.elapsed_hour(now);
+                    Window::new(
+                        floor - Duration::from_hours(23),
+                        floor + Duration::from_hours(1),
+                    )
                 }
                 "7d" | "30d" => {
                     let days = if Ui::RANGES[*i] == "7d" { 6 } else { 29 };
-                    Window::dates(today - Days::new(days), today + Days::new(1), tz)
+                    Window::dates(today.checked_sub(days.days())?, today.tomorrow()?, tz)
                 }
                 "12w" => {
                     let week = calendar(Period::Week)?;
                     Window::dates(
-                        week.start.with_timezone(&tz).date_naive() - Days::new(77),
-                        week.end.with_timezone(&tz).date_naive(),
+                        tz.local(week.start).date().checked_sub(77.days())?,
+                        tz.local(week.end).date(),
                         tz,
                     )
                 }
                 "12m" => {
                     let month = calendar(Period::Month)?;
                     Window::dates(
-                        month.start.with_timezone(&tz).date_naive() - Months::new(11),
-                        month.end.with_timezone(&tz).date_naive(),
+                        tz.local(month.start).date().checked_sub(11.months())?,
+                        tz.local(month.end).date(),
                         tz,
                     )
                 }
@@ -179,9 +178,9 @@ impl Dashboard {
         db: &Connection,
         cfg: &Config,
         selection: Selection,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Self> {
-        let tz = cfg.general.timezone;
+        let tz = &cfg.general.timezone;
         let filter = Filter {
             provider: selection.provider,
             model: selection.model.clone(),
@@ -189,15 +188,15 @@ impl Dashboard {
         };
         let summary = report::summary(db, cfg, now, &filter)?;
         let window = selection.range.window(now, tz)?;
-        let span = window.end - window.start;
+        let span = window.end.duration_since(window.start);
         let grain = match Ui::GRAINS[selection.grain] {
-            "hour" if span <= Duration::days(60) => Granularity::Hour,
-            "day" if span <= Duration::days(1400) => Granularity::Day,
+            "hour" if span <= Duration::from_hours(24 * 60) => Granularity::Hour,
+            "day" if span <= Duration::from_hours(24 * 1400) => Granularity::Day,
             "week" => Granularity::Week,
             "month" => Granularity::Month,
-            _ if span <= Duration::hours(26) => Granularity::Hour,
-            _ if span <= Duration::days(62) => Granularity::Day,
-            _ if span <= Duration::days(120) => Granularity::Week,
+            _ if span <= Duration::from_hours(26) => Granularity::Hour,
+            _ if span <= Duration::from_hours(24 * 62) => Granularity::Day,
+            _ if span <= Duration::from_hours(24 * 120) => Granularity::Week,
             _ => Granularity::Month,
         };
         let series = aggregate::timeseries(db, window, tz, &filter, grain)?;
@@ -257,11 +256,10 @@ impl Dashboard {
 mod tests {
     use super::*;
     use crate::config::Home;
-    use chrono::TimeZone;
     #[test]
     fn range_sizes_and_custom_calendar_end() {
-        let tz = chrono_tz::Asia::Tokyo;
-        let now = Utc.with_ymd_and_hms(2026, 12, 31, 21, 30, 0).unwrap();
+        let tz = &"Asia/Tokyo".parse().unwrap();
+        let now = "2026-12-31T21:30:00Z".parse().unwrap();
         let dir = tempfile::tempdir().unwrap();
         let h = Home::at(dir.path().to_owned()).unwrap();
         let c = h.init().unwrap();

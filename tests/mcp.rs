@@ -292,7 +292,11 @@ fn returns_shared_totals_shares_bucket_gaps_and_session_boundaries() {
     ] {
         let calendar = client.call(SUMMARY, args, false);
         let instant = |key: &str| {
-            chrono::DateTime::parse_from_rfc3339(calendar[key].as_str().unwrap()).unwrap()
+            calendar[key]
+                .as_str()
+                .unwrap()
+                .parse::<jiff::Timestamp>()
+                .unwrap()
         };
         assert!(
             (instant("period_start_utc")..instant("period_end_utc"))
@@ -321,6 +325,15 @@ fn rejects_extra_fields_wrong_types_ranges_and_unknown_tools_without_echoing() {
             SUMMARY,
             json!({"period":"custom","from":"2026-05-01 00:00:00Z","to":END}),
         ),
+        (
+            SUMMARY,
+            json!({"period":"custom","from":"2026-05-01T00:00:00Z[UTC]","to":END}),
+        ),
+        (
+            SUMMARY,
+            json!({"period":"custom","from":"2026-05-01T00:00Z","to":END}),
+        ),
+        (SUMMARY, json!({"timezone":"Etc/Unknown"})),
         (SUMMARY, json!({"period":"custom","from":END,"to":START})),
         (SUMMARY, json!({"period":"custom","from":START,"to":START})),
         (

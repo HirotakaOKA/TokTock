@@ -699,7 +699,7 @@ mod tests {
         let Action::Save(cfg) = ctrl(&mut editor, 's') else {
             panic!()
         };
-        assert_eq!(cfg.general.timezone, chrono_tz::UTC);
+        assert_eq!(cfg.general.timezone, "UTC".parse().unwrap());
         assert_eq!(cfg.general.refresh_interval_seconds, 60);
         assert_eq!(original, Config::default());
         assert!(matches!(key(&mut editor, Esc), Action::Cancel));

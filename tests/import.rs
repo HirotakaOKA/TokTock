@@ -437,8 +437,8 @@ fn missing_endpoints_pair_nearest_times_once_and_keep_outside_records() {
     fn at(line: String, ms: Option<i64>) -> String {
         let mut data: serde_json::Value = serde_json::from_str(&line).unwrap();
         if let Some(ms) = ms {
-            let time = chrono::DateTime::from_timestamp_millis(1_760_000_000_000 + ms).unwrap();
-            data["timestamp"] = json!(time.to_rfc3339());
+            let time = jiff::Timestamp::from_millisecond(1_760_000_000_000 + ms).unwrap();
+            data["timestamp"] = json!(time);
         } else {
             data.as_object_mut().unwrap().remove("timestamp");
         }

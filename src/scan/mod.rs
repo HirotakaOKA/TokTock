@@ -7,7 +7,7 @@ use crate::{
     domain::{Issues, Provider},
 };
 use anyhow::{Context, Result, ensure};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -53,8 +53,8 @@ impl Stats {
 
 #[derive(Default, Debug, Clone, Serialize, Deserialize)]
 pub struct Status {
-    pub last_scan_utc: Option<DateTime<Utc>>,
-    pub last_success_utc: Option<DateTime<Utc>>,
+    pub last_scan_utc: Option<Timestamp>,
+    pub last_success_utc: Option<Timestamp>,
     pub stats: Stats,
     pub files: u64,
     pub codex_files: u64,
@@ -78,9 +78,9 @@ pub struct Status {
 }
 
 impl Status {
-    pub fn stale(&self, now: DateTime<Utc>, refresh: u64) -> bool {
+    pub fn stale(&self, now: Timestamp, refresh: u64) -> bool {
         self.last_success_utc
-            .is_none_or(|t| (now - t).num_seconds() > (refresh * 2 + 5) as i64)
+            .is_none_or(|t| now.duration_since(t).as_secs() > (refresh * 2 + 5) as i64)
     }
     pub fn warnings(&self) -> u64 {
         let i = self.issues;
@@ -121,8 +121,8 @@ pub fn status(db: &Connection) -> Result<Status> {
         )
         .optional()?
     {
-        s.last_scan_utc = DateTime::from_timestamp_millis(as_of);
-        s.last_success_utc = success.and_then(DateTime::from_timestamp_millis);
+        s.last_scan_utc = crate::clock::from_ms(as_of);
+        s.last_success_utc = success.and_then(crate::clock::from_ms);
         s.stats = serde_json::from_str(&stats)?;
     }
     let mut stmt = db.prepare("SELECT provider,lines,pending,issues FROM sources")?;
@@ -525,7 +525,7 @@ impl Scanner<'_> {
             [],
             |r| r.get(0),
         )?;
-        let now = Utc::now().timestamp_millis();
+        let now = crate::clock::floor_ms(Timestamp::now());
         let success = (self.stats.errors() == 0 && self.stats.folders > 0).then_some(now);
         tx.execute("INSERT INTO collection(id,as_of_ms,last_success_ms,stats) VALUES(1,?,?,?)
              ON CONFLICT(id) DO UPDATE SET as_of_ms=excluded.as_of_ms,

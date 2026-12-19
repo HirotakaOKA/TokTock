@@ -6,7 +6,7 @@ use crate::{
     aggregate::{Bucket, Granularity, Group, Row, Totals},
     dashboard::Dashboard,
 };
-use chrono::{Duration, Utc};
+use jiff::{SignedDuration as Duration, Timestamp};
 use ratatui::{
     Frame,
     layout::Rect,
@@ -482,16 +482,17 @@ fn breakdown(a: &App, d: &Dashboard, p: Palette, w: usize) -> Vec<Text> {
 }
 
 fn period_label(d: &Dashboard) -> String {
-    let tz = d.summary.timezone;
+    let tz = &d.summary.timezone;
     let format = if d.grain == Granularity::Hour {
         "%m/%d %H:%M"
     } else {
         "%Y/%m/%d"
     };
-    let start = d.window.start.with_timezone(&tz).format(format);
-    let end = (d.window.end - Duration::milliseconds(1))
-        .with_timezone(&tz)
-        .format(format);
+    let start = tz.local(d.window.start).strftime(format).to_string();
+    let end = tz
+        .local(d.window.end - Duration::from_millis(1))
+        .strftime(format)
+        .to_string();
     let unit = match d.grain {
         Granularity::Hour => "時間別",
         Granularity::Day => "日別",
@@ -520,9 +521,10 @@ fn trend(a: &App, d: &Dashboard, p: Palette, w: usize, h: usize) -> Vec<Text> {
         lines.push(spark(series, w, p, Some(k)))
     }
     let label = |b: &Bucket| {
-        b.start
-            .with_timezone(&d.summary.timezone)
-            .format(match d.grain {
+        d.summary
+            .timezone
+            .local(b.start)
+            .strftime(match d.grain {
                 Granularity::Hour => {
                     if w >= 38 {
                         "%m/%d %H:%M %:z"
@@ -574,11 +576,11 @@ fn diagnostics(a: &App, d: &Dashboard, p: Palette, w: usize) -> Vec<Text> {
     let s = &d.summary.collection;
     let i = s.issues;
     let v = &s.stats;
-    let tz = d.summary.timezone;
-    let stamp = |t: Option<chrono::DateTime<Utc>>| {
+    let tz = &d.summary.timezone;
+    let stamp = |t: Option<Timestamp>| {
         t.map_or_else(
             || "未収集".to_string(),
-            |t| t.with_timezone(&tz).format("%Y-%m-%d %H:%M:%S").to_string(),
+            |t| tz.local(t).strftime("%Y-%m-%d %H:%M:%S").to_string(),
         )
     };
     let mode = if a.watching {
@@ -772,7 +774,7 @@ fn compact_status(a: &App, p: Palette, w: usize) -> Text {
     let mut parts = Vec::new();
     if let Some(d) = &a.data {
         let s = &d.summary.collection;
-        let stale = s.stale(Utc::now(), a.cfg.general.refresh_interval_seconds);
+        let stale = s.stale(Timestamp::now(), a.cfg.general.refresh_interval_seconds);
         if w >= 46 && (a.selection.provider.is_some() || a.selection.model.is_some()) {
             parts.push(Span::styled(
                 format!(" {} ", clip(&a.filter_name(), (w - 40).min(26))),
@@ -796,7 +798,7 @@ fn compact_status(a: &App, p: Palette, w: usize) -> Text {
             parts.push(Span::styled(
                 format!(
                     " {prefix}{} ",
-                    t.with_timezone(&a.cfg.general.timezone).format("%H:%M")
+                    a.cfg.general.timezone.local(t).strftime("%H:%M")
                 ),
                 p.muted,
             ))

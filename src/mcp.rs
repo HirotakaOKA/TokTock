@@ -1,3 +1,4 @@
+use crate::clock::Zone;
 use crate::{
     aggregate::{self, Filter, Granularity, Group, Period, Window},
     config::{Config, Home},
@@ -5,8 +6,7 @@ use crate::{
     domain::{Provider, valid_model},
     report, scan,
 };
-use chrono::{DateTime, Duration, Utc};
-use chrono_tz::Tz;
+use jiff::{SignedDuration as Duration, Timestamp};
 use rmcp::{
     ErrorData, RoleServer, ServerHandler, ServiceExt,
     model::{
@@ -180,7 +180,7 @@ impl ServerHandler for Server {
             .into_iter()
             .find(|(name, _, _)| *name == request.name)
             .ok_or_else(|| ErrorData::invalid_params("Unknown tool", None))?;
-        let now = Utc::now();
+        let now = Timestamp::now();
         let error = |message: &'static str| {
             CallToolResult::structured_error(json!({
                 "message": message, "as_of_utc": now, "timezone": null, "period_start_utc": null,
@@ -250,20 +250,13 @@ fn custom(args: &mut JsonObject) -> Answer<Window> {
         if !matches!(value.as_bytes().get(10), Some(b'T' | b't')) {
             return Err(RANGE);
         }
-        DateTime::parse_from_rfc3339(&value)
-            .map(|v| v.to_utc())
-            .map_err(|_| RANGE)
+        crate::clock::timestamp(&value).map_err(|_| RANGE)
     };
     Window::new(timestamp("from")?, timestamp("to")?).map_err(|_| RANGE)
 }
 
-fn parse(
-    kind: Kind,
-    mut args: JsonObject,
-    cfg: &Config,
-    now: DateTime<Utc>,
-) -> Answer<(Query, Tz)> {
-    let mut tz = cfg.general.timezone;
+fn parse(kind: Kind, mut args: JsonObject, cfg: &Config, now: Timestamp) -> Answer<(Query, Zone)> {
+    let mut tz = cfg.general.timezone.clone();
     let source = if kind == Kind::Status {
         None
     } else {
@@ -307,7 +300,7 @@ fn parse(
                 };
                 Query::Series(custom(&mut args)?, filter, granularity)
             } else {
-                let calendar = |p| Window::calendar(now, tz, p).map_err(|_| RANGE);
+                let calendar = |p| Window::calendar(now, &tz, p).map_err(|_| RANGE);
                 let window = match text(&mut args, "period")?.as_deref() {
                     None | Some("today") => calendar(Period::Today)?,
                     Some("week") => calendar(Period::Week)?,
@@ -336,7 +329,7 @@ fn parse(
     Ok((query, tz))
 }
 
-fn execute(home: &Home, kind: Kind, args: JsonObject, now: DateTime<Utc>) -> Answer<Value> {
+fn execute(home: &Home, kind: Kind, args: JsonObject, now: Timestamp) -> Answer<Value> {
     let cfg = home
         .read()
         .map_err(|_| "TokTock の設定を確認してください。")?;
@@ -377,12 +370,12 @@ fn execute(home: &Home, kind: Kind, args: JsonObject, now: DateTime<Utc>) -> Ans
             result["period_end_utc"] = json!(
                 session
                     .last_event_utc
-                    .and_then(|t| t.checked_add_signed(Duration::milliseconds(1)))
+                    .and_then(|t| t.checked_add(Duration::from_millis(1)).ok())
             );
             result["session"] = json!(session);
         }
         Query::Series(window, filter, granularity) => {
-            let buckets = aggregate::timeseries(&tx, window, tz, &filter, granularity).map_err(
+            let buckets = aggregate::timeseries(&tx, window, &tz, &filter, granularity).map_err(
                 |_| "推移を取得できません。期間を1500区間以内にして、収集状態を確認してください。",
             )?;
             result["period_start_utc"] = json!(window.start);

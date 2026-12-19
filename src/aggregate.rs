@@ -1,16 +1,14 @@
+use crate::clock::{Zone, ceil_ms};
 use crate::domain::{Provider, valid_model};
 use anyhow::{Context, Result, ensure};
-use chrono::{
-    DateTime, Datelike, Days, Duration, Months, NaiveDate, Offset, TimeZone, Timelike, Utc,
-};
-use chrono_tz::{GapInfo, Tz};
+use jiff::{SignedDuration as Duration, Timestamp, ToSpan, civil::Date};
 use rusqlite::{Connection, Params};
 use serde::Serialize;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub struct Window {
-    pub start: DateTime<Utc>,
-    pub end: DateTime<Utc>,
+    pub start: Timestamp,
+    pub end: Timestamp,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -22,48 +20,35 @@ pub enum Period {
 }
 
 impl Window {
-    pub fn new(start: DateTime<Utc>, end: DateTime<Utc>) -> Result<Self> {
+    pub fn new(start: Timestamp, end: Timestamp) -> Result<Self> {
         ensure!(start < end, "start must precede end");
         ensure!(
-            end - start <= Duration::days(3660),
+            end.duration_since(start) <= Duration::from_hours(24 * 3660),
             "range exceeds 3660 days"
         );
         Ok(Self { start, end })
     }
 
-    pub fn calendar(now: DateTime<Utc>, tz: Tz, period: Period) -> Result<Self> {
-        let day = now
-            .naive_utc()
-            .checked_add_offset(now.with_timezone(&tz).offset().fix())
-            .context("local date out of range")?
-            .date();
+    pub fn calendar(now: Timestamp, tz: &Zone, period: Period) -> Result<Self> {
+        let day = tz.local(now).date();
         let start = match period {
-            Period::Today => Some(day),
+            Period::Today => day,
             Period::Week => {
-                day.checked_sub_days(Days::new(day.weekday().num_days_from_monday().into()))
+                day.checked_sub(i64::from(day.weekday().to_monday_zero_offset()).days())?
             }
-            Period::Month => day.with_day(1),
-        }
-        .context("calendar start out of range")?;
+            Period::Month => day.first_of_month(),
+        };
         let end = match period {
-            Period::Today => start.succ_opt(),
-            Period::Week => start.checked_add_days(Days::new(7)),
-            Period::Month => start.checked_add_months(Months::new(1)),
+            Period::Today => start.tomorrow(),
+            Period::Week => start.checked_add(7.days()),
+            Period::Month => start.checked_add(1.month()),
         }
         .context("calendar end out of range")?;
         Self::dates(start, end, tz)
     }
 
-    pub fn dates(from: NaiveDate, until_exclusive: NaiveDate, tz: Tz) -> Result<Self> {
-        let midnight = |date: NaiveDate| {
-            let local = date.and_time(chrono::NaiveTime::MIN);
-            tz.from_local_datetime(&local)
-                .earliest()
-                .or_else(|| GapInfo::new(&local, &tz)?.end)
-                .map(|dt| dt.to_utc())
-                .context("local date has no valid start")
-        };
-        Self::new(midnight(from)?, midnight(until_exclusive)?)
+    pub fn dates(from: Date, until_exclusive: Date, tz: &Zone) -> Result<Self> {
+        Self::new(tz.start_of_day(from)?, tz.start_of_day(until_exclusive)?)
     }
 }
 
@@ -111,10 +96,6 @@ const USAGE: &str = "FROM usage WHERE time_ms >= ?1 AND time_ms < ?2
                     AND (?3 IS NULL OR provider = ?3)
                     AND (?4 IS NULL OR model = ?4)
                     AND (?5 IS NULL OR session_key = ?5)";
-
-fn ceil_ms(dt: DateTime<Utc>) -> i64 {
-    dt.timestamp_millis() + i64::from(!dt.timestamp_subsec_nanos().is_multiple_of(1_000_000))
-}
 
 fn bindings(range: Window, filter: &Filter) -> Result<impl Params + '_> {
     Window::new(range.start, range.end)?;
@@ -227,36 +208,16 @@ pub enum Granularity {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub struct Bucket {
-    pub start: DateTime<Utc>,
-    pub end: DateTime<Utc>,
+    pub start: Timestamp,
+    pub end: Timestamp,
     pub total: i64,
     pub events: i64,
-}
-
-fn hour_end(start: DateTime<Utc>, tz: Tz) -> Result<DateTime<Utc>> {
-    let local = start.with_timezone(&tz);
-    let elapsed = local.time().num_seconds_from_midnight() % 3600;
-    let mut low = start.timestamp();
-    let mut high = low + i64::from(3600 - elapsed);
-    let instant = |ts| DateTime::from_timestamp(ts, 0).context("hour out of range");
-    let offset = |ts| instant(ts).map(|dt| dt.with_timezone(&tz).offset().fix());
-    if offset(high)? != local.offset().fix() {
-        while high - low > 1 {
-            let mid = low + (high - low) / 2;
-            if offset(mid)? == local.offset().fix() {
-                low = mid;
-            } else {
-                high = mid;
-            }
-        }
-    }
-    instant(high)
 }
 
 pub fn timeseries(
     db: &Connection,
     range: Window,
-    tz: Tz,
+    tz: &Zone,
     filter: &Filter,
     granularity: Granularity,
 ) -> Result<Vec<Bucket>> {
@@ -266,7 +227,7 @@ pub fn timeseries(
     while start < range.end {
         ensure!(series.len() < 1500, "range exceeds 1500 buckets");
         let end = match granularity {
-            Granularity::Hour => hour_end(start, tz)?,
+            Granularity::Hour => tz.next_hour(start)?,
             Granularity::Day => Window::calendar(start, tz, Period::Today)?.end,
             Granularity::Week => Window::calendar(start, tz, Period::Week)?.end,
             Granularity::Month => Window::calendar(start, tz, Period::Month)?.end,

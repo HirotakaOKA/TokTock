@@ -1,14 +1,18 @@
-use chrono::{DateTime, Duration, NaiveDate, Utc};
-use chrono_tz::{America, Asia, Pacific, Tz};
+use jiff::{SignedDuration as Duration, Timestamp, civil::Date};
 use rusqlite::{Connection, params};
 use toktock::aggregate::*;
+use toktock::clock::Zone;
 use toktock::domain::{Provider, digest};
 
-fn utc(s: &str) -> DateTime<Utc> {
+fn zone(name: &str) -> Zone {
+    name.parse().unwrap()
+}
+
+fn utc(s: &str) -> Timestamp {
     s.parse().unwrap()
 }
 
-fn date(s: &str) -> NaiveDate {
+fn date(s: &str) -> Date {
     s.parse().unwrap()
 }
 
@@ -24,11 +28,11 @@ fn tokyo_after_midnight_starts_a_new_day_week_and_month() {
         (Period::Week, "2024-01-07T15:00:00Z"),
         (Period::Month, "2024-01-31T15:00:00Z"),
     ] {
-        let range = Window::calendar(now, Asia::Tokyo, period).unwrap();
+        let range = Window::calendar(now, &zone("Asia/Tokyo"), period).unwrap();
         assert_eq!((range.start, range.end), (now, utc(end)));
     }
-    let sunday = now - Duration::milliseconds(1);
-    let week = Window::calendar(sunday, Asia::Tokyo, Period::Week).unwrap();
+    let sunday = now - Duration::from_millis(1);
+    let week = Window::calendar(sunday, &zone("Asia/Tokyo"), Period::Week).unwrap();
     assert_eq!(week.start, utc("2023-12-24T15:00:00Z"));
     assert_eq!(week.end, now);
 }
@@ -37,29 +41,52 @@ fn tokyo_after_midnight_starts_a_new_day_week_and_month() {
 fn dates_handle_skipped_and_repeated_midnights() {
     for (tz, from, until, start, end) in [
         (
-            America::Sao_Paulo,
+            zone("America/Toronto"),
+            "1919-03-31",
+            "1919-04-01",
+            "1919-03-31T04:30:00Z",
+            "1919-04-01T04:00:00Z",
+        ),
+        (
+            zone("America/Sao_Paulo"),
             "2018-11-04",
             "2018-11-05",
             "2018-11-04T03:00:00Z",
             "2018-11-05T02:00:00Z",
         ),
         (
-            America::Havana,
+            zone("America/Havana"),
             "2023-11-05",
             "2023-11-06",
             "2023-11-05T04:00:00Z",
             "2023-11-06T05:00:00Z",
         ),
         (
-            Pacific::Apia,
+            zone("Pacific/Apia"),
             "2011-12-30",
             "2012-01-01",
             "2011-12-30T10:00:00Z",
             "2011-12-31T10:00:00Z",
         ),
     ] {
-        let range = Window::dates(date(from), date(until), tz).unwrap();
+        let range = Window::dates(date(from), date(until), &tz).unwrap();
         assert_eq!((range.start, range.end), (utc(start), utc(end)), "{tz}");
+    }
+}
+
+#[test]
+fn winter_boundaries_include_the_2026_canadian_zone_changes() {
+    for (name, midnight) in [
+        ("America/Winnipeg", "2026-12-01T05:00:00Z"),
+        ("America/Edmonton", "2026-12-01T06:00:00Z"),
+        ("America/Vancouver", "2026-12-01T07:00:00Z"),
+    ] {
+        let now = utc(midnight);
+        let day = Window::calendar(now, &zone(name), Period::Today).unwrap();
+        assert_eq!(day.start, now, "{name}");
+        let previous =
+            Window::calendar(now - Duration::from_millis(1), &zone(name), Period::Month).unwrap();
+        assert_eq!(previous.end, now, "{name}");
     }
 }
 
@@ -67,17 +94,17 @@ fn dates_handle_skipped_and_repeated_midnights() {
 fn window_validation_rejects_inverted_empty_and_overlong_ranges() {
     let start = utc("2024-02-29T00:00:00Z");
     assert!(Window::new(start, start).is_err());
-    assert!(Window::new(start, start - Duration::hours(1)).is_err());
-    assert!(Window::new(start, start + Duration::days(3660)).is_ok());
+    assert!(Window::new(start, start - Duration::from_hours(1)).is_err());
+    assert!(Window::new(start, start + Duration::from_hours(24 * 3660)).is_ok());
     assert!(
         Window::new(
             start,
-            start + Duration::days(3660) + Duration::milliseconds(1)
+            start + Duration::from_hours(24 * 3660) + Duration::from_millis(1)
         )
         .is_err()
     );
-    assert!(Window::calendar(DateTime::<Utc>::MAX_UTC, Asia::Tokyo, Period::Week).is_err());
-    assert!(Window::dates(NaiveDate::MIN, NaiveDate::MAX, Tz::UTC).is_err());
+    assert!(Window::calendar(Timestamp::MAX, &zone("Asia/Tokyo"), Period::Week).is_err());
+    assert!(Window::dates(Date::MIN, Date::MAX, &zone("UTC")).is_err());
 }
 
 fn usage() -> Connection {
@@ -94,7 +121,7 @@ fn usage() -> Connection {
 }
 
 fn add(db: &Connection, time: Option<&str>, model: &str, total: i64) {
-    let time = time.map(|t| utc(t).timestamp_millis());
+    let time = time.map(|t| utc(t).as_millisecond());
     db.execute(
         "INSERT INTO events VALUES (?1, 'codex', ?2, ?3, 'confirmed', ?4, 0, 0, 0, 0, ?4)",
         params![time, model, digest(&["a"]), total],
@@ -116,11 +143,7 @@ fn sample() -> (Connection, Window) {
          (?1, 'codex', 'unknown', ?2, 'derived', 4, 6, 0, 5, 2, 15),
          (?1, 'claude_code', 'gamma', ?3, 'partial', 2, 0, 6, 2, 0, 10),
          (?1, 'claude_code', 'alpha', ?3, 'unknown', 6, 2, 7, 10, 0, 25)",
-        params![
-            utc(start).timestamp_millis(),
-            digest(&["b"]),
-            digest(&["c"])
-        ],
+        params![utc(start).as_millisecond(), digest(&["b"]), digest(&["c"])],
     )
     .unwrap();
     db.execute_batch("PRAGMA query_only = ON").unwrap();
@@ -152,9 +175,9 @@ fn totals_exclude_missing_time_and_do_not_add_reasoning_twice() {
         ),
         (2, 1, 1, 1, 1)
     );
-    let narrower = Window::new(range.start + Duration::nanoseconds(1), range.end).unwrap();
+    let narrower = Window::new(range.start + Duration::from_nanos(1), range.end).unwrap();
     assert_eq!(totals(&db, narrower, &Filter::default()).unwrap().total, 15);
-    let wider = Window::new(range.start, range.end + Duration::nanoseconds(1)).unwrap();
+    let wider = Window::new(range.start, range.end + Duration::from_nanos(1)).unwrap();
     assert_eq!(totals(&db, wider, &Filter::default()).unwrap().total, 300);
 }
 
@@ -257,10 +280,10 @@ fn invalid_filters_ranges_limits_and_overflow_fail_closed() {
 #[test]
 fn hourly_buckets_separate_both_fall_hours_and_skip_the_spring_gap() {
     let db = usage();
-    let tz = America::New_York;
+    let tz = zone("America/New_York");
     let f = Filter::default();
-    let spring = Window::dates(date("2024-03-10"), date("2024-03-11"), tz).unwrap();
-    let fall = Window::dates(date("2024-11-03"), date("2024-11-04"), tz).unwrap();
+    let spring = Window::dates(date("2024-03-10"), date("2024-03-11"), &tz).unwrap();
+    let fall = Window::dates(date("2024-11-03"), date("2024-11-04"), &tz).unwrap();
     for (time, n) in [
         ("2024-11-03T05:59:59.999Z", 2),
         ("2024-11-03T06:00:00Z", 3),
@@ -268,11 +291,11 @@ fn hourly_buckets_separate_both_fall_hours_and_skip_the_spring_gap() {
     ] {
         add(&db, Some(time), "a", n);
     }
-    let series = timeseries(&db, spring, tz, &f, Granularity::Hour).unwrap();
+    let series = timeseries(&db, spring, &tz, &f, Granularity::Hour).unwrap();
     assert_eq!(series.len(), 23);
     assert_eq!(series[2].start, utc("2024-03-10T07:00:00Z"));
     assert!(series.iter().all(|b| b.events == 0 && b.total == 0));
-    let series = timeseries(&db, fall, tz, &f, Granularity::Hour).unwrap();
+    let series = timeseries(&db, fall, &tz, &f, Granularity::Hour).unwrap();
     assert_eq!(series.len(), 25);
     assert_eq!(
         (series[1].total, series[2].total, series[3].total),
@@ -287,25 +310,25 @@ fn hourly_buckets_separate_both_fall_hours_and_skip_the_spring_gap() {
 fn hours_follow_fractional_offsets_and_non_hour_dst_changes() {
     for (tz, start, boundary, end) in [
         (
-            Asia::Kolkata,
+            zone("Asia/Kolkata"),
             "2024-03-01T00:15:00Z",
             "2024-03-01T00:30:00Z",
             "2024-03-01T00:50:00Z",
         ),
         (
-            Asia::Kathmandu,
+            zone("Asia/Kathmandu"),
             "2024-03-01T00:00:00Z",
             "2024-03-01T00:15:00Z",
             "2024-03-01T00:22:00Z",
         ),
         (
-            Pacific::Chatham,
+            zone("Pacific/Chatham"),
             "2024-09-28T13:45:00Z",
             "2024-09-28T14:00:00Z",
             "2024-09-28T14:10:00Z",
         ),
         (
-            chrono_tz::Australia::Lord_Howe,
+            zone("Australia/Lord_Howe"),
             "2024-10-05T15:30:00Z",
             "2024-10-05T16:00:00Z",
             "2024-10-05T16:30:00Z",
@@ -313,7 +336,7 @@ fn hours_follow_fractional_offsets_and_non_hour_dst_changes() {
     ] {
         let range = window(start, end);
         let series =
-            timeseries(&usage(), range, tz, &Filter::default(), Granularity::Hour).unwrap();
+            timeseries(&usage(), range, &tz, &Filter::default(), Granularity::Hour).unwrap();
         assert_eq!(series.len(), 2);
         assert_eq!(
             (series[0].start, series[0].end),
@@ -331,7 +354,7 @@ fn calendar_buckets_clip_a_partial_first_and_last_period() {
         model: Some("match".into()),
         ..Filter::default()
     };
-    let tz = America::New_York;
+    let tz = zone("America/New_York");
     add(&db, Some("2024-02-28T19:45:30Z"), "match", 7);
     add(&db, Some("2024-03-01T05:00:00Z"), "match", 4);
     add(&db, Some("2024-03-11T04:00:00Z"), "match", 2);
@@ -342,7 +365,7 @@ fn calendar_buckets_clip_a_partial_first_and_last_period() {
         (Granularity::Week, 3),
         (Granularity::Month, 2),
     ] {
-        let series = timeseries(&db, range, tz, &f, granularity).unwrap();
+        let series = timeseries(&db, range, &tz, &f, granularity).unwrap();
         assert_eq!(series.len(), expected);
         assert_eq!(series[0].start, range.start);
         assert_eq!(series.last().unwrap().end, range.end);
@@ -362,7 +385,10 @@ fn calendar_buckets_clip_a_partial_first_and_last_period() {
                 assert_eq!(series[1].start, utc("2024-03-01T05:00:00Z"));
                 assert_eq!((series[0].total, series[1].total), (7, 6));
             }
-            Granularity::Day => assert_eq!(series[11].end - series[11].start, Duration::hours(23)),
+            Granularity::Day => assert_eq!(
+                series[11].end.duration_since(series[11].start),
+                Duration::from_hours(23)
+            ),
             Granularity::Hour => unreachable!(),
         }
     }
@@ -373,20 +399,20 @@ fn series_reject_excess_buckets_and_integer_overflow() {
     let db = usage();
     let start = utc("2024-03-01T00:00:00Z");
     let f = Filter::default();
-    let range = Window::new(start, start + Duration::hours(1500)).unwrap();
+    let range = Window::new(start, start + Duration::from_hours(1500)).unwrap();
     assert_eq!(
-        timeseries(&db, range, Tz::UTC, &f, Granularity::Hour)
+        timeseries(&db, range, &zone("UTC"), &f, Granularity::Hour)
             .unwrap()
             .len(),
         1500
     );
-    assert!(timeseries(&db, range, Asia::Kolkata, &f, Granularity::Hour).is_err());
-    let range = Window::new(start, start + Duration::days(1501)).unwrap();
-    assert!(timeseries(&db, range, Tz::UTC, &f, Granularity::Day).is_err());
+    assert!(timeseries(&db, range, &zone("Asia/Kolkata"), &f, Granularity::Hour).is_err());
+    let range = Window::new(start, start + Duration::from_hours(24 * 1501)).unwrap();
+    assert!(timeseries(&db, range, &zone("UTC"), &f, Granularity::Day).is_err());
     for _ in 0..2 {
         add(&db, Some("2024-03-01T01:23:45Z"), "a", i64::MAX);
     }
-    assert!(timeseries(&db, range, Tz::UTC, &f, Granularity::Week).is_err());
+    assert!(timeseries(&db, range, &zone("UTC"), &f, Granularity::Week).is_err());
 }
 
 #[test]

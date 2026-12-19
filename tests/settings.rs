@@ -24,7 +24,7 @@ fn defaults_and_non_destructive_validation() {
     assert!(h.save(&bad, &cfg).is_err());
     assert_eq!(fs::read(h.config_path()).unwrap(), initial);
     let mut changed = cfg.clone();
-    changed.general.timezone = chrono_tz::UTC;
+    changed.general.timezone = "UTC".parse().unwrap();
     h.save(&changed, &cfg).unwrap();
     assert_eq!(h.read().unwrap(), changed);
     assert!(h.save(&cfg, &cfg).is_err());
@@ -77,7 +77,7 @@ fn a_failed_save_keeps_the_previous_settings_and_can_be_retried() {
     let original = home.init().unwrap();
     let before = fs::read(home.config_path()).unwrap();
     let mut changed = original.clone();
-    changed.general.timezone = chrono_tz::UTC;
+    changed.general.timezone = "UTC".parse().unwrap();
 
     #[cfg(windows)]
     let reader = {

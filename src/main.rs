@@ -1,6 +1,6 @@
 use anyhow::Result;
-use chrono::{DateTime, Utc};
 use clap::{Parser, Subcommand};
+use jiff::Timestamp;
 use serde_json::json;
 use std::{
     io::{self, IsTerminal},
@@ -70,10 +70,10 @@ enum Action {
         #[arg(long)]
         session_key: Option<String>,
         /// 集計の基準日時（タイムゾーン付き RFC 3339）
+        #[arg(long, value_parser = toktock::clock::timestamp)]
+        at: Option<Timestamp>,
         #[arg(long)]
-        at: Option<DateTime<Utc>>,
-        #[arg(long)]
-        timezone: Option<chrono_tz::Tz>,
+        timezone: Option<toktock::clock::Zone>,
     },
     /// MCP 照会用のセッションキーと使用量を JSON で表示
     Sessions {
@@ -152,7 +152,7 @@ fn run() -> Result<()> {
                         r.claude_files,
                         r.events,
                         r.last_scan_utc
-                            .map_or_else(|| "未収集".into(), |v| v.to_rfc3339())
+                            .map_or_else(|| "未収集".into(), |v| v.to_string())
                     );
                     println!(
                         "時刻不明 {} 件 ({} トークン)   モデル不明 {} 件   保留 {} ファイル",
@@ -176,7 +176,7 @@ fn run() -> Result<()> {
                         "重複除外 {}   判定保留 {}   差分漏れ {}   詳細は toktock doctor --json",
                         r.duplicate_records, r.ambiguous_records, r.issues.gaps
                     );
-                    if r.stale(Utc::now(), cfg.general.refresh_interval_seconds) {
+                    if r.stale(Timestamp::now(), cfg.general.refresh_interval_seconds) {
                         println!("更新が遅れています。toktock scan を実行してください。")
                     }
                 } else {
@@ -204,7 +204,7 @@ fn run() -> Result<()> {
             let summary = report::summary(
                 &tx,
                 &cfg,
-                at.unwrap_or_else(Utc::now),
+                at.unwrap_or_else(Timestamp::now),
                 &Filter {
                     provider,
                     model,

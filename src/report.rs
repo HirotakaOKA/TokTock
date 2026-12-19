@@ -1,3 +1,4 @@
+use crate::clock::Zone;
 use crate::{
     aggregate::{self, Filter, Group, Period, Row, Totals, Window},
     config::Config,
@@ -5,15 +6,14 @@ use crate::{
     scan::{Status, status},
 };
 use anyhow::{Result, ensure};
-use chrono::{DateTime, Utc};
-use chrono_tz::Tz;
+use jiff::Timestamp;
 use rusqlite::Connection;
 use serde::Serialize;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Summary {
-    pub as_of_utc: DateTime<Utc>,
-    pub timezone: Tz,
+    pub as_of_utc: Timestamp,
+    pub timezone: Zone,
     pub today: Totals,
     pub week: Totals,
     pub month: Totals,
@@ -23,20 +23,15 @@ pub struct Summary {
     pub stale: bool,
 }
 
-pub fn summary(
-    db: &Connection,
-    cfg: &Config,
-    now: DateTime<Utc>,
-    filter: &Filter,
-) -> Result<Summary> {
-    let tz = cfg.general.timezone;
+pub fn summary(db: &Connection, cfg: &Config, now: Timestamp, filter: &Filter) -> Result<Summary> {
+    let tz = &cfg.general.timezone;
     let today = Window::calendar(now, tz, Period::Today)?;
     let week = Window::calendar(now, tz, Period::Week)?;
     let month = Window::calendar(now, tz, Period::Month)?;
     let collection = status(db)?;
     Ok(Summary {
         as_of_utc: now,
-        timezone: tz,
+        timezone: tz.clone(),
         today: aggregate::totals(db, today, filter)?,
         week: aggregate::totals(db, week, filter)?,
         month: aggregate::totals(db, month, filter)?,
@@ -48,7 +43,7 @@ pub fn summary(
             cfg.ui.max_models.max(2),
         )?,
         week_by_provider: aggregate::breakdown(db, week, filter, Group::Provider, 2)?,
-        stale: collection.stale(Utc::now(), cfg.general.refresh_interval_seconds),
+        stale: collection.stale(Timestamp::now(), cfg.general.refresh_interval_seconds),
         collection,
     })
 }
@@ -59,8 +54,8 @@ pub struct Session {
     pub provider: String,
     pub agent: String,
     pub parent_key: Option<String>,
-    pub first_event_utc: Option<DateTime<Utc>>,
-    pub last_event_utc: Option<DateTime<Utc>>,
+    pub first_event_utc: Option<Timestamp>,
+    pub last_event_utc: Option<Timestamp>,
     pub undated_events: i64,
     pub undated_tokens: i64,
     pub totals: Totals,
@@ -110,10 +105,10 @@ pub fn sessions(
                 parent_key: row.get(3)?,
                 first_event_utc: row
                     .get::<_, Option<i64>>(4)?
-                    .and_then(DateTime::from_timestamp_millis),
+                    .and_then(crate::clock::from_ms),
                 last_event_utc: row
                     .get::<_, Option<i64>>(5)?
-                    .and_then(DateTime::from_timestamp_millis),
+                    .and_then(crate::clock::from_ms),
                 undated_events: row.get(6)?,
                 undated_tokens: row.get(7)?,
                 totals: Totals {

@@ -1,0 +1,387 @@
+use super::settings::{self, Settings};
+use crate::{
+    aggregate::Period,
+    config::{Config, Ui},
+    dashboard::{Dashboard, Range, Selection},
+    domain::Provider,
+};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent, MouseEventKind};
+use ratatui::layout::{Position, Rect};
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    Compact,
+    Summary,
+    Trend,
+    Models,
+    Settings,
+    Diagnostics,
+    Help,
+}
+
+impl Page {
+    fn from_config(ui: &Ui) -> Self {
+        match ui.start_view.as_str() {
+            "summary" => Self::Summary,
+            "trend" => Self::Trend,
+            "models" => Self::Models,
+            "diagnostics" => Self::Diagnostics,
+            _ => Self::Compact,
+        }
+    }
+}
+
+pub enum Effect {
+    None,
+    Draw,
+    Query,
+    Scan(bool),
+    Save(Box<Config>),
+    Quit,
+}
+
+pub struct App {
+    pub cfg: Config,
+    pub page: Page,
+    pub selection: Selection,
+    pub data: Option<Dashboard>,
+    pub pinned: bool,
+    pub scroll: usize,
+    pub selected: usize,
+    pub settings: Option<Settings>,
+    pub dates: Option<String>,
+    pub failure: Option<String>,
+    pub notice: Option<String>,
+    pub saving: bool,
+    pub scanning: bool,
+    pub pending_query: bool,
+    pub watching: bool,
+    pub update: Option<String>,
+    pub area: Rect,
+    last_action: Instant,
+    previous: Page,
+    config_only: bool,
+}
+
+impl App {
+    pub fn new(cfg: Config, config_only: bool) -> Self {
+        let page = if config_only {
+            Page::Settings
+        } else {
+            Page::from_config(&cfg.ui)
+        };
+        Self {
+            page,
+            previous: Page::Compact,
+            selection: Selection::new(&cfg),
+            data: None,
+            pinned: false,
+            scroll: 0,
+            selected: usize::MAX,
+            settings: config_only.then(|| Settings::new(&cfg)),
+            dates: None,
+            failure: None,
+            notice: None,
+            saving: false,
+            scanning: false,
+            pending_query: false,
+            watching: false,
+            update: None,
+            area: Rect::default(),
+            last_action: Instant::now(),
+            config_only,
+            cfg,
+        }
+    }
+    fn visit(&mut self, page: Page) -> Effect {
+        if page == Page::Settings {
+            self.previous = self.page;
+            self.settings = Some(Settings::new(&self.cfg));
+        } else {
+            self.settings = None
+        }
+        if page == Page::Compact {
+            self.pinned = false;
+        }
+        self.dates = None;
+        self.page = page;
+        self.scroll = 0;
+        self.selected = usize::MAX;
+        self.notice = None;
+        Effect::Draw
+    }
+    pub fn saved(&mut self, cfg: Config) -> Effect {
+        self.cfg = cfg;
+        self.selection = Selection::new(&self.cfg);
+        self.saving = false;
+        self.last_action = Instant::now();
+        if self.config_only {
+            return Effect::Quit;
+        }
+        self.visit(self.previous);
+        self.notice = Some("保存しました".into());
+        self.data = None;
+        Effect::Query
+    }
+    fn query(&mut self) -> Effect {
+        self.scroll = 0;
+        self.selected = usize::MAX;
+        self.notice = None;
+        Effect::Query
+    }
+    pub fn expire(&mut self, now: Instant) -> bool {
+        if self.page != Page::Compact
+            && self.page != Page::Settings
+            && self.dates.is_none()
+            && !self.pinned
+            && now.duration_since(self.last_action)
+                >= Duration::from_secs(self.cfg.ui.compact_after_seconds)
+        {
+            self.visit(Page::Compact);
+            return true;
+        }
+        false
+    }
+    pub fn touch(&mut self) {
+        self.last_action = Instant::now();
+    }
+    fn date_key(&mut self, code: KeyCode) -> Effect {
+        let input = self.dates.as_mut().unwrap();
+        self.notice = None;
+        match code {
+            KeyCode::Esc => self.dates = None,
+            KeyCode::Backspace => {
+                input.pop();
+            }
+            KeyCode::Char(c)
+                if (c.is_ascii_digit() || c == '-' || c == '.') && input.len() < 22 =>
+            {
+                input.push(c)
+            }
+            KeyCode::Enter => match Range::parse(input, self.cfg.general.timezone) {
+                Ok(range) => {
+                    self.selection.range = range;
+                    self.dates = None;
+                    return self.query();
+                }
+                Err(e) => self.notice = Some(e.to_string()),
+            },
+            _ => return Effect::None,
+        }
+        Effect::Draw
+    }
+    fn move_vertical(&mut self, delta: isize) -> Effect {
+        if self.page == Page::Trend {
+            let max = self
+                .data
+                .as_ref()
+                .map_or(0, |d| d.series.len().saturating_sub(1));
+            self.selected = self.selected.min(max).saturating_add_signed(delta).min(max);
+        } else {
+            self.scroll = self.scroll.saturating_add_signed(delta);
+        }
+        Effect::Draw
+    }
+    pub fn mouse(&mut self, ev: MouseEvent) -> Effect {
+        if !self.cfg.ui.hover_expand || !self.area.contains(Position::new(ev.column, ev.row)) {
+            return Effect::None;
+        }
+        self.touch();
+        match ev.kind {
+            MouseEventKind::Moved | MouseEventKind::Down(_) if self.page == Page::Compact => {
+                self.visit(Page::Summary)
+            }
+            MouseEventKind::ScrollUp if self.page != Page::Settings => self.move_vertical(-1),
+            MouseEventKind::ScrollDown if self.page != Page::Settings => self.move_vertical(1),
+            _ => Effect::None,
+        }
+    }
+    pub fn key(&mut self, ev: KeyEvent) -> Effect {
+        if ev.kind == KeyEventKind::Release {
+            return Effect::None;
+        }
+        self.touch();
+        if ev.modifiers.contains(KeyModifiers::CONTROL) && ev.code == KeyCode::Char('c') {
+            return Effect::Quit;
+        }
+        if self.saving {
+            return Effect::None;
+        }
+        if let Some(editor) = &mut self.settings {
+            let action = editor.key(ev);
+            self.notice = None;
+            return match action {
+                settings::Action::None => Effect::Draw,
+                settings::Action::Quit => Effect::Quit,
+                settings::Action::Cancel => {
+                    if self.config_only {
+                        Effect::Quit
+                    } else {
+                        self.visit(self.previous)
+                    }
+                }
+                settings::Action::Save(config) => {
+                    self.saving = true;
+                    Effect::Save(config)
+                }
+            };
+        }
+        if self.dates.is_some() {
+            return self.date_key(ev.code);
+        }
+        use KeyCode::*;
+        match ev.code {
+            Char('q') => Effect::Quit,
+            Esc => self.visit(Page::Compact),
+            Enter | Char(' ') => {
+                if self.page == Page::Compact {
+                    self.visit(Page::Summary);
+                    self.pinned = ev.code == Char(' ');
+                } else {
+                    self.pinned = !self.pinned
+                }
+                Effect::Draw
+            }
+            Char('1') => self.visit(Page::Summary),
+            Char('2') => self.visit(Page::Trend),
+            Char('3') => self.visit(Page::Models),
+            Char('4') => self.visit(Page::Settings),
+            Char('d' | 'D') => self.visit(Page::Diagnostics),
+            Char('?') | F(1) => self.visit(Page::Help),
+            Char('r' | 'R') => {
+                self.notice = None;
+                Effect::Scan(ev.code == Char('R'))
+            }
+            Char('p') => {
+                self.selection.next_provider();
+                self.query()
+            }
+            Char('m') => {
+                if let Some(d) = &self.data {
+                    self.selection.next_model(&d.models)
+                }
+                self.query()
+            }
+            Char('b') => {
+                self.selection.alternate_group();
+                self.query()
+            }
+            Char('g') => {
+                if self.page != Page::Trend {
+                    self.visit(Page::Trend);
+                }
+                self.selection.grain = (self.selection.grain + 1) % Ui::GRAINS.len();
+                self.query()
+            }
+            Char('c') => {
+                self.visit(Page::Trend);
+                self.dates = Some(String::new());
+                Effect::Draw
+            }
+            Char('0') => {
+                self.selection = Selection::new(&self.cfg);
+                self.selection.provider = None;
+                self.query()
+            }
+            Tab | BackTab => {
+                let next = matches!(ev.code, Tab);
+                self.visit(match (self.page, next) {
+                    (Page::Summary, true) | (Page::Models, false) => Page::Trend,
+                    (Page::Trend, true) | (Page::Diagnostics, false) => Page::Models,
+                    (Page::Models, true) | (Page::Summary, false) => Page::Diagnostics,
+                    _ => Page::Summary,
+                })
+            }
+            Left | Right | Char('[' | ']') => {
+                let delta = if matches!(ev.code, Left | Char('[')) {
+                    -1
+                } else {
+                    1
+                };
+                if self.page == Page::Models {
+                    self.selection.shift_period(delta)
+                } else {
+                    self.visit(Page::Trend);
+                    self.selection.range.shift(delta)
+                }
+                self.query()
+            }
+            Up | Char('k') => self.move_vertical(-1),
+            Down | Char('j') => self.move_vertical(1),
+            PageUp => self.move_vertical(-8),
+            PageDown => self.move_vertical(8),
+            Home => {
+                self.selected = 0;
+                self.scroll = 0;
+                Effect::Draw
+            }
+            End => {
+                self.selected = usize::MAX;
+                self.scroll = usize::MAX;
+                Effect::Draw
+            }
+            _ => Effect::None,
+        }
+    }
+    pub fn filter_name(&self) -> String {
+        let provider = match self.selection.provider {
+            None => "すべて",
+            Some(Provider::Codex) => "Codex",
+            Some(Provider::ClaudeCode) => "Claude Code",
+        };
+        match &self.selection.model {
+            Some(m) => format!("{provider} / {m}"),
+            None => provider.into(),
+        }
+    }
+    pub fn scope(&self) -> &'static str {
+        match self.selection.period {
+            Period::Week => "今週",
+            Period::Today => "今日",
+            Period::Month => "今月",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn key(app: &mut App, c: KeyCode) -> Effect {
+        app.key(KeyEvent::new(c, KeyModifiers::NONE))
+    }
+    #[test]
+    fn hover_respects_area_pin_settings_and_idle() {
+        let mut a = App::new(Config::default(), false);
+        a.area = Rect::new(0, 0, 60, 7);
+        let mut m = MouseEvent {
+            kind: MouseEventKind::Moved,
+            row: 10,
+            column: 20,
+            modifiers: KeyModifiers::NONE,
+        };
+        a.mouse(m);
+        assert_eq!(a.page, Page::Compact);
+        m.row = 1;
+        a.mouse(m);
+        assert_eq!(a.page, Page::Summary);
+        let later = || Instant::now() + Duration::from_secs(12);
+        assert!(a.expire(later()));
+        key(&mut a, KeyCode::Char(' '));
+        assert!(!a.expire(later()));
+        key(&mut a, KeyCode::Esc);
+        assert!(!a.pinned);
+        key(&mut a, KeyCode::Char('4'));
+        assert!(!a.expire(later()));
+        key(&mut a, KeyCode::Esc);
+        key(&mut a, KeyCode::Char('c'));
+        assert!(!a.expire(later()));
+        key(&mut a, KeyCode::Esc);
+        assert!(a.expire(later()));
+        a.cfg.ui.hover_expand = false;
+        a.mouse(m);
+        assert_eq!(a.page, Page::Compact);
+        key(&mut a, KeyCode::Enter);
+        assert_eq!(a.page, Page::Summary);
+    }
+}

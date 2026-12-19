@@ -75,3 +75,18 @@ fn example_matches_current_defaults() {
     let example: Config = toml::from_str(include_str!("../config/config.example.toml")).unwrap();
     assert_eq!(example, Config::default());
 }
+
+#[test]
+fn refuse_to_save_settings_too_large_to_read_back() {
+    let dir = tempdir().unwrap();
+    let home = Home::at(dir.path().to_owned()).unwrap();
+    let cfg = home.init().unwrap();
+    let mut changed = cfg.clone();
+    let long_dir = dir
+        .path()
+        .join("d".repeat(4095 - dir.path().to_str().unwrap().len()));
+    changed.collectors.codex.paths = vec![long_dir.clone(); 32];
+    changed.collectors.claude_code.paths = vec![long_dir; 32];
+    assert!(home.save(&changed, &cfg).is_err());
+    assert_eq!(home.read().unwrap(), cfg);
+}

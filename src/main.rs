@@ -12,7 +12,7 @@ use toktock::{
     config::{self, Home},
     db,
     domain::Provider,
-    report, scan,
+    report, scan, tui,
 };
 
 #[derive(Parser)]
@@ -31,6 +31,14 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Action {
+    /// 端末に使用量を表示（既定）
+    Tui {
+        /// 1回だけ集計し、画面をテキストで出力
+        #[arg(long)]
+        once: bool,
+    },
+    /// 同じ端末で設定を編集
+    Config,
     /// ローカルのログから使用量を同期
     Scan {
         /// 読み込み済みの行も含めて再検査
@@ -72,10 +80,9 @@ enum Action {
 fn run() -> Result<()> {
     let cli = Cli::parse();
     let home = Home::detect(cli.home)?;
-    match cli.command.unwrap_or(Action::Scan {
-        verify: false,
-        json: false,
-    }) {
+    match cli.command.unwrap_or(Action::Tui { once: false }) {
+        Action::Tui { once } => tui::run(home, false, once)?,
+        Action::Config => tui::run(home, true, false)?,
         Action::Scan { verify, json } => {
             let cfg = home.init()?;
             let s = scan::scan(&home, &cfg, verify)?;

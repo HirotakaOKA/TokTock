@@ -1,0 +1,261 @@
+use crate::{
+    aggregate::{self, Bucket, Filter, Granularity, Group, Period, Row, Totals, Window},
+    config::{Config, Ui},
+    domain::Provider,
+    report::{self, Summary},
+};
+use anyhow::{Context, Result, ensure};
+use chrono::{DateTime, Datelike, Days, Duration, Months, NaiveDate, Timelike, Utc};
+use chrono_tz::Tz;
+use rusqlite::Connection;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Range {
+    Preset(usize),
+    Dates(NaiveDate, NaiveDate),
+}
+
+impl Range {
+    pub fn parse(value: &str, tz: Tz) -> Result<Self> {
+        let (a, b) = value
+            .split_once("..")
+            .context("YYYY-MM-DD..YYYY-MM-DD の形で入力してください。")?;
+        let date = |s: &str| -> Result<NaiveDate> {
+            let d = NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d")
+                .context("年月日を確認してください。")?;
+            ensure!(
+                (1..=9999).contains(&d.year()),
+                "年は1～9999で指定してください。"
+            );
+            Ok(d)
+        };
+        let (a, b) = (date(a)?, date(b)?);
+        let range = Self::Dates(a, b);
+        range
+            .window(Utc::now(), tz)
+            .context("開始日と終了日を確認してください。最長3660日です。")?;
+        Ok(range)
+    }
+    pub fn shift(&mut self, direction: isize) {
+        let n = Ui::RANGES.len() as isize;
+        let current = match self {
+            Self::Preset(i) => *i as isize,
+            Self::Dates(..) => 1,
+        };
+        *self = Self::Preset((current + direction).rem_euclid(n) as usize);
+    }
+    pub fn label(&self) -> String {
+        match self {
+            Self::Preset(i) => [
+                "24時間", "7日間", "30日間", "12週間", "12か月", "今日", "今週", "今月",
+            ][*i]
+                .to_string(),
+            Self::Dates(_, _) => "指定期間".to_string(),
+        }
+    }
+    fn window(&self, now: DateTime<Utc>, tz: Tz) -> Result<Window> {
+        let today = now.with_timezone(&tz).date_naive();
+        let calendar = |p| Window::calendar(now, tz, p);
+        match self {
+            Self::Dates(a, b) => Window::dates(*a, b.succ_opt().context("invalid end")?, tz),
+            Self::Preset(i) => match Ui::RANGES[*i] {
+                "24h" => {
+                    let local = now.with_timezone(&tz);
+                    let floor = now
+                        - Duration::seconds((local.minute() * 60 + local.second()).into())
+                        - Duration::nanoseconds(local.nanosecond().into());
+                    Window::new(floor - Duration::hours(23), floor + Duration::hours(1))
+                }
+                "7d" | "30d" => {
+                    let days = if Ui::RANGES[*i] == "7d" { 6 } else { 29 };
+                    Window::dates(today - Days::new(days), today + Days::new(1), tz)
+                }
+                "12w" => {
+                    let week = calendar(Period::Week)?;
+                    Window::dates(
+                        week.start.with_timezone(&tz).date_naive() - Days::new(77),
+                        week.end.with_timezone(&tz).date_naive(),
+                        tz,
+                    )
+                }
+                "12m" => {
+                    let month = calendar(Period::Month)?;
+                    Window::dates(
+                        month.start.with_timezone(&tz).date_naive() - Months::new(11),
+                        month.end.with_timezone(&tz).date_naive(),
+                        tz,
+                    )
+                }
+                "today" => calendar(Period::Today),
+                "week" => calendar(Period::Week),
+                "month" => calendar(Period::Month),
+                _ => unreachable!(),
+            },
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Selection {
+    pub provider: Option<Provider>,
+    pub model: Option<String>,
+    pub range: Range,
+    pub grain: usize,
+    pub by: Group,
+    pub period: Period,
+}
+
+impl Selection {
+    pub fn new(cfg: &Config) -> Self {
+        let ui = &cfg.ui;
+        Self {
+            provider: match ui.provider.as_str() {
+                "codex" => Some(Provider::Codex),
+                "claude_code" => Some(Provider::ClaudeCode),
+                _ => None,
+            },
+            model: None,
+            range: Range::Preset(Ui::RANGES.iter().position(|v| *v == ui.range).unwrap_or(1)),
+            grain: Ui::GRAINS
+                .iter()
+                .position(|v| *v == ui.granularity)
+                .unwrap_or(0),
+            by: if ui.share_by == "provider" {
+                Group::Provider
+            } else {
+                Group::Model
+            },
+            period: Period::Week,
+        }
+    }
+    pub fn alternate_group(&mut self) {
+        self.by = if self.by == Group::Model {
+            Group::Provider
+        } else {
+            Group::Model
+        }
+    }
+    pub fn next_provider(&mut self) {
+        self.provider = match self.provider {
+            None => Some(Provider::Codex),
+            Some(Provider::Codex) => Some(Provider::ClaudeCode),
+            Some(Provider::ClaudeCode) => None,
+        };
+        self.model = None;
+    }
+    pub fn next_model(&mut self, models: &[String]) {
+        let next = self
+            .model
+            .as_ref()
+            .and_then(|m| models.iter().position(|v| v == m))
+            .map_or(0, |n| n + 1);
+        self.model = models.get(next).cloned();
+    }
+    pub fn shift_period(&mut self, delta: isize) {
+        let periods = [Period::Today, Period::Week, Period::Month];
+        let i = periods.iter().position(|v| *v == self.period).unwrap() as isize;
+        self.period = periods[(i + delta).rem_euclid(3) as usize];
+    }
+}
+
+#[derive(Debug)]
+pub struct Dashboard {
+    pub selection: Selection,
+    pub summary: Summary,
+    pub window: Window,
+    pub grain: Granularity,
+    pub series: Vec<Bucket>,
+    pub trend: Totals,
+    pub mix: Totals,
+    pub ranking: Vec<Row>,
+    pub models: Vec<String>,
+}
+
+impl Dashboard {
+    pub fn read(
+        db: &Connection,
+        cfg: &Config,
+        selection: Selection,
+        now: DateTime<Utc>,
+    ) -> Result<Self> {
+        let tz = cfg.general.timezone;
+        let filter = Filter {
+            provider: selection.provider,
+            model: selection.model.clone(),
+            session_key: None,
+        };
+        let summary = report::summary(db, cfg, now, &filter)?;
+        let window = selection.range.window(now, tz)?;
+        let span = window.end - window.start;
+        let grain = match Ui::GRAINS[selection.grain] {
+            "hour" if span <= Duration::days(60) => Granularity::Hour,
+            "day" if span <= Duration::days(1400) => Granularity::Day,
+            "week" => Granularity::Week,
+            "month" => Granularity::Month,
+            _ if span <= Duration::hours(26) => Granularity::Hour,
+            _ if span <= Duration::days(62) => Granularity::Day,
+            _ if span <= Duration::days(120) => Granularity::Week,
+            _ => Granularity::Month,
+        };
+        let series = aggregate::timeseries(db, window, tz, &filter, grain)?;
+        let trend = aggregate::totals(db, window, &filter)?;
+        let mix = match selection.period {
+            Period::Today => summary.today,
+            Period::Week => summary.week,
+            Period::Month => summary.month,
+        };
+        let ranking = aggregate::breakdown(
+            db,
+            Window::calendar(now, tz, selection.period)?,
+            &filter,
+            selection.by,
+            cfg.ui.max_models,
+        )?;
+        let models = db
+            .prepare_cached(
+                "SELECT model FROM usage WHERE (? IS NULL OR provider=?1)
+                GROUP BY model ORDER BY MAX(time_ms) DESC,model LIMIT 100",
+            )?
+            .query_map([selection.provider.map(Provider::name)], |r| r.get(0))?
+            .collect::<rusqlite::Result<Vec<String>>>()?;
+        Ok(Self {
+            summary,
+            selection,
+            window,
+            grain,
+            series,
+            trend,
+            mix,
+            ranking,
+            models,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Home;
+    use chrono::TimeZone;
+    #[test]
+    fn range_sizes_and_custom_calendar_end() {
+        let tz = chrono_tz::Asia::Tokyo;
+        let now = Utc.with_ymd_and_hms(2026, 12, 31, 21, 30, 0).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let h = Home::at(dir.path().to_owned()).unwrap();
+        let c = h.init().unwrap();
+        let db = crate::db::writer(&h.database(&c).unwrap()).unwrap();
+        let mut s = Selection::new(&c);
+        for (i, n) in [24, 7, 30, 12, 12].into_iter().enumerate() {
+            s.range = Range::Preset(i);
+            let d = Dashboard::read(&db, &c, s.clone(), now).unwrap();
+            assert_eq!(d.series.len(), n);
+        }
+        s.range = Range::parse("2024-02-28..2024-03-01", tz).unwrap();
+        let d = Dashboard::read(&db, &c, s.clone(), now).unwrap();
+        assert_eq!(d.series.len(), 3);
+        assert!(Range::parse("2026-02-29..2026-03-01", tz).is_err());
+        assert!(Range::parse("2026-12-05..2026-12-01", tz).is_err());
+        assert!(Range::parse("2020-01-01..2040-01-01", tz).is_err());
+    }
+}

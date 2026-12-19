@@ -1,0 +1,325 @@
+mod palette;
+mod render;
+mod settings;
+mod state;
+mod worker;
+
+use crate::{
+    config::{Config, Home},
+    dashboard::{Dashboard, Selection},
+    db, scan,
+};
+use anyhow::{Context, Result, bail};
+use chrono::Utc;
+use crossterm::{
+    cursor::{Hide, Show},
+    event::{
+        self, DisableFocusChange, DisableMouseCapture, EnableFocusChange, EnableMouseCapture, Event,
+    },
+    execute,
+    terminal::{self, EnterAlternateScreen, LeaveAlternateScreen},
+};
+use ratatui::{
+    Terminal,
+    backend::{CrosstermBackend, TestBackend},
+    buffer::Buffer,
+};
+use state::{App, Effect};
+use std::{
+    io::{self, IsTerminal},
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
+};
+use unicode_width::UnicodeWidthStr;
+use worker::{Command, Worker};
+
+fn snapshot(home: &Home, cfg: &Config, selection: Selection) -> Result<Dashboard> {
+    let mut reader = db::reader(&home.database(cfg)?)?;
+    let tx = reader.transaction()?;
+    Dashboard::read(&tx, cfg, selection, Utc::now())
+}
+
+struct Reader {
+    requests: mpsc::Sender<(u64, Config, Selection)>,
+    results: mpsc::Receiver<(u64, Result<Dashboard>)>,
+    latest: u64,
+}
+
+impl Reader {
+    fn start(home: Home) -> Result<Self> {
+        let (requests, rx) = mpsc::channel();
+        let (tx, results) = mpsc::channel();
+        thread::Builder::new()
+            .name("dashboard".into())
+            .spawn(move || {
+                while let Ok(request) = rx.recv() {
+                    let (version, cfg, selection) = rx.try_iter().last().unwrap_or(request);
+                    if tx
+                        .send((version, snapshot(&home, &cfg, selection)))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            })?;
+        Ok(Self {
+            requests,
+            results,
+            latest: 0,
+        })
+    }
+    fn request(&mut self, a: &mut App) {
+        self.latest += 1;
+        a.pending_query = self
+            .requests
+            .send((self.latest, a.cfg.clone(), a.selection.clone()))
+            .is_ok();
+        if !a.pending_query {
+            a.failure = Some("集計できません。起動し直してください。".into())
+        }
+    }
+    fn receive(&self, a: &mut App) -> bool {
+        for (version, result) in self.results.try_iter() {
+            if version == self.latest {
+                a.pending_query = false;
+                match result {
+                    Ok(data) => a.data = Some(data),
+                    Err(_) if !a.scanning => {
+                        a.failure =
+                            Some("集計できません。toktock doctor で DB を確認してください。".into())
+                    }
+                    _ => {}
+                }
+                return true;
+            }
+        }
+        false
+    }
+}
+
+struct Screen {
+    mouse: bool,
+}
+impl Screen {
+    fn enter() -> Result<Self> {
+        terminal::enable_raw_mode()
+            .context("対話端末を開けません。toktock tui --once を試してください。")?;
+        let guard = Self { mouse: false };
+        execute!(io::stdout(), EnterAlternateScreen, Hide)?;
+        let _ = execute!(io::stdout(), EnableFocusChange);
+        Ok(guard)
+    }
+    fn listen(&mut self, enable: bool) {
+        if enable == self.mouse {
+            return;
+        }
+        if enable {
+            self.mouse = execute!(io::stdout(), EnableMouseCapture).is_ok();
+        } else {
+            let _ = execute!(io::stdout(), DisableMouseCapture);
+            self.mouse = false;
+        }
+    }
+}
+impl Drop for Screen {
+    fn drop(&mut self) {
+        self.listen(false);
+        let _ = execute!(io::stdout(), DisableFocusChange, Show, LeaveAlternateScreen);
+        let _ = terminal::disable_raw_mode();
+    }
+}
+
+fn plain(buf: &Buffer) -> String {
+    let mut output = String::new();
+    let width = buf.area.width.max(1) as usize;
+    for row in buf.content().chunks(width) {
+        let mut skip = 0;
+        let mut line = String::new();
+        for cell in row {
+            if skip > 0 {
+                skip -= 1;
+                continue;
+            }
+            line.push_str(cell.symbol());
+            skip = cell.symbol().width().saturating_sub(1);
+        }
+        output.push_str(line.trim_end());
+        output.push('\n');
+    }
+    output.trim_end().to_owned()
+}
+
+fn once(home: &Home, cfg: Config) -> Result<()> {
+    scan::scan(home, &cfg, false)?;
+    let mut app = App::new(cfg, false);
+    app.data = Some(snapshot(home, &app.cfg, app.selection.clone())?);
+    let mut terminal = Terminal::new(TestBackend::new(80, 24))?;
+    terminal.draw(|frame| render::draw(frame, &mut app))?;
+    println!("{}", plain(terminal.backend().buffer()));
+    Ok(())
+}
+
+fn command(worker: &Worker, cmd: Command, a: &mut App) {
+    if !worker.request(cmd) {
+        a.failure = Some("収集処理が停止しました。起動し直してください。".into());
+        a.saving = false;
+        a.scanning = false;
+    }
+}
+
+pub fn run(home: Home, config_only: bool, single: bool) -> Result<()> {
+    let interactive = io::stdin().is_terminal() && io::stdout().is_terminal();
+    if !interactive && config_only {
+        bail!("設定を編集するには対話端末で起動してください。")
+    }
+    let cfg = home.init()?;
+    if single || !interactive {
+        return once(&home, cfg);
+    }
+    let mut screen = Screen::enter()?;
+    screen.listen(cfg.ui.hover_expand);
+    let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
+    let mut a = App::new(cfg, config_only);
+    let mut reader = Reader::start(home.clone())?;
+    if home.database(&a.cfg)?.is_file() {
+        reader.request(&mut a)
+    }
+    let worker = Worker::start(home, a.cfg.clone());
+    let mut repaint = true;
+    let mut next_refresh = Instant::now() + Duration::from_secs(60);
+    loop {
+        let now = Instant::now();
+        if now >= next_refresh {
+            if !a.pending_query {
+                reader.request(&mut a)
+            }
+            next_refresh = now + Duration::from_secs(60);
+        }
+        while let Some(update) = worker.next_event() {
+            match update {
+                worker::Event::Started => a.scanning = true,
+                worker::Event::Scanned(status) => {
+                    a.scanning = false;
+                    a.failure = None;
+                    if status.last_scan_utc.is_some() {
+                        reader.request(&mut a)
+                    }
+                }
+                worker::Event::Failed(message) => {
+                    a.scanning = false;
+                    a.failure = Some(message);
+                }
+                worker::Event::Watching(on) => a.watching = on,
+                worker::Event::Saved(cfg) => {
+                    if matches!(a.saved(*cfg), Effect::Quit) {
+                        return Ok(());
+                    }
+                    screen.listen(a.cfg.ui.hover_expand);
+                    reader.request(&mut a);
+                }
+                worker::Event::SaveFailed(message) => {
+                    a.saving = false;
+                    a.notice = Some(message)
+                }
+            }
+            repaint = true;
+        }
+        repaint |= reader.receive(&mut a);
+        repaint |= a.expire(now);
+        if repaint {
+            terminal.draw(|frame| render::draw(frame, &mut a))?;
+            repaint = false;
+        }
+        let timeout = if a.pending_query || a.saving || a.data.is_none() && a.failure.is_none() {
+            15
+        } else {
+            200
+        };
+        if !event::poll(Duration::from_millis(timeout))? {
+            continue;
+        }
+        let effect = match event::read()? {
+            Event::Key(key) => a.key(key),
+            Event::Mouse(mouse) => a.mouse(mouse),
+            Event::Resize(..) | Event::FocusGained => {
+                a.touch();
+                Effect::Draw
+            }
+            _ => Effect::None,
+        };
+        match effect {
+            Effect::None => continue,
+            Effect::Quit => return Ok(()),
+            Effect::Draw => {}
+            Effect::Query => reader.request(&mut a),
+            Effect::Save(cfg) => command(&worker, Command::Save(cfg), &mut a),
+            Effect::Scan(verify) => {
+                if !a.scanning {
+                    a.scanning = true;
+                    command(&worker, Command::Scan { verify }, &mut a)
+                }
+            }
+        }
+        repaint = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use state::Page;
+
+    fn screen(app: &mut App, w: u16, h: u16) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+        terminal.draw(|frame| render::draw(frame, app)).unwrap();
+        let body = plain(terminal.backend().buffer());
+        assert!(body.lines().all(|row| row.width() <= w as usize));
+        assert!(body.lines().count() <= h as usize);
+        body
+    }
+    #[test]
+    fn all_screens_stay_inside_terminal_at_each_breakpoint() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = Home::at(temp.path().to_owned()).unwrap();
+        let mut cfg = Config::default();
+        cfg.collectors.codex.enabled = false;
+        cfg.collectors.claude_code.enabled = false;
+        scan::scan(&home, &cfg, false).unwrap();
+        let mut app = App::new(cfg, false);
+        app.data = Some(snapshot(&home, &app.cfg, app.selection.clone()).unwrap());
+        for page in [
+            Page::Compact,
+            Page::Summary,
+            Page::Trend,
+            Page::Models,
+            Page::Diagnostics,
+            Page::Help,
+        ] {
+            app.page = page;
+            for (w, h) in [
+                (3, 1),
+                (11, 2),
+                (12, 3),
+                (18, 7),
+                (19, 8),
+                (30, 8),
+                (35, 4),
+                (38, 10),
+                (44, 5),
+                (47, 5),
+                (49, 12),
+                (75, 20),
+                (80, 24),
+                (135, 42),
+            ] {
+                let body = screen(&mut app, w, h);
+                if page == Page::Compact && w >= 19 && h >= 5 {
+                    for name in ["今日", "今週", "今月"] {
+                        assert!(body.contains(name), "{w}x{h}\n{body}");
+                    }
+                }
+            }
+        }
+    }
+}

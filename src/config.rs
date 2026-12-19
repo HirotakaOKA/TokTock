@@ -322,8 +322,12 @@ impl Home {
     fn temp(&self, cfg: &Config) -> Result<tempfile::NamedTempFile> {
         let path = self.local(Path::new("config/config.toml"))?;
         let mut file = tempfile::NamedTempFile::new_in(path.parent().unwrap()).context(WRITABLE)?;
-        file.write_all(toml::to_string_pretty(cfg)?.as_bytes())
-            .context(WRITABLE)?;
+        let text = toml::to_string_pretty(cfg)?;
+        ensure!(
+            text.len() <= 262144,
+            "設定が256 KiBを超えています。収集先の指定を減らしてください。"
+        );
+        file.write_all(text.as_bytes()).context(WRITABLE)?;
         file.as_file().sync_all().context(WRITABLE)?;
         Ok(file)
     }

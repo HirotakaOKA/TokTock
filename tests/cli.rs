@@ -145,3 +145,20 @@ fn forced_exit_during_a_file_commit_keeps_the_previous_snapshot() {
     assert_eq!(next["total_tokens"], 2727 + 3 * n);
     assert_eq!(app.json(&["scan", "--json"])["stats"]["parsed_bytes"], 0);
 }
+
+#[test]
+fn no_arguments_and_tui_once_render_a_plain_one_shot_when_piped() {
+    let app = Portable::new();
+    for args in [vec![], vec!["tui"], vec!["tui", "--once"]] {
+        let result = app.cmd().args(args).output().unwrap();
+        assert!(result.status.success());
+        let text = String::from_utf8(result.stdout).unwrap();
+        assert!(
+            ["TokTock", "今日", "今週", "今月"]
+                .into_iter()
+                .all(|v| text.contains(v))
+        );
+        assert!(!text.contains('\x1b'));
+    }
+    assert!(!app.cmd().arg("config").output().unwrap().status.success());
+}

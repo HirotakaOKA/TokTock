@@ -22,23 +22,30 @@
 - 計画の状態と将来の判断に必要な根拠だけを plans.md に記す。利用者に見える変更は documentation.md と README.md に反映する。機能を追加したときは実装箇所、制約、復旧方法、再検証の手順を見直す。
 - 配布前に `git diff --cached --check` と対象ファイル、履歴、ZIP 内の一覧を確認する。試験用のバイナリ、開発プロファイル、個人のパス、実ログを含めない。
 
+## 画面の変更を検証する
+
+1. 0.1.0 の確定コミット `e6cb57b` のアーカイブを別の場所でビルドする。通常の端末起動で `scripts/terminal_check.py` の `fixture` が作る同じログを開き、時刻、3期間、構成比を同じ幅で照合する。
+2. 最新版で `python scripts/visual_check.py target/release/toktock` を実行する。続けて `scripts/terminal_check.py` の通常試験と `--sizes` を実行し、表示を変えた後も3期間の値を照合する。操作と表示の検査は docs/ACCEPTANCE.md にまとめる。
+3. 旧版の ZIP は変更せず、一時フォルダーで設定と DB を作り、同じ場所を新しい実行ファイルから開く。並べ替えた期間、CLI、MCP、再読み込み時の解析量を比較する。更新の試験用に作った次の版は配布しない。
+4. Library 用には ZIP の中身を変えず外側の名前に版を付け、照合ファイルの対象名も合わせる。GitHub Releases 用のファイル名は更新機能が照合するため変更しない。
+
 ## Windows での配布判定
 
 Wine での検証と Windows 上での合格判定を区別する。Windows Terminal での対話、実機、実ログの検証状況は別に報告する。
 
-1. 空で非公開の指定リポジトリに限り、新規の main を通常の push で作る。以降の修正でも既存ブランチやタグを強制更新しない。
+1. 既存の指定リポジトリが空で非公開、かつ書き込み権限を確認できた場合に限り、新規の main を通常の push で作る。以降の修正でも既存ブランチやタグを強制更新しない。
 2. `.github/workflows/windows.yml` は指定リポジトリの非公開 main 用。処理の最後に、試験済み ZIP とチェックサムだけを Actions の成果物として保管する。
 3. Windows のワークフローでビルドと展開試験に合格したら、該当の main をチェックアウトし、変更のない状態で `python packaging/windows/publish.py RUN_ID` を実行する。RUN_ID には同じコミットで成功した Windows の実行番号を指定する。これは GitHub 上でリリースを作成するコマンド。試験には `python packaging/windows/test_publish.py` を使う。
 4. 下書きから配布物をダウンロードして Windows の成果物と照合する。非公開の main、試験の成功、実行 ID と再実行の回数、タグの有無を再確認してから確定する。確定後もタグ先と配布ファイルの内容を検査する。途中で失敗したら先に GitHub 上の状態を確認し、既存の配布物を上書きしない。
 
 ## Git の履歴を復元する
 
-Cloud の作業フォルダーを使えない場合は、付属の `TokTock-main.bundle` からローカルの main を復元できる。初回の接続先はこのファイルになるため、snapshot に名前を変更する。
+Cloud の作業フォルダーを使えない場合は、0.1.1 に付属の `TokTock-0.1.1-main.bundle` からローカルの main を復元できる。初回の接続先はこのファイルになるため、snapshot に名前を変更する。
 
 ```sh
-git clone --branch main TokTock-main.bundle TokTock
+git clone --branch main TokTock-0.1.1-main.bundle TokTock
 cd TokTock
-git bundle verify ../TokTock-main.bundle
+git bundle verify ../TokTock-0.1.1-main.bundle
 git remote rename origin snapshot
 git fsck --full
 git log -1 --format=%H

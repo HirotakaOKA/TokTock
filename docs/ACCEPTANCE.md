@@ -1,4 +1,4 @@
-# TokTock 0.1.0 の動作確認
+# TokTock 0.1.1 の動作確認
 
 2026-12-19 に Codex Cloud で Linux 版を検査し、Windows x64 用にビルドした実行ファイルを Wine 10 で動かした。
 
@@ -6,7 +6,40 @@
 
 検証には合成データを使った。項目の出典と集計から除いた値は [ログの調査記録](LOG_FORMAT_RESEARCH.md) に記した。ソースの `docs/toktock.cast` には Linux の疑似端末の出力だけを収録した。`asciinema play docs/toktock.cast` で再生できる。
 
-## 受け入れテスト
+## 0.1.1 で確かめたこと
+
+基準は 0.1.0 の `e6cb57b`。画面とテストを更新したコミットは `ba27875`。起動方法、キー割り当て、収集と集計、DB の形式、設定の形式、MCP、更新処理はそのままにした。
+
+|検査|環境と結果|
+|---|---|
+|旧版との比較|同じ合成ログを Linux の疑似端末で開き、76列×5行と84列×24行の出力を比較。今日19,739、今週237,209、今月293,125。合計と構成比は新旧で一致した|
+|小さな画面|Rust のテストで幅12～76列、高さ3～8行の390通りを確認。12列×8行で単位が切れた例を修正した。12列×3行など3期間が収まらない大きさでは表示を広げる案内を出す|
+|テーマと文字|Linux の実行ファイルを11通りの配色と罫線で起動した。モノクロ、`NO_COLOR`、ASCII、16色、256色とフルカラーを含む。ロゴの境界は69列×24行、70列×22行、70列×23行で検査。結果は[画面設計](DESIGN_SYSTEM.md)に記録した|
+|モデル名と桁数|共通の長い接頭辞を持つ2モデルを合成し、`max` と `mini` の末尾と割合を照合した。日本語の長い名称は描画テスト用の値で試した。収集時に許可するモデル ID の範囲は変更していない。16桁の実数は横幅60列でロゴより優先する|
+|キーとリサイズ|疑似端末で3テーマ各35サイズ、6画面を操作し、84列×24行に戻して合計を照合した。日本語を含む収集先、表示順、設定の保存、再起動も検査した|
+|マウス|Cloud の Linux 版 Xfce Terminal で、枠内への移動で展開し、無操作で畳まれることを確認した。固定、推移の選択、提供元への切り替え、設定からの復帰、ウィンドウの縮小と終了も試した。最小幅の修正後は疑似端末で再検査した|
+|自動テスト|Linux x64 と Wine 10 上の Windows x64 版で Rust 各120件が合格。両方で Clippy、Linux で rustfmt を実行。Linux で32種類の入力順と598地域、258,934区間を照合した|
+|CLI と MCP|外部通信を遮断した環境で公式 CLI が書いた合成応答は、Codex 110、Claude Code 2,650、合計2,760トークン。Linux と Wine 上の Windows で読み取りと全5ツールの照会を確認した。MCP の試験では、期間名と数値が同じ行に並ぶ場合も3期間すべてを照合するよう試験側を修正した|
+|通信|Linux の既定の7経路で外部コマンドとインターネット用ソケットの作成は0件。設定画面で自動取得を有効にした場合は、模擬した GitHub CLI から検証済み ZIP を取得し、適用前に止まった|
+|同時読み取り|Wine の疑似コンソールで ZIP を展開。8回の書き込み中に3接続で703回、MCP から照会した。未確定の値は返らなかった|
+|使用量の追記|Linux と Wine で、初期状態と97回の追記後に3期間の合計を比較した。TUI、CLI、接続中の MCP が全98回一致。日付をまたぐ実時間での記録は下の旧版の試験を参照|
+|負荷|[0.1.1 の測定結果](PERFORMANCE.md) に起動、切り替え、待機中の負荷、1,000ファイルの初回取り込みと再収集を記載した|
+
+### 設定と DB の引き継ぎ
+
+0.1.0 の配布 ZIP から起動し、合成ログ2件、3応答、計2,727トークンを収集した。テーマをライトに、表示順を今月、今日、今週に変更した。Windows 版を Wine 10 上で検査した。
+
+- [手元の ZIP での移行](UPDATES.md#手元の-zip-で-010-から移る) では、新しい展開先に旧版の `config` と `data` をコピーした。起動前に設定と DB のハッシュを照合し、表示順、CLI の値、MCP の5ツールを確認した。旧フォルダーの設定、DB、実行ファイルのハッシュは変わらなかった。
+- 更新機能では、試験用の GitHub CLI から 0.1.1 の ZIP を取得して保管し、適用、0.1.0 への復元、再適用を試した。実行ファイルを入れ替えたときに設定と DB のハッシュは変わらず、再走査で新たに解析した量は0バイトだった。
+- 別途、0.1.1 から試験用の 0.1.2 に更新し、DB の移行と復元を確かめた。通信の失敗、ZIP や復元用ファイルの破損も試し、不正なファイルの適用を中止することを確認した。試験用の実行ファイルや模擬した GitHub CLI は配布物に含まない。
+
+### 残っている確認
+
+Windows 標準ユーザーでの展開と起動（AT-15）、Windows Terminal などでのキー操作、ホバー、フォントと幅（AT-19）、実際の非公開リリースからの取得、利用者の実ログは未検証。Wine の疑似コンソールには Windows 形式の入力を送った。Windows の実端末、Windows ランナーとは検証条件が異なる。
+
+## 0.1.0 の受け入れテストと補足記録
+
+以下は旧版を評価したときの記録。「更新と配布の試験」に登場する試験用 0.1.1 は、当時のソースの版番号を一時的に変更したものだ。今回の画面変更を含む 0.1.1 の結果は上に記した。
 
 「確認」は表の条件で期待値と一致した項目、「一部」は試していない環境が残る項目を示す。Rust の自動テストは Linux と Wine で各118件に合格した。OS によって一部の試験が異なる。
 
@@ -32,7 +65,7 @@
 |AT-18|確認|WAL への書き込みを検知してプロセスを強制終了。再起動と再収集で重複なし。DB への書き込み失敗時は読み取り位置も戻った。初回収集中にキーで終了し、再起動して残りを取り込む操作も検査|
 |AT-19|一部|Linux の端末、疑似端末、Wine の互換実装でキー操作を確認。Windows Terminal、VS Code、旧コンソールは未検証|
 
-## 端末による違い
+### 端末による違い
 
 |環境|確認範囲|使い方|
 |---|---|---|
@@ -48,9 +81,9 @@
 
 Wine 10 の疑似コンソールで、[制御シーケンスの処理](https://learn.microsoft.com/en-us/windows/console/setconsolemode) を有効にしても、画面のバッファーに制御文字が残った。出力の途中に改行が入ったり、空白が消去命令に置き換わったりしたため、改行だけを除くと差分描画の桁がずれた。そこで、日付変更と連続追記の試験では [ReadConsoleOutputCharacterW](https://learn.microsoft.com/en-us/windows/console/readconsoleoutputcharacter) で試験用コンソールのバッファーを直接読み、`pyte` で描画を再現した。Windows Terminal での文字幅や配置は判定していない。
 
-## 数値の照合
+### 数値の照合
 
-### 収集と再構築
+#### 収集と再構築
 
 - `scripts/native_logs.py` で実際の Linux 版と Wine 上の Windows 版の CLI に合成応答を書き出させた。Codex CLI は新旧2形式を残し、Claude Code は同じ応答を2行に分けた。両方のログを両方の TokTock で検査した。再起動と全件検査を経ても110と2,650の計2,760トークン。モデル名は1件がターンでの指定、1件が応答の記録で、不明は0件だった。
 - `4f12382` で作成した DB 形式3を読み取り専用で開くと、新版は変更せずに移行を促した。`scan` で形式4に移行すると、元の DB のバックアップが読めた。旧版で書き込みを試しても移行後の DB は変わらなかった。
@@ -58,14 +91,14 @@ Wine 10 の疑似コンソールで、[制御シーケンスの処理](https://l
 - `scripts/settings_check.py` で、画面から日本語と空白を含む3か所を指定した。表示順、テーマ、提供元別の割合を変えて再起動し、数値を CLI と照合した。1か所を外すと37応答を保ったまま、診断に前回分の1ファイルが表示された。`rebuild` 後は36応答になり、3期間とも差は110トークン。元の DB の内容は変わらなかった。
 - `scripts/replay_check.py` は提供元ごとに8セッション、各30応答を作り、重複や訂正を入れる前の数値を正解とする。Linux で32通り、Windows 版を Wine で4通り試した。各480応答について、書きかけ、追記、再起動、複製、元ファイル削除、完全な再検査の各段階で内訳と合計が一致した。
 
-### タイムゾーンと日付変更
+#### タイムゾーンと日付変更
 
 - `scripts/mcp_client.py` は日付が変わる時刻の違いを利用し、一方の「今日」だけに入る101トークンを用意する。試験時の日本時間の今日、今週、今月は19,739、237,310、293,226。UTC に変えると19,840、197,915、293,226。30トークンを追記した後は19,870、197,945、293,256だった。実行する日によって週と月が変わる。
 - `scripts/calendar_check.py` は [Python の zoneinfo](https://docs.python.org/ja/3/library/zoneinfo.html) と `tzdata` 2026.6 を使い、IANA 2026f の598地域で日・週・月の境界を計算した。1,472応答を取り込み、2026年とその前後を含む検索範囲に入った1,462応答を照合した。MCP が返した計258,934区間の開始・終了、件数、合計が一致した。旧版 `3efe1b6` はカサブランカの2026年9月21日の始まりを UTC で1時間早く返した。
 - `scripts/midnight_check.py` で、端末と MCP を開いたまま2026年12月19日から20日への切り替わりを確認した。ホストの時刻は変えていない。Linux 版を `Asia/Kabul` で試し、次に `Asia/Dubai` で Linux 版と Wine 上の Windows 版を2つずつ起動した。記録を変更せずに待つと、今日が12,345から0に変わった。今週は12,655、今月は12,768のまま。67,890トークンを追記すると、画面、CLI、MCP のいずれも67,890、80,545、80,658になった。
 - `Asia/Dubai` の4回は起動時刻をずらし、既定の15秒間隔で収集した。日付が変わってから「今日」に0が表示されるまで、Linux では0.572秒と13.019秒、Wine では0.904秒と4.302秒だった。収集のタイミングで変わるため、OS 間の処理速度の比較には使えない。
 
-### MCP の接続と追記
+#### MCP の接続と追記
 
 連続追記の試験では、Linux 版と Wine で動かした Windows 版のタイムゾーンを `Asia/Tokyo` に設定した。最初の状態と97回の追記後に、端末の表示、CLI、接続中の MCP を照合した。98回とも3期間の合計が入力から求めた値と一致した。最後の値は今日195,042、今週207,697、今月207,810。
 
@@ -77,7 +110,7 @@ Windows の ZIP を展開し、Python MCP SDK から同時に3つのサーバー
 
 同じ条件を Windows で再現するために、Python の標準ライブラリだけで動く `packaging/windows/parallel_mcp.py` も用意した。Wine 上では3接続で747回照会した。書き込みにかかる時間に応じて照会回数は変わる。読み取りごとに確定前か確定後のどちらかの値になること、内訳の合計が一致することを確認する。
 
-## 更新と配布の試験
+### 更新と配布の試験
 
 Linux では `strace` 6.13 で通常起動、`tui --once`、`scan`、`doctor`、`summary`、`sessions`、`mcp` の7通りを調べた。既定の状態では外部コマンドの起動も、IPv4、IPv6、パケット用のソケットの作成もなかった。通常起動では最初の集計表示から32秒間待った。比較のために Python で接続先のないソケットを作ると記録された。`update check` を明示すると、試験用の `gh` に届き、模擬した失敗が利用者に伝わった。
 
@@ -91,7 +124,7 @@ Windows 版では別にビルドした試験用の 0.1.1 に入れ替え、0.1.0
 
 配布の試験14件は、合成した ZIP と、実際にビルドした Windows 版 ZIP の両方で実行した。GitHub への通信は模擬した。下書きの作成後にリポジトリが公開に変わる、main が移動する、タグが作られる、Windows の試験が再実行される、ダウンロードした内容が変わるといった場合には、下書きを確定しなかった。試験の条件は [GitHub Actions の実行情報](https://docs.github.com/en/rest/actions/workflow-runs#get-a-workflow-run) と [リリースのファイル情報](https://docs.github.com/en/rest/releases/assets#get-a-release-asset) に合わせた。
 
-## 再実行
+## 0.1.1 の再実行
 
 ソースのルートで実行する。Rust 1.100.1 と Cargo.lock、Linux の端末試験には Python 3.12、pexpect 4.9.0、pyte 0.8.2、mcp 1.29.0、tzdata 2026.6 を使った。最後の2つのコマンドには Codex CLI と Claude Code が必要。専用の一時設定を使い、利用者の設定を変更しない。
 
@@ -103,6 +136,7 @@ cargo build --release --locked
 python scripts/replay_check.py target/release/toktock --seeds 32
 python scripts/terminal_check.py target/release/toktock
 python scripts/terminal_check.py target/release/toktock --sizes
+python scripts/visual_check.py target/release/toktock
 python scripts/settings_check.py target/release/toktock
 python scripts/midnight_check.py target/release/toktock --timezone Asia/Tokyo --updates-only 97
 python scripts/offline_check.py target/release/toktock
@@ -131,12 +165,12 @@ Linux から Windows 用の検証版を作るには、Rust 1.100.1、Python 3.12
 ```sh
 rustup target add x86_64-pc-windows-gnu
 uv pip install cargo-zigbuild==0.25.1 ziglang==0.15.2
-SOURCE_DATE_EPOCH=1797705558 python packaging/windows/build.py --cross
+SOURCE_DATE_EPOCH=1797717600 python packaging/windows/build.py --cross
 sha256sum target/x86_64-pc-windows-gnu/release/toktock.exe
 python packaging/windows/test_publish.py --package
 ```
 
-別のフォルダーでビルドすると、実行ファイルのヘッダーにある日時だけが変わった。そこで [SOURCE_DATE_EPOCH](https://sourceware.org/binutils/docs/ld/Options.html) を、最初に検査した実行ファイルの日時（2026年12月19日 18時39分18秒 UTC）に合わせた。ソース ZIP からビルドした実行ファイルの SHA-256 は `18d287730be2ac2d959a0b2de47326da6d789f3d9ed168c915ff63da97dd8e4f`。同じ文書を含めて作り直した配布 ZIP も元のファイルと全バイトが一致した。すでにビルド済みのフォルダーでは、日時の指定を変えてもリンクし直さないことがある。
+実行ファイルの日時をそろえるために [SOURCE_DATE_EPOCH](https://sourceware.org/binutils/docs/ld/Options.html) を2026年12月19日22時00分 UTC に固定した。GNU 版の実行ファイルの SHA-256 は `fa0809937c15d8b97818933c7f446f7bef779dbc285974e930b086d1562fbae2`。ZIP は同じ版の文書を含めて作り直し、配布した `.sha256` と照合する。すでにビルド済みのフォルダーでは、日時の指定を変えてもリンクし直さないことがある。
 
 Windows の開発環境では Visual Studio の C++ ビルドツール、Windows SDK、Rust の MSVC 版、Python 3.13 を使う。次のコマンドで ZIP を作り、展開後の動作と復元を試す。ZIP を使う人はこれらの開発用ツールをインストールする必要はない。
 
@@ -157,12 +191,13 @@ Windows では ZIP を書き込み可能な新しいフォルダーに展開し�
 
 ## 画面の記録
 
-ソースに収録した疑似端末の出力から、10画面を2.5秒ずつ表示する GIF を作成した。操作の間隔は実際の反応時間と異なる。再生成には [agg 1.9.0](https://github.com/asciinema/agg/releases/tag/v1.9.0) と以下のフォントを使う。
+比較画像では同じ2ファイル、36応答の合成ログを旧版と新版で読み、同じ大きさで端末に書いた文字と色を左右に並べた。別添の GIF は7場面。枠の外に説明を加え、読める長さに合わせて表示時間を決めた。スライドが切り替わる間隔はアプリの処理時間を示さない。
+
+ソースに収録した `docs/toktock.cast` は同じ版の操作試験で記録した84列×24行の端末出力で、テーマや画面サイズを比較した別添の GIF とは収録範囲が異なる。次の例で [agg 1.9.0](https://github.com/asciinema/agg/releases/tag/v1.9.0) を使って操作の様子を再生用の GIF にできる。
 
 ```sh
 agg --font-family "DejaVu Sans Mono,Noto Sans Mono CJK JP" \
   --font-size 24 --line-height 1.32 \
-  --theme 0f172a,f8fafc,0f172a,fb7185,4ade80,fbbf24,60a5fa,c4b5fd,5eead4,f8fafc \
-  --select 0.9,2.9,3.8,4.5,7.8,8.6,11.9,13.5,15.2,16 --last-frame-duration 2.5 \
-  docs/toktock.cast TokTock-demo.gif
+  --theme 11111f,f3f1ff,151329,ff8980,c2f677,ffd372,7bb1ff,bc9bff,a9ebff,f3f1ff \
+  --last-frame-duration 1 docs/toktock.cast TokTock-0.1.1-session.gif
 ```

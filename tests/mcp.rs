@@ -141,6 +141,15 @@ impl Client {
             assert!(body["as_of_utc"].is_string());
             assert!(body["stale"].is_boolean());
             assert!(body["data_quality"]["undated_events"].is_number());
+            for field in [
+                "retained_files",
+                "excluded_tokens",
+                "unallocated_tokens",
+                "ambiguous_records",
+                "unknown_session_events",
+            ] {
+                assert!(body["data_quality"][field].is_number(), "{field}");
+            }
         }
         body.clone()
     }

@@ -46,10 +46,12 @@ DELETE FROM changed_requests;
 UPDATE records AS s SET covered=CASE
  WHEN EXISTS (
   SELECT 1 FROM records r WHERE r.session_key=s.session_key AND r.kind='record' AND r.chosen=1
+    AND (s.session_key NOT IN anonymous OR s.source_id=r.source_id)
     AND r.epoch=s.epoch AND r.endpoint=s.endpoint AND r.total=s.total
  ) THEN 1
  WHEN s.endpoint IS NOT NULL AND EXISTS (
   SELECT 1 FROM records r WHERE r.session_key=s.session_key AND r.kind='record' AND r.chosen=1
+    AND (s.session_key NOT IN anonymous OR s.source_id=r.source_id)
     AND r.epoch=s.epoch AND r.endpoint>s.endpoint-s.total AND r.endpoint-r.total<s.endpoint
  ) THEN 2
  ELSE 0 END
@@ -62,11 +64,13 @@ INSERT INTO unmatched
  FROM records r WHERE r.chosen=1 AND r.kind='record' AND r.session_key IN affected
  AND EXISTS (
   SELECT 1 FROM records s WHERE s.session_key=r.session_key AND s.chosen=1
+  AND (s.session_key NOT IN anonymous OR s.source_id=r.source_id)
   AND s.kind IN ('increment','snapshot') AND s.covered=0 AND s.epoch=r.epoch
   AND (r.endpoint IS NULL OR s.endpoint IS NULL)
  )
  AND NOT EXISTS (
   SELECT 1 FROM records s WHERE s.session_key=r.session_key AND s.chosen=1
+  AND (s.session_key NOT IN anonymous OR s.source_id=r.source_id)
   AND s.kind IN ('increment','snapshot') AND s.covered=1 AND s.epoch=r.epoch
   AND s.endpoint=r.endpoint AND s.total=r.total
  );

@@ -10,6 +10,10 @@ pub enum Provider {
 }
 
 impl Provider {
+    pub fn unknown_session(self) -> String {
+        digest(&[self.name(), "unknown"])
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Codex => "codex",

@@ -18,7 +18,7 @@ use std::{
 };
 use walkdir::WalkDir;
 
-const PARSER: i64 = 3;
+const PARSER: i64 = 4;
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -33,6 +33,7 @@ pub struct Stats {
     pub updated_files: u64,
     pub unchanged_files: u64,
     pub removed_files: u64,
+    pub retained_files: u64,
     pub parsed_bytes: u64,
     pub verified_bytes: u64,
 }
@@ -66,6 +67,7 @@ pub struct Status {
     pub undated_events: u64,
     pub undated_tokens: i64,
     pub unknown_model_events: u64,
+    pub unknown_session_events: u64,
     pub partial_events: u64,
     pub derived_events: u64,
     pub unknown_events: u64,
@@ -85,6 +87,8 @@ impl Status {
         self.stats.errors()
             + self.stats.missing_folders
             + self.stats.unsupported_files
+            + self.stats.skipped_links
+            + self.stats.retained_files
             + self.pending_files
             + i.invalid_json
             + i.unsupported
@@ -149,9 +153,11 @@ pub fn status(db: &Connection) -> Result<Status> {
     db.query_row("SELECT COUNT(*),COALESCE(SUM(total),0),COUNT(*) FILTER (WHERE time_ms IS NULL),
         COALESCE(SUM(total) FILTER (WHERE time_ms IS NULL),0),COUNT(*) FILTER (WHERE model='unknown'),
         COUNT(*) FILTER (WHERE quality='partial'),COUNT(*) FILTER (WHERE quality='derived'),
-        COUNT(*) FILTER (WHERE quality='unknown') FROM usage",[],|r|{
+        COUNT(*) FILTER (WHERE quality='unknown'), COUNT(*) FILTER (WHERE session_key IN (?1,?2))
+        FROM usage",[Provider::Codex.unknown_session(), Provider::ClaudeCode.unknown_session()],|r|{
         s.events=r.get(0)?;s.total_tokens=r.get(1)?;s.undated_events=r.get(2)?;s.undated_tokens=r.get(3)?;
         s.unknown_model_events=r.get(4)?;s.partial_events=r.get(5)?;s.derived_events=r.get(6)?;s.unknown_events=r.get(7)?;
+        s.unknown_session_events=r.get(8)?;
         Ok(())
     })?;
     db.query_row("SELECT COUNT(*) FILTER (WHERE chosen=0 OR covered=1),COUNT(*) FILTER (WHERE chosen=1 AND covered=2),
@@ -286,7 +292,6 @@ fn reconcile(tx: &Connection) -> Result<()> {
     if tx.query_row("SELECT EXISTS(SELECT 1 FROM unmatched)", [], |r| {
         r.get::<_, bool>(0)
     })? {
-        let unknown = crate::domain::digest(&[Provider::Codex.name(), "unknown"]);
         let mut legacy=tx.prepare_cached(
             "SELECT id,session_key,source_id,epoch,total,output,time_ms,endpoint FROM records
              WHERE session_key IN affected AND kind IN ('increment','snapshot') AND chosen=1 AND covered=0
@@ -296,7 +301,7 @@ fn reconcile(tx: &Connection) -> Result<()> {
              SELECT id FROM unmatched WHERE session_key=?1 AND epoch=?2 AND total=?3 AND output=?4
                AND (endpoint IS NULL OR ?5 IS NULL)
                AND (time_ms BETWEEN ?6-5000 AND ?6+5000 OR time_ms IS NULL OR ?6 IS NULL)
-               AND (session_key<>?7 OR source_id=?8)
+               AND (session_key NOT IN anonymous OR source_id=?7)
              ORDER BY time_ms IS NULL, ABS(time_ms-?6),time_ms,id LIMIT 1)",
         )?;
         let mut hold = tx.prepare_cached("INSERT INTO uncertain VALUES (?)")?;
@@ -309,7 +314,6 @@ fn reconcile(tx: &Connection) -> Result<()> {
                 r.get_ref(5)?,
                 r.get_ref(7)?,
                 r.get_ref(6)?,
-                unknown,
                 r.get_ref(2)?
             ])? == 1
             {
@@ -341,8 +345,8 @@ impl Scanner<'_> {
         let key = path_id(p, path);
         if self
             .db
-            .prepare_cached("INSERT OR IGNORE INTO seen VALUES(?)")?
-            .execute([&key])?
+            .prepare_cached("INSERT OR IGNORE INTO seen VALUES(?,?)")?
+            .execute(params![&key, root_key])?
             == 0
         {
             return Ok(());
@@ -506,13 +510,24 @@ impl Scanner<'_> {
 
     fn finish(&mut self) -> Result<Status> {
         let tx = self.db.transaction()?;
+        // A previously scanned file may now be under a different configured directory.
+        tx.execute(
+            "UPDATE sources SET root_key=seen.root_key FROM seen
+             WHERE sources.path_key=seen.path_key AND sources.root_key!=seen.root_key",
+            [],
+        )?;
         self.stats.removed_files = tx.execute(
-            "DELETE FROM sources WHERE root_key IN refreshed AND path_key NOT IN seen",
+            "DELETE FROM sources WHERE root_key IN refreshed AND path_key NOT IN (SELECT path_key FROM seen)",
             [],
         )? as u64;
         if self.stats.removed_files > 0 {
             reconcile(&tx)?;
         }
+        self.stats.retained_files = tx.query_row(
+            "SELECT count(*) FROM sources WHERE path_key NOT IN (SELECT path_key FROM seen)",
+            [],
+            |r| r.get(0),
+        )?;
         let now = Utc::now().timestamp_millis();
         let success = (self.stats.errors() == 0 && self.stats.folders > 0).then_some(now);
         tx.execute("INSERT INTO collection(id,as_of_ms,last_success_ms,stats) VALUES(1,?,?,?)
@@ -527,6 +542,10 @@ impl Scanner<'_> {
 fn collect_into(path: &Path, cfg: &Config, verify: bool) -> Result<Status> {
     let mut db = db::writer(path)?;
     db.execute_batch(include_str!("prepare.sql"))?;
+    db.execute(
+        "INSERT INTO anonymous VALUES(?)",
+        [Provider::Codex.unknown_session()],
+    )?;
     let mut scanner = Scanner {
         db: &mut db,
         stats: Stats::default(),

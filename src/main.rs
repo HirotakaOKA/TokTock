@@ -158,6 +158,12 @@ fn run() -> Result<()> {
                         "時刻不明 {} 件 ({} トークン)   モデル不明 {} 件   保留 {} ファイル",
                         r.undated_events, r.undated_tokens, r.unknown_model_events, r.pending_files
                     );
+                    if r.stats.retained_files != 0 {
+                        println!(
+                            "今回見つからなかった {} ファイルは前回の記録を集計しています。",
+                            r.stats.retained_files
+                        );
+                    }
                     println!(
                         "読み取りエラー {}   JSON 破損 {}   未対応 {}   usage 欠落 {} / 異常 {}",
                         r.stats.errors(),

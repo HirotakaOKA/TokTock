@@ -221,7 +221,7 @@ impl Cursor {
             session_key: self
                 .session
                 .clone()
-                .unwrap_or_else(|| digest(&[provider.name(), "unknown"])),
+                .unwrap_or_else(|| provider.unknown_session()),
             event_key: String::new(),
             request_key: None,
             parent_key: self.parent.clone(),

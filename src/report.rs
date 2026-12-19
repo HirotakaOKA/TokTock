@@ -92,36 +92,46 @@ pub fn sessions(
          COUNT(*) FILTER(WHERE quality='partial'),COUNT(*) FILTER(WHERE quality='unknown'),
          COUNT(*) FILTER(WHERE model='unknown')
          FROM usage WHERE (?1 IS NULL OR session_key=?1) AND (?2 IS NULL OR provider=?2)
+         AND session_key NOT IN (?4,?5)
          GROUP BY session_key,provider ORDER BY MAX(time_ms) DESC,session_key LIMIT ?3")?;
-    let rows = stmt.query_map((key, provider.map(Provider::name), limit), |row| {
-        Ok(Session {
-            session_key: row.get(0)?,
-            provider: row.get(1)?,
-            agent: row.get(2)?,
-            parent_key: row.get(3)?,
-            first_event_utc: row
-                .get::<_, Option<i64>>(4)?
-                .and_then(DateTime::from_timestamp_millis),
-            last_event_utc: row
-                .get::<_, Option<i64>>(5)?
-                .and_then(DateTime::from_timestamp_millis),
-            undated_events: row.get(6)?,
-            undated_tokens: row.get(7)?,
-            totals: Totals {
-                input_uncached: row.get(8)?,
-                cache_read: row.get(9)?,
-                cache_write: row.get(10)?,
-                output: row.get(11)?,
-                reasoning: row.get(12)?,
-                total: row.get(13)?,
-                events: row.get(14)?,
-                confirmed: row.get(15)?,
-                derived: row.get(16)?,
-                partial: row.get(17)?,
-                unknown: row.get(18)?,
-                unknown_model_events: row.get(19)?,
-            },
-        })
-    })?;
+    let rows = stmt.query_map(
+        (
+            key,
+            provider.map(Provider::name),
+            limit,
+            Provider::Codex.unknown_session(),
+            Provider::ClaudeCode.unknown_session(),
+        ),
+        |row| {
+            Ok(Session {
+                session_key: row.get(0)?,
+                provider: row.get(1)?,
+                agent: row.get(2)?,
+                parent_key: row.get(3)?,
+                first_event_utc: row
+                    .get::<_, Option<i64>>(4)?
+                    .and_then(DateTime::from_timestamp_millis),
+                last_event_utc: row
+                    .get::<_, Option<i64>>(5)?
+                    .and_then(DateTime::from_timestamp_millis),
+                undated_events: row.get(6)?,
+                undated_tokens: row.get(7)?,
+                totals: Totals {
+                    input_uncached: row.get(8)?,
+                    cache_read: row.get(9)?,
+                    cache_write: row.get(10)?,
+                    output: row.get(11)?,
+                    reasoning: row.get(12)?,
+                    total: row.get(13)?,
+                    events: row.get(14)?,
+                    confirmed: row.get(15)?,
+                    derived: row.get(16)?,
+                    partial: row.get(17)?,
+                    unknown: row.get(18)?,
+                    unknown_model_events: row.get(19)?,
+                },
+            })
+        },
+    )?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }

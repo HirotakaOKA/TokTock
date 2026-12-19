@@ -351,7 +351,10 @@ fn execute(home: &Home, kind: Kind, args: JsonObject, now: DateTime<Utc>) -> Ans
         "data_quality": {
             "undated_events": status.undated_events, "undated_tokens": status.undated_tokens,
             "collection_warnings": status.warnings(), "collection_gaps": status.issues.gaps,
-            "pending_files": status.pending_files
+            "pending_files": status.pending_files, "retained_files": status.stats.retained_files,
+            "excluded_tokens": status.issues.excluded_tokens, "unallocated_tokens": status.unallocated_tokens,
+            "ambiguous_records": status.ambiguous_records, "unknown_model_events": status.unknown_model_events,
+            "unknown_session_events": status.unknown_session_events
         },
         "last_scan_utc": status.last_scan_utc,
         "stale": status.stale(now, cfg.general.refresh_interval_seconds)

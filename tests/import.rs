@@ -65,6 +65,62 @@ fn meta() -> String {
 }
 
 #[test]
+fn changing_roots_keeps_history_visible_and_moves_ownership_of_unchanged_files() {
+    let (_d, home, mut cfg) = setup();
+    let sub = home.root().join("codex/sub");
+    fs::create_dir(&sub).unwrap();
+    let log = sub.join("entry.jsonl");
+    fs::write(&log, modern("id-1", 17, 17)).unwrap();
+    let initial = scan(&home, &cfg, false).unwrap();
+    assert_eq!(initial.total_tokens, 17);
+    cfg.collectors.codex.enabled = false;
+    let disabled = scan(&home, &cfg, false).unwrap();
+    assert_eq!(disabled.total_tokens, 17);
+    assert_eq!(disabled.stats.retained_files, 1);
+    assert!(disabled.warnings() > initial.warnings());
+    cfg.collectors.codex.enabled = true;
+    cfg.collectors.codex.paths = vec![sub];
+    let moved = scan(&home, &cfg, false).unwrap();
+    assert_eq!(moved.total_tokens, 17);
+    assert_eq!(moved.stats.unchanged_files, 1);
+    assert_eq!(moved.stats.retained_files, 0);
+    assert_eq!(moved.warnings(), initial.warnings());
+    fs::remove_file(log).unwrap();
+    let deleted = scan(&home, &cfg, false).unwrap();
+    assert_eq!(deleted.stats.removed_files, 1);
+    assert_eq!(deleted.events, 0);
+}
+
+#[test]
+fn no_session_id_means_no_cross_file_counter_match_or_invented_session() {
+    let (_dir, home, cfg) = setup();
+    let a = home.root().join("codex/a.jsonl");
+    let b = home.root().join("codex/b.jsonl");
+    let mut record: serde_json::Value = serde_json::from_str(&modern("id-1", 17, 17)).unwrap();
+    record["payload"]
+        .as_object_mut()
+        .unwrap()
+        .remove("thread_id");
+    fs::write(&a, format!("{record}\n")).unwrap();
+    fs::write(&b, snap(17, 17)).unwrap();
+    let independent = scan(&home, &cfg, false).unwrap();
+    assert_eq!(independent.total_tokens, 34);
+    assert_eq!(independent.unknown_session_events, 2);
+    let read = db::reader(&home.database(&cfg).unwrap()).unwrap();
+    assert!(
+        toktock::report::sessions(&read, None, None, 10)
+            .unwrap()
+            .is_empty()
+    );
+    drop(read);
+    fs::remove_file(&b).unwrap();
+    append(&a, &snap(17, 17));
+    let same_log = scan(&home, &cfg, false).unwrap();
+    assert_eq!(same_log.total_tokens, 17);
+    assert_eq!(same_log.duplicate_records, 1);
+}
+
+#[test]
 fn old_and_new_codex_counters_reconcile_across_files_and_restart() {
     let (_d, h, c) = setup();
     let p = h.root().join("codex/a.jsonl");

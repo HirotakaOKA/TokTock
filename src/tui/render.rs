@@ -684,6 +684,11 @@ fn diagnostics(a: &App, d: &Dashboard, p: Palette, w: usize) -> Vec<Text> {
             p,
         ),
         pair(
+            "セッション不明",
+            format!("{} 件", s.unknown_session_events),
+            p,
+        ),
+        pair(
             "重複除外",
             format!(
                 "{}   再送 {}   競合 {}",
@@ -722,6 +727,15 @@ fn diagnostics(a: &App, d: &Dashboard, p: Palette, w: usize) -> Vec<Text> {
     ];
     if s.files == 0 {
         rows.insert(1, text("4 で収集元を確認してください", p.warning));
+    }
+    if v.retained_files > 0 {
+        rows.insert(
+            1,
+            text(
+                format!("未検出の {} ファイルは前回分を集計中", v.retained_files),
+                p.warning,
+            ),
+        );
     }
     rows
 }

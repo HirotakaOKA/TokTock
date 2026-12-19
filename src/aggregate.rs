@@ -95,6 +95,8 @@ pub struct Totals {
 pub enum Group {
     Model,
     Provider,
+    Agent,
+    Project,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -180,6 +182,8 @@ pub fn breakdown(
     let column = match group {
         Group::Model => "model",
         Group::Provider => "provider",
+        Group::Agent => "agent",
+        Group::Project => "COALESCE(project_key,'unknown')",
     };
     let sql = format!("SELECT {column}, sum(total) {USAGE} GROUP BY 1 ORDER BY 2 DESC, 1");
     let mut stmt = db.prepare_cached(&sql)?;

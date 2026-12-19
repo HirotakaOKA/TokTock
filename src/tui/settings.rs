@@ -189,6 +189,8 @@ fn label(value: &str) -> &str {
         "diagnostics" => "診断",
         "provider" => "プロバイダー",
         "model" => "モデル",
+        "agent" => "親子",
+        "project" => "プロジェクト",
         "all" => "すべて",
         "codex" => "Codex",
         "claude_code" => "Claude Code",

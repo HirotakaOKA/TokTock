@@ -15,7 +15,8 @@ UPDATE records AS r SET chosen=1,covered=0,conflict=EXISTS(
 WHERE id IN (
   SELECT (SELECT c.id FROM records c WHERE c.event_key=d.event_key
     ORDER BY c.finalized DESC, c.quality IN ('confirmed','derived') DESC,
-    c.time_ms DESC, c.model<>'unknown' DESC, c.ordinal DESC,c.revision LIMIT 1)
+    c.time_ms DESC, c.model<>'unknown' DESC, c.agent<>'unknown' DESC,
+    c.parent_key IS NOT NULL DESC, c.project_key IS NOT NULL DESC, c.ordinal DESC,c.revision LIMIT 1)
   FROM dirty d
 );
 

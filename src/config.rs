@@ -131,7 +131,7 @@ impl Ui {
     pub const THEMES: &'static [&'static str] = &["dark", "light", "mono"];
     pub const VIEWS: &'static [&'static str] =
         &["compact", "summary", "trend", "models", "diagnostics"];
-    pub const SHARES: &'static [&'static str] = &["model", "provider"];
+    pub const SHARES: &'static [&'static str] = &["model", "provider", "agent", "project"];
     pub const PROVIDERS: &'static [&'static str] = &["all", "codex", "claude_code"];
     pub const RANGES: &'static [&'static str] =
         &["24h", "7d", "30d", "12w", "12m", "today", "week", "month"];

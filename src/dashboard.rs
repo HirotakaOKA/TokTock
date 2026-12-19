@@ -120,19 +120,21 @@ impl Selection {
                 .iter()
                 .position(|v| *v == ui.granularity)
                 .unwrap_or(0),
-            by: if ui.share_by == "provider" {
-                Group::Provider
-            } else {
-                Group::Model
+            by: match ui.share_by.as_str() {
+                "provider" => Group::Provider,
+                "agent" => Group::Agent,
+                "project" => Group::Project,
+                _ => Group::Model,
             },
             period: Period::Week,
         }
     }
     pub fn alternate_group(&mut self) {
-        self.by = if self.by == Group::Model {
-            Group::Provider
-        } else {
-            Group::Model
+        self.by = match self.by {
+            Group::Model => Group::Provider,
+            Group::Provider => Group::Agent,
+            Group::Agent => Group::Project,
+            Group::Project => Group::Model,
         }
     }
     pub fn next_provider(&mut self) {
@@ -167,6 +169,7 @@ pub struct Dashboard {
     pub series: Vec<Bucket>,
     pub trend: Totals,
     pub mix: Totals,
+    pub weekly: Vec<Row>,
     pub ranking: Vec<Row>,
     pub models: Vec<String>,
 }
@@ -204,13 +207,30 @@ impl Dashboard {
             Period::Week => summary.week,
             Period::Month => summary.month,
         };
-        let ranking = aggregate::breakdown(
-            db,
-            Window::calendar(now, tz, selection.period)?,
-            &filter,
-            selection.by,
-            cfg.ui.max_models,
-        )?;
+        let groups = |period, limit| {
+            aggregate::breakdown(
+                db,
+                Window::calendar(now, tz, period)?,
+                &filter,
+                selection.by,
+                limit,
+            )
+        };
+        let limit = match selection.by {
+            Group::Provider => 2,
+            Group::Agent => 3,
+            Group::Model | Group::Project => cfg.ui.max_models,
+        };
+        let weekly = match selection.by {
+            Group::Model => summary.week_by_model.clone(),
+            Group::Provider => summary.week_by_provider.clone(),
+            Group::Agent | Group::Project => groups(Period::Week, limit.max(2))?,
+        };
+        let ranking = if selection.period == Period::Week && limit >= 2 {
+            weekly.clone()
+        } else {
+            groups(selection.period, limit)?
+        };
         let models = db
             .prepare_cached(
                 "SELECT model FROM usage WHERE (? IS NULL OR provider=?1)
@@ -226,6 +246,7 @@ impl Dashboard {
             series,
             trend,
             mix,
+            weekly,
             ranking,
             models,
         })

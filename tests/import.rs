@@ -186,14 +186,22 @@ fn records_in_copied_and_parallel_agent_histories_have_stable_owners() {
     let p = h.root().join("codex/parent.jsonl");
     let child = h.root().join("codex/child.jsonl");
     let parent = modern("r1", 10, 10);
-    fs::write(&p, meta() + &parent).unwrap();
+    let header = json!({"type":"session_meta","payload":{
+        "id":"s-private", "source":"cli", "cwd":"sentinel-private-path"
+    }})
+    .to_string()
+        + "\n";
+    fs::write(&p, header + &parent).unwrap();
     let start =
         json!({"type":"session_meta","payload":{"id":"child","parent_thread_id":"s-private"}})
             .to_string()
             + "\n";
     fs::write(
         &child,
-        start + &parent + &modern("r2", 10, 10).replace("s-private", "child"),
+        start
+            + "{\"type\":\"response_item\"}\n"
+            + &parent
+            + &modern("r2", 10, 10).replace("s-private", "child"),
     )
     .unwrap();
     scan(&h, &c, false).unwrap();
@@ -206,6 +214,15 @@ fn records_in_copied_and_parallel_agent_histories_have_stable_owners() {
         ))
         .unwrap(),
         2
+    );
+    assert_eq!(
+        read.query_row(
+            "SELECT count(*) FROM usage WHERE project_key IS NOT NULL AND agent='root'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        1
     );
     assert_eq!(
         read.query_row(
@@ -374,4 +391,81 @@ fn replaced_file_can_reuse_only_an_identical_committed_prefix() {
     let s = scan(&h, &c, false).unwrap();
     assert_eq!(s.stats.parsed_bytes, other.len() as u64);
     assert_eq!(get(&h, &c), (3, 43));
+}
+
+#[test]
+fn dashboard_groups_known_agents_and_projects_without_exposing_paths() {
+    use toktock::{
+        aggregate::{Group, Period},
+        dashboard::{Dashboard, Selection},
+    };
+    let (_d, h, mut cfg) = setup();
+    let start = |id: &str, attrs: serde_json::Value| {
+        let mut payload = attrs;
+        payload["id"] = json!(id);
+        json!({"type":"session_meta","payload":payload}).to_string() + "\n"
+    };
+    let rows = [
+        (
+            "root",
+            "10",
+            10,
+            json!({"source":"cli","cwd":"secret-project-A"}),
+        ),
+        (
+            "child",
+            "11",
+            11,
+            json!({"parent_thread_id":"root","cwd":"secret-project-A"}),
+        ),
+        (
+            "other",
+            "12",
+            12,
+            json!({"source":"cli","cwd":"secret-project-B"}),
+        ),
+        ("mystery", "13", 13, json!({})),
+    ];
+    for (id, response, n, attrs) in rows {
+        fs::write(
+            h.root().join(format!("codex/{id}.jsonl")),
+            start(id, attrs) + &modern(response, n, n).replace("s-private", id),
+        )
+        .unwrap();
+    }
+    scan(&h, &cfg, false).unwrap();
+    cfg.ui.share_by = "agent".into();
+    cfg.validate().unwrap();
+    let mut selection = Selection::new(&cfg);
+    let read = db::reader(&h.database(&cfg).unwrap()).unwrap();
+    let dashboard =
+        |s| Dashboard::read(&read, &cfg, s, "2026-02-01T12:00:00Z".parse().unwrap()).unwrap();
+    let agents = dashboard(selection.clone());
+    assert_eq!(agents.mix.total, 46);
+    assert_eq!(
+        agents
+            .ranking
+            .iter()
+            .map(|r| (r.name.as_str(), r.total))
+            .collect::<Vec<_>>(),
+        [("root", 22), ("unknown", 13), ("child", 11)]
+    );
+    selection.alternate_group();
+    selection.period = Period::Today;
+    assert_eq!(selection.by, Group::Project);
+    let projects = dashboard(selection.clone());
+    assert_eq!(
+        projects.ranking.iter().map(|r| r.total).collect::<Vec<_>>(),
+        [21, 13, 12]
+    );
+    assert_eq!(projects.weekly[1].name, "unknown");
+    assert!(projects.weekly.iter().all(|r| r.name == "unknown"
+        || (r.name.len() == 32 && r.name.bytes().all(|b| b.is_ascii_hexdigit()))));
+    assert!(
+        !serde_json::to_string(&projects.ranking)
+            .unwrap()
+            .contains("secret-project")
+    );
+    selection.alternate_group();
+    assert_eq!(selection.by, Group::Model);
 }

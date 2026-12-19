@@ -18,7 +18,7 @@ use std::{
 };
 use walkdir::WalkDir;
 
-const PARSER: i64 = 2;
+const PARSER: i64 = 3;
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(default)]

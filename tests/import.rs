@@ -351,3 +351,27 @@ fn each_record_without_an_endpoint_covers_at_most_one_equal_legacy_increment() {
     scan(&h, &c, false).unwrap();
     assert_eq!(get(&h, &c), (3, 21));
 }
+
+#[test]
+fn replaced_file_can_reuse_only_an_identical_committed_prefix() {
+    let (_d, h, c) = setup();
+    let path = h.root().join("claude/test.jsonl");
+    let copy = h.root().join("claude/replacement.tmp");
+    let head = claude("one", 1, true);
+    let tail = claude("two", 2, true);
+    fs::write(&path, &head).unwrap();
+    scan(&h, &c, false).unwrap();
+    fs::write(&copy, head.clone() + &tail).unwrap();
+    fs::rename(&copy, &path).unwrap();
+    let s = scan(&h, &c, false).unwrap();
+    assert_eq!(s.stats.parsed_bytes, tail.len() as u64);
+    assert_eq!(s.stats.verified_bytes, head.len() as u64);
+    assert_eq!(get(&h, &c), (2, 23));
+
+    let other = claude("one", 8, true) + &tail + &claude("third", 3, true);
+    fs::write(&copy, &other).unwrap();
+    fs::rename(&copy, &path).unwrap();
+    let s = scan(&h, &c, false).unwrap();
+    assert_eq!(s.stats.parsed_bytes, other.len() as u64);
+    assert_eq!(get(&h, &c), (3, 43));
+}

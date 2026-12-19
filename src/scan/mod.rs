@@ -371,7 +371,6 @@ impl Scanner<'_> {
             !self.verify
                 && !compressed
                 && v.parser == PARSER
-                && v.stamp.identity == stamp.identity
                 && stamp.bytes > v.stamp.bytes
                 && v.progress.committed <= v.stamp.bytes
         }) {

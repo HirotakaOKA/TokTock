@@ -40,8 +40,10 @@ async def compare_totals(client, app, summary, tz):
     periods = ["today", "week", "month"]
     expected = [summary[p]["total"] for p in periods]
     screen = app.wait(str(expected[0])).splitlines()
-    at = next(i for i, s in enumerate(screen) if all(name in s for name in ("今日", "今週", "今月")))
-    shown = list(map(int, re.findall(r"[0-9]+", screen[at + 1])))
+    at = next(i for i, row in enumerate(screen) if re.search("今日.*今週.*今月", row))
+    inline = re.search(r"今日\s+(\d+)\s+今週\s+(\d+)\s+今月\s+(\d+)", screen[at])
+    values = inline.groups() if inline else re.findall(r"[0-9]+", screen[at + 1])
+    shown = list(map(int, values))
     assert shown == expected, (shown, expected)
     for period in periods:
         result = await ask(client, "get_usage_summary", period=period)

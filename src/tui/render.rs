@@ -30,6 +30,9 @@ const ASCII: border::Set<'static> = border::Set {
 
 type Text = Line<'static>;
 
+mod chart;
+mod wordmark;
+
 fn clip(s: &str, width: usize) -> String {
     if s.width() <= width {
         return s.to_owned();
@@ -49,6 +52,20 @@ fn clip(s: &str, width: usize) -> String {
     result.push('~');
     result
 }
+fn model_label(name: &str, width: usize) -> String {
+    if name.width() <= width || width < 4 {
+        return clip(name, width);
+    }
+    let mut tail = "";
+    for (i, _) in name.char_indices().rev() {
+        if name[i..].width() > (width / 2).min(6) {
+            break;
+        }
+        tail = &name[i..];
+    }
+    format!("{}{tail}", clip(name, width - tail.width()))
+}
+
 fn cell(s: &str, width: usize) -> String {
     let mut value = clip(s, width);
     value.push_str(&" ".repeat(width.saturating_sub(value.width())));
@@ -138,7 +155,7 @@ fn mix(d: &Dashboard, p: Palette, width: usize, height: usize) -> Vec<Text> {
         return Vec::new();
     }
     let rows = mix_rows(d);
-    let label = format!("今週の{}  ", group_name(d.selection.by));
+    let label = format!("今週の{} ", group_name(d.selection.by));
     if rows.is_empty() {
         return vec![text(
             if d.summary.collection.files == 0 {
@@ -150,122 +167,184 @@ fn mix(d: &Dashboard, p: Palette, width: usize, height: usize) -> Vec<Text> {
         )];
     }
     if width < 43 && height >= rows.len() {
+        let prefix = if width >= 19 { 6 } else { 0 };
+        let room = width.saturating_sub(prefix + 5);
+        let name = if room >= 15 { room.min(18) - 5 } else { room };
         return rows
             .iter()
             .enumerate()
-            .map(|(i, (name, s))| {
-                let prefix = if width >= 19 {
-                    if i == 0 { "今週  " } else { "      " }
-                } else {
-                    ""
-                };
-                Line::from(vec![
-                    Span::styled(prefix, p.muted),
-                    Span::styled(
-                        cell(name, width.saturating_sub(prefix.width() + 5)),
-                        if i == 0 { p.secondary } else { p.base },
-                    ),
-                    Span::styled(format!("{:>5}", ratio(*s)), p.base),
-                ])
+            .map(|(i, (key, share))| {
+                let tone = p.series[i];
+                let mut spans = vec![
+                    Span::styled(cell(if i == 0 { "今週" } else { "" }, prefix), p.muted),
+                    Span::styled(cell(&model_label(key, name), name), tone),
+                ];
+                if room > name {
+                    spans.push(Span::raw(" "));
+                    spans.extend(chart::meter(*share, room - name - 1, p, tone));
+                }
+                spans.push(Span::styled(
+                    format!("{:>5}", ratio(*share)),
+                    tone.add_modifier(Modifier::BOLD),
+                ));
+                Line::from(spans)
             })
             .collect();
     }
     let prefix = if width >= 56 {
-        label
+        label.as_str()
     } else if width >= 39 {
-        "週  ".into()
+        "週 "
     } else {
-        String::new()
+        ""
     };
-    let mut parts = vec![Span::styled(prefix.clone(), p.muted)];
-    let room = (width.saturating_sub(prefix.width()) + 2) / rows.len();
-    for (i, (name, s)) in rows.into_iter().enumerate() {
-        let pct = ratio(s);
-        let n = room.saturating_sub(3 + pct.len()).min(name.width());
-        if i > 0 {
-            parts.push(Span::raw("  "))
+    let mut parts = vec![Span::styled(prefix.to_owned(), p.muted)];
+    let labels: Vec<_> = rows.iter().map(|(_, s)| ratio(*s)).collect();
+    let n = rows.len();
+    let names: usize = rows.iter().map(|(s, _)| s.width()).sum();
+    let fixed = prefix.width() + labels.iter().map(String::len).sum::<usize>() + 3 * n - 2;
+    let mut room = width.saturating_sub(fixed);
+    let strip = room.saturating_sub(names + 1).min(16);
+    if strip >= 6 && rows[0].1 > 0. {
+        let symbols = if p.ascii {
+            ["#", "=", "."]
+        } else if p.base.fg.is_none() {
+            ["█", "▓", "▒"]
+        } else {
+            ["█", "█", "█"]
+        };
+        let mut share = 0.;
+        let mut start = 0;
+        for (i, (_, s)) in rows.iter().enumerate() {
+            share += s;
+            let end = (share * strip as f64).round() as usize;
+            parts.push(Span::styled(symbols[i].repeat(end - start), p.series[i]));
+            start = end;
         }
-        if n > 0 {
-            parts.push(Span::styled(
-                clip(&name, n),
-                if i == 0 { p.secondary } else { p.muted },
-            ));
+        parts.push(Span::raw(" "));
+        room -= strip + 1;
+    }
+    let mut widths = vec![0; n];
+    let mut shortest: Vec<_> = (0..n).collect();
+    shortest.sort_by_key(|&i| rows[i].0.width());
+    for (k, i) in shortest.into_iter().enumerate() {
+        widths[i] = rows[i].0.width().min(room / (n - k));
+        room -= widths[i];
+    }
+    for (i, ((name, _), pct)) in rows.into_iter().zip(labels).enumerate() {
+        if i > 0 {
+            parts.push(Span::raw(if width >= fixed { "  " } else { " " }));
+        }
+        if widths[i] > 0 {
+            parts.push(Span::styled(model_label(&name, widths[i]), p.series[i]));
             parts.push(Span::raw(" "));
         }
-        parts.push(Span::styled(pct, p.base));
+        parts.push(Span::styled(pct, p.series[i].add_modifier(Modifier::BOLD)));
     }
     vec![Line::from(parts)]
 }
+
+fn column_width(w: usize, n: usize, i: usize) -> usize {
+    (w + 1) * (i + 1) / n - (w + 1) * i / n - 1
+}
+
 fn cards(a: &App, d: &Dashboard, p: Palette, w: usize, h: usize, compact: bool) -> Vec<Text> {
     let ui = &a.cfg.ui;
-    let metrics: Vec<(&str, i64, Style)> = ui
+    let metrics: Vec<_> = ui
         .show_metrics
         .iter()
         .filter_map(|key| match key.as_str() {
-            "today" => Some(("今日", d.summary.today.total, p.accent)),
-            "week" => Some((
-                "今週",
-                d.summary.week.total,
-                p.base.add_modifier(Modifier::BOLD),
-            )),
-            "month" => Some((
-                "今月",
-                d.summary.month.total,
-                p.base.add_modifier(Modifier::BOLD),
-            )),
+            "today" => Some(("今日", "日", d.summary.today.total, p.periods[0])),
+            "week" => Some(("今週", "週", d.summary.week.total, p.periods[1])),
+            "month" => Some(("今月", "月", d.summary.month.total, p.periods[2])),
             _ => None,
         })
         .collect();
     let mut lines = Vec::new();
     let n = metrics.len().max(1);
-    if w >= n * 14 && h >= 3 {
-        let space = w / n;
-        for top in [true, false] {
-            let mut parts = Vec::new();
-            for (i, (label, count, style)) in metrics.iter().enumerate() {
-                let width = space - 2;
-                let s = if top {
-                    label.to_string()
-                } else {
-                    amount(*count, &ui.units)
-                };
-                let content = if !top && s.width() > width {
-                    amount(*count, "auto")
-                } else {
-                    s
-                };
-                parts.push(Span::styled(
-                    cell(&content, width),
-                    if top { p.muted } else { *style },
-                ));
-                if i + 1 < n {
-                    parts.push(Span::styled(if p.ascii { "| " } else { "│ " }, p.border))
-                }
-            }
-            lines.push(Line::from(parts))
+    let more_space = || vec![text("枠を広げて", p.secondary)];
+    let fit_value = |count, room| {
+        let mut value = amount(count, &ui.units);
+        if value.width() > room {
+            value = amount(count, "auto");
         }
-    } else if (h < n + 1 && w >= n * 9) || h <= 1 {
-        let width = w / n;
+        (value.width() <= room).then_some(value)
+    };
+    let inline = w + 1 >= n * 9;
+    if compact && h < n && !inline {
+        return more_space();
+    }
+    let mini = compact
+        && h >= 3
+        && w >= 56
+        && metrics.iter().enumerate().all(|(i, (_, _, count, _))| {
+            amount(*count, &ui.units).width() <= column_width(w - wordmark::MINI_WIDTH, n, i)
+        });
+    let w = if mini { w - wordmark::MINI_WIDTH } else { w };
+    if compact && w >= n * 14 && h >= 3 {
+        let mut labels = Vec::new();
+        let mut amounts = Vec::new();
+        for (i, (label, _, count, style)) in metrics.iter().enumerate() {
+            let width = column_width(w, n, i);
+            let Some(value) = fit_value(*count, width) else {
+                return more_space();
+            };
+            if i > 0 {
+                labels.push(Span::raw(" "));
+                amounts.push(Span::raw(" "));
+            }
+            let centered = |s: &str| {
+                let pad = width.saturating_sub(s.width()) / 2;
+                cell(&format!("{}{s}", " ".repeat(pad)), width)
+            };
+            labels.push(Span::styled(centered(label), *style));
+            amounts.push(Span::styled(
+                centered(&value),
+                style.add_modifier(Modifier::BOLD),
+            ));
+        }
+        lines.extend([Line::from(labels), Line::from(amounts)]);
+    } else if (!compact && w >= 14 * n) || (h < n + 1 && inline) {
         let mut parts = Vec::new();
-        for (label, count, style) in metrics {
-            let short = if width < 11 {
-                &label[label.len() - 3..]
+        for (i, (label, short, count, style)) in metrics.into_iter().enumerate() {
+            let width = column_width(w, n, i);
+            let Some(value) = fit_value(count, width - short.width()) else {
+                return more_space();
+            };
+            let label = if width < 11 || label.width() + 1 + value.width() > width {
+                short
             } else {
                 label
             };
-            let val = amount(count, "auto");
-            parts.push(Span::styled(cell(&format!("{short} {val}"), width), style))
+            let room = width - label.width() - value.width();
+            let pad = room.saturating_sub(1) / 2;
+            let gap = if room == 0 { "" } else { " " };
+            if i > 0 {
+                parts.push(Span::raw(" "));
+            }
+            parts.push(Span::styled(
+                cell(&format!("{}{label}{gap}{value}", " ".repeat(pad)), width),
+                style.add_modifier(Modifier::BOLD),
+            ))
         }
         lines.push(Line::from(parts))
     } else {
-        for (label, count, style) in metrics {
-            let mut value = amount(count, &ui.units);
-            if value.width() + 6 > w {
-                value = amount(count, "auto")
-            }
+        for (label, short, count, style) in metrics {
+            let Some(value) = fit_value(count, w - short.width()) else {
+                return more_space();
+            };
+            let (name, end) = if value.width() + 7 <= w {
+                (format!(" {label} "), " ")
+            } else {
+                (short.to_owned(), "")
+            };
+            let gap = w - name.width() - end.len();
             lines.push(Line::from(vec![
-                Span::styled(cell(label, 6), p.muted),
-                Span::styled(value, style),
+                Span::styled(name, style),
+                Span::styled(
+                    format!("{value:>gap$}{end}"),
+                    style.add_modifier(Modifier::BOLD),
+                ),
             ]));
         }
     }
@@ -278,99 +357,38 @@ fn cards(a: &App, d: &Dashboard, p: Palette, w: usize, h: usize, compact: bool) 
         };
         lines.splice(pos..pos, shares);
     }
+    if mini {
+        lines.resize_with(3, Line::default);
+        for (line, mut mark) in lines.iter_mut().zip(wordmark::mini(p)) {
+            mark.spans.append(&mut line.spans);
+            *line = mark;
+        }
+    }
     lines
 }
 
-fn bar(v: i64, max: i64, width: usize, p: Palette) -> Span<'static> {
-    let n = if v == 0 || max == 0 || width == 0 {
-        0
-    } else {
-        ((v as f64 / max as f64 * width as f64).round() as usize).clamp(1, width)
-    };
-    Span::styled(
-        format!(
-            "{}{}",
-            if p.ascii { "#" } else { "█" }.repeat(n),
-            " ".repeat(width - n)
-        ),
-        p.secondary,
-    )
-}
-
-fn spark(buckets: &[Bucket], width: usize, p: Palette, selected: Option<usize>) -> Text {
-    let n = width.min(buckets.len());
-    if n == 0 {
-        return Line::default();
-    }
-    let vals: Vec<i64> = (0..n)
-        .map(|i| {
-            buckets[i * buckets.len() / n..(i + 1) * buckets.len() / n]
-                .iter()
-                .map(|b| b.total)
-                .sum()
-        })
-        .collect();
-    let max = vals.iter().copied().max().unwrap_or(0).max(1);
-    let levels: Vec<_> = if p.ascii {
-        ".:-=+*#%@"
-    } else {
-        "·▁▂▃▄▅▆▇█"
-    }
-    .chars()
-    .collect();
-    let mut parts = Vec::new();
-    for (i, v) in vals.into_iter().enumerate() {
-        let index = if v == 0 {
-            0
-        } else {
-            ((v as f64 / max as f64 * 8.).ceil() as usize).clamp(1, 8)
-        };
-        let chosen =
-            selected.is_some_and(|k| k >= i * buckets.len() / n && k < (i + 1) * buckets.len() / n);
-        let glyph = levels[index].to_string();
-        let count = (width / n).clamp(1, 5);
-        let symbols = if count > 1 {
-            format!("{} ", glyph.repeat(count - 1))
-        } else {
-            glyph
-        };
-        parts.push(Span::styled(
-            symbols,
-            if chosen {
-                p.accent.add_modifier(Modifier::UNDERLINED)
-            } else if index == 0 {
-                p.muted
-            } else {
-                p.secondary
-            },
-        ));
-    }
-    Line::from(parts)
-}
-fn rank(row: &Row, group: Group, width: usize, p: Palette, unit: &str) -> Text {
+fn rank(row: &Row, group: Group, width: usize, p: Palette, unit: &str, tone: Style) -> Text {
     let name = short_name(group, &row.name);
     let pct = ratio(row.share);
     let value = amount(row.total, unit);
     let val_width = if width >= 23 {
-        value.width().max(8).min(width / 3)
+        value.width().max(8).min(width - 12)
     } else {
         0
     };
     let name_width = if width >= 35 {
-        (width / 3).min(32)
+        (width / 3).min(32).min(width - val_width - 6)
     } else {
         width.saturating_sub(val_width + 6)
     };
-    let mut parts = vec![Span::styled(cell(name, name_width), p.base)];
+    let mut parts = vec![Span::styled(
+        cell(&model_label(name, name_width), name_width),
+        tone,
+    )];
     let bar_width = width.saturating_sub(val_width + name_width + 8);
     if bar_width > 0 {
         parts.push(Span::raw(" "));
-        parts.push(bar(
-            (row.share * 1_000_000.).round() as i64,
-            1_000_000,
-            bar_width,
-            p,
-        ));
+        parts.extend(chart::meter(row.share, bar_width, p, tone));
     }
     if val_width > 0 {
         parts.push(Span::styled(
@@ -378,7 +396,10 @@ fn rank(row: &Row, group: Group, width: usize, p: Palette, unit: &str) -> Text {
             p.base,
         ));
     }
-    parts.push(Span::styled(format!(" {:>4}", pct), p.accent));
+    parts.push(Span::styled(
+        format!(" {:>4}", pct),
+        tone.add_modifier(Modifier::BOLD),
+    ));
     Line::from(parts)
 }
 fn totals(t: Totals, p: Palette, w: usize) -> Vec<Text> {
@@ -416,22 +437,42 @@ fn heading(label: &str, p: Palette, w: usize) -> Text {
         Span::styled(if p.ascii { "-" } else { "─" }.repeat(remaining), p.border),
     ])
 }
-fn overview(a: &App, d: &Dashboard, p: Palette, w: usize) -> Vec<Text> {
-    let mut lines = cards(a, d, p, w, 8, false);
+fn overview(a: &App, d: &Dashboard, p: Palette, w: usize, h: usize) -> Vec<Text> {
+    let mut lines = Vec::new();
+    let banner = w >= wordmark::WIDTH + 4 && h >= wordmark::HEIGHT + 14;
+    if banner {
+        lines.extend(wordmark::full(p));
+    }
+    lines.extend(cards(a, d, p, w, h, false));
     lines.push(Line::default());
-    lines.push(heading(
-        &format!(
-            "推移   {}   {} tokens",
-            d.selection.range.label(),
-            amount(d.trend.total, &a.cfg.ui.units)
-        ),
-        p,
-        w,
-    ));
-    lines.push(spark(&d.series, w, p, None));
-    lines.push(text(period_label(d), p.muted));
+    let title = format!(
+        "推移   {}   {} tokens",
+        d.selection.range.label(),
+        amount(d.trend.total, &a.cfg.ui.units)
+    );
+    let period = period_label(d);
+    if w >= title.width() + period.width() + 6 {
+        let mut label = heading(&title, p, w - period.width() - 2);
+        label.push_span(Span::styled(format!("  {period}"), p.muted));
+        lines.push(label);
+    } else {
+        lines.push(heading(&title, p, w));
+        lines.push(text(period, p.muted));
+    }
+    let stats = breakdown(a, d, p, w);
+    let room = h.saturating_sub(lines.len() + stats.len() + 1);
+    let ticks = if room >= 3 {
+        chart::scale(d, w, p)
+    } else {
+        None
+    };
+    let rows = room
+        .saturating_sub(usize::from(ticks.is_some()))
+        .clamp(1, 4);
+    lines.extend(chart::history(&d.series, w, rows, p, None));
+    lines.extend(ticks);
     lines.push(Line::default());
-    lines.extend(breakdown(a, d, p, w));
+    lines.extend(stats);
     lines
 }
 
@@ -450,8 +491,15 @@ fn breakdown(a: &App, d: &Dashboard, p: Palette, w: usize) -> Vec<Text> {
     if d.ranking.is_empty() {
         lines.push(text("この条件の記録はありません", p.muted));
     } else {
-        for r in &d.ranking {
-            lines.push(rank(r, d.selection.by, w, p, &a.cfg.ui.units))
+        for (i, r) in d.ranking.iter().enumerate() {
+            lines.push(rank(
+                r,
+                d.selection.by,
+                w,
+                p,
+                &a.cfg.ui.units,
+                p.series[i % p.series.len()],
+            ))
         }
     }
     lines.push(Line::default());
@@ -477,7 +525,10 @@ fn breakdown(a: &App, d: &Dashboard, p: Palette, w: usize) -> Vec<Text> {
         p,
     ));
     if a.page == Page::Models {
-        lines.push(text("左右 期間   b 分類切替   m モデル絞込", p.muted));
+        lines.push(key_hints(
+            &[("左右", "期間"), ("b", "分類切替"), ("m", "モデル絞込")],
+            p,
+        ));
         if let Some(r) = d
             .ranking
             .get(a.scroll.min(d.ranking.len().saturating_sub(1)))
@@ -525,7 +576,12 @@ fn trend(a: &App, d: &Dashboard, p: Palette, w: usize, h: usize) -> Vec<Text> {
     }
     let k = a.selected.min(series.len() - 1);
     if h >= 5 {
-        lines.push(spark(series, w, p, Some(k)))
+        let rows = h.saturating_sub(series.len() + 6).clamp(1, 5);
+        lines.extend(chart::history(series, w, rows, p, Some(k)));
+        if rows > 1 {
+            lines.extend(chart::scale(d, w, p));
+            lines.push(Line::default());
+        }
     }
     let label = |b: &Bucket| {
         d.summary
@@ -559,7 +615,15 @@ fn trend(a: &App, d: &Dashboard, p: Palette, w: usize, h: usize) -> Vec<Text> {
     }
     lines.push(selected_line);
     if h > 7 {
-        lines.push(text("上下 区間   左右 範囲   g 粒度   c 日付指定", p.muted));
+        lines.push(key_hints(
+            &[
+                ("上下", "区間"),
+                ("左右", "範囲"),
+                ("g", "粒度"),
+                ("c", "日付指定"),
+            ],
+            p,
+        ));
     }
     let n = h.saturating_sub(lines.len()).min(series.len());
     let start = k.saturating_sub(n / 2).min(series.len() - n);
@@ -570,10 +634,23 @@ fn trend(a: &App, d: &Dashboard, p: Palette, w: usize, h: usize) -> Vec<Text> {
         let time = format!("{mark} {} ", label(b));
         let count = value.width().max(8).min(w.saturating_sub(time.width()));
         let size = w.saturating_sub(time.width() + count);
+        let chosen = j + start == k;
+        let tone = if chosen {
+            p.accent
+        } else if b.total == peak {
+            p.series[1]
+        } else {
+            p.series[0]
+        };
+        let [bar, track] = chart::meter(b.total as f64 / peak.max(1) as f64, size, p, tone);
         lines.push(Line::from(vec![
-            Span::styled(time, if j + start == k { p.accent } else { p.muted }),
-            bar(b.total, peak, size, p),
-            Span::styled(format!("{value:>count$}"), p.base),
+            Span::styled(time, if chosen { p.accent } else { p.muted }),
+            bar,
+            track,
+            Span::styled(
+                format!("{value:>count$}"),
+                if chosen { p.accent } else { p.base },
+            ),
         ]));
     }
     lines
@@ -737,7 +814,10 @@ fn diagnostics(a: &App, d: &Dashboard, p: Palette, w: usize) -> Vec<Text> {
             }),
             p.base,
         ),
-        text("r 再収集   R 全件検査   4 収集元を編集", p.secondary),
+        key_hints(
+            &[("r", "再収集"), ("R", "全件検査"), ("4", "収集元を編集")],
+            p,
+        ),
     ];
     if s.files == 0 {
         rows.insert(1, text("4 で収集元を確認してください", p.warning));
@@ -777,7 +857,10 @@ fn help(p: Palette, w: usize) -> Vec<Text> {
         ("s", "設定を保存"),
         ("q", "終了"),
     ] {
-        lines.push(pair(&cell(key, 9), action, p))
+        lines.push(Line::from(vec![
+            Span::styled(cell(key, 11), p.key),
+            Span::styled(action, p.secondary),
+        ]))
     }
     lines
 }
@@ -838,22 +921,50 @@ fn tabs(page: Page, p: Palette, w: usize) -> Text {
         if w < 22 && !active {
             continue;
         }
-        let s = if w >= 48 || active {
-            format!("{k} {label}")
+        if active {
+            parts.push(Span::styled(format!("[{k} {label}]"), p.selected));
         } else {
-            k.to_owned()
-        };
-        let title = if active {
-            format!("[{s}]")
-        } else {
-            format!(" {s} ")
-        };
-        parts.push(Span::styled(
-            title,
-            if active { p.selected } else { p.muted },
-        ));
+            parts.push(Span::styled(format!(" {k}"), p.key));
+            let label = if w >= 48 {
+                format!(" {label} ")
+            } else {
+                " ".into()
+            };
+            parts.push(Span::styled(label, p.secondary));
+        }
     }
     Line::from(parts)
+}
+
+fn key_hints(keys: &[(&'static str, &'static str)], p: Palette) -> Text {
+    let mut spans = vec![Span::raw(" ")];
+    for (i, (key, label)) in keys.iter().enumerate() {
+        if i > 0 {
+            spans.push(Span::raw("   "));
+        }
+        spans.push(Span::styled(*key, p.key));
+        if !label.is_empty() {
+            spans.push(Span::styled(format!(" {label}"), p.secondary));
+        }
+    }
+    spans.push(Span::raw(" "));
+    Line::from(spans)
+}
+
+fn context(a: &App, p: Palette, width: usize) -> Text {
+    let tz = a.cfg.general.timezone.to_string();
+    let note = if a.pending_query {
+        "  集計中"
+    } else if a.scanning {
+        "  収集中"
+    } else {
+        ""
+    };
+    let label = model_label(
+        &a.filter_name(),
+        width.saturating_sub(tz.width() + note.width() + 3),
+    );
+    text(format!("{label}   {tz}{note}"), p.muted)
 }
 
 fn hint(a: &App, p: Palette, w: usize) -> Text {
@@ -866,56 +977,66 @@ fn hint(a: &App, p: Palette, w: usize) -> Text {
     if let Some(msg) = &a.failure {
         return text(format!(" {} ", clip(msg, w.saturating_sub(5))), p.error);
     }
-    if a.dates.is_some() {
-        return text(
-            if w < 39 {
-                " Enter 決定 "
+    if a.dates.is_some() || a.settings.as_ref().is_some_and(|s| s.editing()) {
+        return key_hints(
+            if w < 24 {
+                &[("Enter", "決定")]
             } else {
-                " Enter 決定   Esc 取消 "
+                &[("Enter", "決定"), ("Esc", "取消")]
             },
-            p.secondary,
+            p,
         );
     }
     if a.page == Page::Settings {
-        return text(
-            if a.settings.as_ref().is_some_and(|s| s.editing()) {
-                " Enter 決定   Esc 取消 "
-            } else if w >= 39 {
-                " s 保存   Esc 戻る   q 終了 "
+        return key_hints(
+            if w >= 39 {
+                &[("s", "保存"), ("Esc", "戻る"), ("q", "終了")]
             } else {
-                " s 保存 "
+                &[("s", "保存")]
             },
-            p.secondary,
+            p,
         );
     }
     if a.page == Page::Compact {
-        return text(
+        if (19..23).contains(&w) {
+            return Line::from(vec![
+                Span::styled("Enter", p.key),
+                Span::styled(" 詳細 ", p.secondary),
+                Span::styled("q", p.key),
+                Span::styled(" 終了", p.secondary),
+            ]);
+        }
+        return key_hints(
             if w >= 41 {
-                " Enter 詳細   4 設定   ? 操作   q 終了 "
+                &[
+                    ("Enter", "詳細"),
+                    ("4", "設定"),
+                    ("?", "操作"),
+                    ("q", "終了"),
+                ]
             } else if w >= 23 {
-                " Enter 詳細   q 終了 "
+                &[("Enter", "詳細"), ("q", "終了")]
             } else {
-                " Enter "
+                &[("Enter", "")]
             },
-            p.muted,
+            p,
         );
     }
-    let status = if a.pinned {
-        "固定中"
+    let (status, style) = if a.pinned {
+        (" 固定中 ", p.accent)
     } else {
-        "自動縮小"
+        (" 自動縮小 ", p.muted)
     };
-    let action = if w >= 54 {
-        "   Space 固定切替   Esc 縮小   q 終了"
-    } else if w >= 24 {
-        "  Esc 縮小"
-    } else {
-        ""
-    };
-    text(
-        format!(" {status}{action} "),
-        if a.pinned { p.accent } else { p.muted },
-    )
+    let mut line = text(status, style);
+    if w >= 24 {
+        let hints = if w >= 54 {
+            key_hints(&[("Space", "固定切替"), ("Esc", "縮小"), ("q", "終了")], p)
+        } else {
+            key_hints(&[("Esc", "縮小")], p)
+        };
+        line.spans.extend(hints.spans);
+    }
+    line
 }
 
 fn frame_size(bounds: Rect, compact: bool) -> Rect {
@@ -959,15 +1080,28 @@ pub fn draw(frame: &mut Frame, a: &mut App) {
     } else {
         border::PLAIN
     };
-    let mut block = Block::bordered()
+    let mut title = vec![
+        Span::styled(" Tok", p.series[0].add_modifier(Modifier::BOLD)),
+        Span::styled("Tock ", p.series[1].add_modifier(Modifier::BOLD)),
+    ];
+    let status = if w >= 21 {
+        compact_status(a, p, w)
+    } else {
+        Line::default()
+    };
+    if (!compact || w < 60) && w >= status.width() + 17 {
+        title.push(Span::styled(
+            if p.ascii { "#:. " } else { "▓▒░ " },
+            p.border,
+        ));
+    }
+    let block = Block::bordered()
         .border_set(borders)
         .border_style(p.border)
         .style(p.base)
-        .title_top(text(" TokTock ", p.accent))
+        .title_top(Line::from(title))
+        .title_top(status.right_aligned())
         .title_bottom(hint(a, p, w).right_aligned());
-    if w >= 21 {
-        block = block.title_top(compact_status(a, p, w).right_aligned());
-    }
     let mut area = block.inner(rect);
     frame.render_widget(block, rect);
     if w >= 34 {
@@ -976,7 +1110,19 @@ pub fn draw(frame: &mut Frame, a: &mut App) {
     }
     let width = area.width as usize;
     if !compact && area.height >= 3 {
-        put_line(frame, &mut area, tabs(a.page, p, width));
+        let mut menu = tabs(a.page, p, width);
+        if area.height >= 7 && a.settings.is_none() && a.dates.is_none() && a.page != Page::Help {
+            let mut info = context(a, p, width);
+            let gap = width.saturating_sub(menu.width() + info.width());
+            if gap >= 3 {
+                menu.push_span(Span::raw(" ".repeat(gap)));
+                menu.spans.append(&mut info.spans);
+            }
+            put_line(frame, &mut area, menu);
+            put_line(frame, &mut area, info);
+        } else {
+            put_line(frame, &mut area, menu);
+        }
     }
     if let Some(editor) = &a.settings {
         editor.draw(frame, area, p);
@@ -991,24 +1137,6 @@ pub fn draw(frame: &mut Frame, a: &mut App) {
             );
         }
         put_line(frame, &mut area, text(format!("{dates}_"), p.selected));
-    } else if !compact && area.height >= 6 && a.page != Page::Help {
-        let tz = a.cfg.general.timezone.to_string();
-        let note = if a.pending_query {
-            "集計中"
-        } else if a.scanning {
-            "収集中"
-        } else {
-            ""
-        };
-        let label = clip(
-            &a.filter_name(),
-            width.saturating_sub(tz.width() + note.width() + 5),
-        );
-        put_line(
-            frame,
-            &mut area,
-            text(format!("{label}   {tz}  {note}"), p.muted),
-        );
     }
     let height = area.height as usize;
     let lines = match (&a.data, a.page) {
@@ -1032,7 +1160,7 @@ pub fn draw(frame: &mut Frame, a: &mut App) {
             )]
         }
         (Some(d), Page::Compact) => cards(a, d, p, width, height, true),
-        (Some(d), Page::Summary) => overview(a, d, p, width),
+        (Some(d), Page::Summary) => overview(a, d, p, width, height),
         (Some(d), Page::Trend) => trend(a, d, p, width, height),
         (Some(d), Page::Models) => breakdown(a, d, p, width),
         (Some(d), Page::Diagnostics) => diagnostics(a, d, p, width),
@@ -1067,21 +1195,26 @@ mod tests {
                 color: "truecolor".into(),
                 ..Ui::default()
             });
-            let draw = |selected| {
-                let area = Rect::new(0, 0, 3, 1);
-                let mut row = Buffer::empty(area);
-                spark(&buckets, 3, p, selected).render(area, &mut row);
-                row
-            };
-            let plain = draw(None);
-            for i in 0..buckets.len() {
-                let marked = draw(Some(i));
-                let pos = (i as u16, 0);
-                let bar = &marked[pos];
-                assert_eq!(bar.symbol(), plain[pos].symbol());
-                assert_eq!(bar.bg, plain[pos].bg);
-                assert!(!bar.modifier.contains(Modifier::REVERSED));
-                assert_ne!(bar.style(), plain[pos].style());
+            for height in [1, 3, 5] {
+                let draw = |selected| {
+                    let area = Rect::new(0, 0, 3, height);
+                    let mut screen = Buffer::empty(area);
+                    Paragraph::new(chart::history(&buckets, 3, height as usize, p, selected))
+                        .render(area, &mut screen);
+                    screen
+                };
+                let plain = draw(None);
+                for i in 0..buckets.len() {
+                    let marked = draw(Some(i));
+                    for (bar, original) in marked.content().iter().zip(plain.content()) {
+                        assert_eq!(bar.symbol(), original.symbol());
+                        assert_eq!(bar.bg, original.bg);
+                        assert!(!bar.modifier.contains(Modifier::REVERSED));
+                    }
+                    let pos = (i as u16, height - 1);
+                    assert_ne!(marked[pos].style(), plain[pos].style());
+                    assert!(marked[pos].modifier.contains(Modifier::UNDERLINED));
+                }
             }
         }
     }

@@ -154,6 +154,7 @@ fn once(home: &Home, cfg: Config) -> Result<()> {
     scan::scan(home, &cfg, false)?;
     let mut app = App::new(cfg, false);
     app.data = Some(snapshot(home, &app.cfg, app.selection.clone())?);
+    app.cfg.ui.color = "mono".into();
     let mut terminal = Terminal::new(TestBackend::new(80, 24))?;
     terminal.draw(|frame| render::draw(frame, &mut app))?;
     println!("{}", plain(terminal.backend().buffer()));
@@ -288,8 +289,8 @@ mod tests {
         assert!(body.lines().count() <= h as usize);
         body
     }
-    #[test]
-    fn all_screens_stay_inside_terminal_at_each_breakpoint() {
+
+    fn sample_app() -> App {
         let temp = tempfile::tempdir().unwrap();
         let home = Home::at(temp.path().to_owned()).unwrap();
         let mut cfg = Config::default();
@@ -298,6 +299,94 @@ mod tests {
         scan::scan(&home, &cfg, false).unwrap();
         let mut app = App::new(cfg, false);
         app.data = Some(snapshot(&home, &app.cfg, app.selection.clone()).unwrap());
+        app
+    }
+
+    #[test]
+    fn periods_and_percentages_take_priority_over_art_and_long_names() {
+        let mut app = sample_app();
+        app.cfg.ui.units = "exact".into();
+        let d = app.data.as_mut().unwrap();
+        d.summary.today.total = 12345;
+        d.summary.week.total = 100000;
+        d.summary.month.total = 345678;
+        d.weekly = [
+            ("日本語の長いモデル名-large", 68000),
+            ("日本語の長いモデル名-fast", 31990),
+            ("small", 10),
+        ]
+        .into_iter()
+        .map(|(name, total)| crate::aggregate::Row {
+            name: name.into(),
+            total,
+            share: total as f64 / 100000.,
+            is_other: false,
+        })
+        .collect();
+        d.ranking = d.weekly.clone();
+        for (w, h) in [
+            (76, 5),
+            (47, 5),
+            (30, 8),
+            (19, 8),
+            (35, 4),
+            (84, 24),
+            (76, 24),
+        ] {
+            app.page = if h == 24 {
+                Page::Summary
+            } else {
+                Page::Compact
+            };
+            let body = screen(&mut app, w, h);
+            for expected in ["TokTock", "12345", "100000", "345678", "68%", "32%", "<1%"] {
+                assert!(
+                    body.contains(expected),
+                    "{w}x{h} missing {expected}\n{body}"
+                );
+            }
+            if h == 24 {
+                assert!(body.contains("推移") && body.contains("品質"), "{body}");
+            } else {
+                assert!(
+                    body.contains("Enter 詳細") && body.contains("q 終了"),
+                    "{body}"
+                );
+                assert!(body.contains("ge") && body.contains("st"), "{body}");
+            }
+        }
+        app.page = Page::Compact;
+        app.data.as_mut().unwrap().summary.month.total = 1234567890123456;
+        for (w, h) in [(30, 8), (60, 5), (76, 5)] {
+            let body = screen(&mut app, w, h);
+            assert!(body.contains("1234567890123456"), "{w}x{h}\n{body}");
+        }
+    }
+
+    #[test]
+    fn even_the_smallest_compact_frames_keep_units_or_ask_for_space() {
+        let mut app = sample_app();
+        let d = app.data.as_mut().unwrap();
+        d.summary.today.total = 19739;
+        d.summary.week.total = 237209;
+        d.summary.month.total = 293125;
+        for w in 12..=76 {
+            for h in 3..=8 {
+                let body = screen(&mut app, w, h);
+                if w < 28 && h < 5 {
+                    assert!(body.contains("枠を広げて"), "{w}x{h}\n{body}");
+                } else {
+                    for value in ["19.74K", "237.2K", "293.1K"] {
+                        assert!(body.contains(value), "{w}x{h}\n{body}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn all_screens_stay_inside_terminal_at_each_breakpoint() {
+        let mut app = sample_app();
         for page in [
             Page::Compact,
             Page::Summary,

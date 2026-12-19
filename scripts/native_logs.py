@@ -1,6 +1,7 @@
-"""Run actual CLIs against synthetic SSE fixtures on Linux with no external network."""
+"""Test real CLI logs and all five MCP tools against synthetic responses without external access."""
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -64,6 +65,40 @@ def claude_stream(model):
     yield dict(type="message_stop")
 
 
+def request_tools(stream, calls):
+    yield next(stream)
+    for i, (name, args) in enumerate(calls.items()):
+        tool = dict(type="tool_use", id=f"toolu_{name}", name=name, input={})
+        yield dict(type="content_block_start", index=i, content_block=tool)
+        delta = dict(type="input_json_delta", partial_json=json.dumps(args))
+        yield dict(type="content_block_delta", index=i, delta=delta)
+        yield dict(type="content_block_stop", index=i)
+    yield dict(
+        type="message_delta",
+        delta=dict(stop_reason="tool_use", stop_sequence=None),
+        usage=dict(output_tokens=14),
+    )
+    yield dict(type="message_stop")
+
+
+def tool_results(request, calls):
+    results = {}
+    for msg in request["messages"]:
+        if not isinstance(msg["content"], list):
+            continue
+        for block in msg["content"]:
+            if block.get("type") != "tool_result" or block.get("is_error"):
+                continue
+            name = block["tool_use_id"].removeprefix("toolu_")
+            if name not in calls:
+                continue
+            data = block["content"]
+            if isinstance(data, list):
+                data = data[0]["text"]
+            results[name.removeprefix("mcp__toktock__")] = json.loads(data)
+    return results
+
+
 class Fixture(BaseHTTPRequestHandler):
     def log_message(self, *args):
         return
@@ -91,6 +126,12 @@ class Fixture(BaseHTTPRequestHandler):
             if not request.get("stream"):
                 return self.send(b"{}", "application/json", 400)
             events = claude_stream(request.get("model", "fixture"))
+            if self.server.calls:
+                if len(self.server.seen) == 1:
+                    self.server.names = {tool["name"] for tool in request["tools"]}
+                    events = request_tools(events, self.server.calls)
+                else:
+                    self.server.results = tool_results(request, self.server.calls)
         else:
             return self.send(b"{}", "application/json", 404)
         stream = "".join(f"event: {item['type']}\ndata: {json.dumps(item)}\n\n" for item in events)
@@ -204,6 +245,72 @@ def run(root, server):
     for program in programs:
         check_app(root, program, invoke, env["ANTHROPIC_AUTH_TOKEN"])
 
+    for program in programs:
+        if all(Path(f"/tools/{cli}{program.suffix}").is_file() for cli in ("codex", "claude")):
+            exercise_clients(root, windows if program.suffix else env, program, server)
+            break
+
+
+def exercise_clients(root, env, program, server):
+    from client_check import run as invoke, verify_clients
+
+    cli_prefix = []
+    convert = str
+    if program.suffix:
+        from wine_test_runtime import win
+
+        convert = win
+        cli_prefix = [env["WINELOADER"]]
+    codex = [*cli_prefix, convert("/tools/codex" + program.suffix)]
+    claude = [*cli_prefix, convert("/tools/claude" + program.suffix)]
+    home = root / "動作確認 x64"
+    home.mkdir()
+    exe = home / ("toktock" + program.suffix)
+    shutil.copyfile(program, exe)
+    exe.chmod(0o700)
+    cmd = [convert(exe)]
+    clean = {k: v for k, v in env.items() if not k.startswith("ANTHROPIC_")}
+
+    def cli(*args):
+        return json.loads(invoke(root, clean, *cli_prefix, *cmd, *args))
+
+    def state():
+        return [
+            hashlib.sha256(p.read_bytes()).digest()
+            for p in (exe, home / "config/config.toml", home / "data/usage.sqlite3")
+        ]
+
+    def probe(calls):
+        server.seen.clear()
+        server.calls = {"mcp__toktock__" + name: args for name, args in calls.items()}
+        invoke(
+            root,
+            dict(env, ENABLE_TOOL_SEARCH="false"),
+            *claude,
+            "-p",
+            "--tools",
+            "",
+            "--allowedTools",
+            *server.calls,
+            "--max-turns",
+            "2",
+            "--output-format",
+            "json",
+            IN_TEXT,
+        )
+        assert server.seen == ["claude", "claude"]
+        assert server.names == set(server.calls)
+        return server.results
+
+    assert cli("scan", "--json")["total_tokens"] == 2760
+    before = state()
+    summary = cli("summary")
+    assert summary["week"]["total"] == 2760
+    session = cli("sessions")[0]
+    verify_clients(root, clean, cmd, codex, claude, summary, session, project=convert(root), probe=probe)
+    assert state() == before
+    print("PASS client registration and queries left executable, configuration and DB unchanged")
+
 
 def check_app(root, program, invoke, test_value):
     app = root / program.stem
@@ -278,6 +385,7 @@ def launch(temp):
         "--dir",
         "/tools",
     ]
+    cmd.extend(["--ro-bind", str(Path(__file__).resolve().with_name("client_check.py")), "/client_check.py"])
     tools = dict(codex=args.codex, claude=args.claude, toktock=args.toktock)
     if args.also:
         tools["toktock-other"] = args.also
@@ -319,11 +427,14 @@ def launch(temp):
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Run the test with assertions enabled")
     if Path(__file__).resolve() != Path("/test.py") or os.environ.get("HOME") != "/tmp":
         with tempfile.TemporaryDirectory() as scratch:
             raise SystemExit(launch(Path(scratch)))
     with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as server:
         server.seen = []
+        server.calls = {}
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             run(Path(temp), server)

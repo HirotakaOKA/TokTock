@@ -28,7 +28,7 @@
 
 ## 実際の CLI が書き出す形式
 
-[Codex の応答テスト](https://github.com/openai/codex/blob/8aedba0c4f5e0f52abb8e49388d9cc8b1f84ec1e/codex-rs/core/tests/common/responses.rs#L885-L942) と [Claude のストリーミング仕様](https://platform.claude.com/docs/en/build-with-claude/streaming) を基に固定の応答を用意した。`scripts/native_logs.py` が外部通信を遮断し、Linux 版と Wine 10 上の Windows x64 版の CLI にローカルサーバーから1応答ずつ返した。外部のモデルを呼び出さず、利用者の設定や認証情報も渡していない。
+[Codex の応答テスト](https://github.com/openai/codex/blob/8aedba0c4f5e0f52abb8e49388d9cc8b1f84ec1e/codex-rs/core/tests/common/responses.rs#L885-L942) と [Claude のストリーミング仕様](https://platform.claude.com/docs/en/build-with-claude/streaming) を基に固定の応答を用意した。`scripts/native_logs.py` のログ生成試験では、外部通信を遮断し、Linux 版と Wine 10 上の Windows x64 版の CLI にローカルサーバーから1応答ずつ返した。外部のモデルを呼び出さず、利用者の設定や認証情報も渡していない。
 
 - Codex CLI 0.172.0-alpha.2 では、`token_usage_record` と `token_count` がそれぞれ1行あった。前者にモデル名はなかった。`session_meta.id` と `thread_id`、`turn_context.turn_id` と応答の `turn_id` が一致したため、ターンの指定を使った。合計は110。
 - Claude Code 2.1.353 は2つのテキストブロックを、同じメッセージ ID の `assistant` 2行として保存した。合計は2,650。`api-request` とその `-route`、`-blob`、`-shape`、`atis-latch`、`cost-state` は応答を表さないため除いた。

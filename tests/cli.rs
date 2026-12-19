@@ -101,3 +101,47 @@ fn config_errors_are_diagnostic_and_do_not_echo_values() {
     assert!(!err.contains("sensitive-example"));
     assert_eq!(fs::read_to_string(path).unwrap(), input);
 }
+
+#[test]
+fn forced_exit_during_a_file_commit_keeps_the_previous_snapshot() {
+    use std::{
+        io::Write,
+        process::Stdio,
+        time::{Duration, Instant},
+    };
+    let app = Portable::new();
+    app.json(&["scan", "--json"]);
+    let path = app.dir.path().join("base/sessions/2026/05/01/a.jsonl");
+    let mut f = std::io::BufWriter::new(fs::OpenOptions::new().append(true).open(&path).unwrap());
+    let n = 18000;
+    for id in 0..n {
+        writeln!(f,r#"{{"type":"token_usage_record","timestamp":"2026-05-01T00:00:00Z","payload":{{"response_id":"fresh-{id}","thread_id":"alpha","model":"gpt-test","usage":{{"input_tokens":2,"cached_input_tokens":1,"reasoning_output_tokens":0,"output_tokens":1,"total_tokens":3}}}}}}"#).unwrap();
+    }
+    drop(f);
+    let wal = app.dir.path().join("data/usage.sqlite3-wal");
+    let mut child = app.cmd().arg("scan").stdout(Stdio::null()).spawn().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(45);
+    loop {
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "scan finished before its WAL could be observed"
+        );
+        if wal.metadata().is_ok_and(|m| m.len() > 65536) {
+            break;
+        }
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("no WAL writes");
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let old = app.json(&["doctor", "--json"]);
+    assert_eq!(old["database"], "ok");
+    assert_eq!(old["collection"]["total_tokens"], 2727);
+    let next = app.json(&["scan", "--json"]);
+    assert_eq!(next["total_tokens"], 2727 + 3 * n);
+    assert_eq!(app.json(&["scan", "--json"])["stats"]["parsed_bytes"], 0);
+}

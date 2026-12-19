@@ -77,9 +77,12 @@ pub(super) fn swap(home: &Home, image: &[u8], remember: bool) -> Result<()> {
         ensure!(read(&saved, EXE_LIMIT)? == old, INVALID)
     }
     let next = prepared(&exe, image)?;
-    if remember {
-        publish(&home.local(Path::new(MARKER))?, hash.as_bytes())?;
-    }
+    let marker = if remember {
+        let path = home.local(Path::new(MARKER))?;
+        Some((prepared(&path, hash.as_bytes())?, path))
+    } else {
+        None
+    };
     // Windows can keep a running image open. Rename it on the same volume first.
     fs::rename(&exe, &saved)
         .context("起動中のファイルを移動できません。ほかの TokTock を閉じてください。")?;
@@ -88,6 +91,12 @@ pub(super) fn swap(home: &Home, image: &[u8], remember: bool) -> Result<()> {
             fs::rename(&saved, &exe).context(RESTORE)?
         }
         bail!("更新を中止しました。前の版を保持しました。")
+    }
+    if let Some((temp, path)) = marker
+        && temp.persist(path).is_err()
+    {
+        fs::rename(&saved, &exe).context(RESTORE)?;
+        bail!("復元先を記録できなかったため、元の版に戻しました。")
     }
     Ok(())
 }
@@ -143,6 +152,20 @@ mod tests {
         assert!(previous(&home).is_err());
         assert_eq!(fs::read(home.config_path()).unwrap(), before);
         assert_eq!(fs::read(db).unwrap(), b"kept");
+    }
+
+    #[test]
+    fn a_failed_backup_marker_write_restores_the_executable() {
+        let root = tempfile::tempdir().unwrap();
+        let home = Home::at(root.path().into()).unwrap();
+        let _lock = home.lock("updates/update.lock").unwrap();
+        let exe = home.root().join("toktock.exe");
+        let old = sample_image(1);
+        fs::write(&exe, &old).unwrap();
+        fs::create_dir(home.root().join(MARKER)).unwrap();
+        assert!(swap(&home, &sample_image(2), true).is_err());
+        assert_eq!(fs::read(&exe).unwrap(), old);
+        assert!(home.root().join(MARKER).is_dir());
     }
 
     #[test]

@@ -163,22 +163,26 @@ impl Request {
             accept,
         ])
         .arg(format!("repos/{REPO}/releases/{resource}"));
+        // Only gh's existing login may authorize a download. Never inherit tokens or log roots.
+        cmd.env_clear();
         for key in [
-            "GH_HOST",
-            "GH_REPO",
-            "GH_HTTP_UNIX_SOCKET",
-            "GH_DEBUG",
-            "GH_LOG_LEVEL",
-            "DEBUG",
-            "GH_FORCE_TTY",
-            "CLICOLOR_FORCE",
-            "GH_PAGER",
-            "PAGER",
-            "GH_API_URL",
-            "GITHUB_API_URL",
-            "GITHUB_SERVER_URL",
+            "SystemRoot",
+            "WINDIR",
+            "SystemDrive",
+            "USERPROFILE",
+            "APPDATA",
+            "LOCALAPPDATA",
+            "TEMP",
+            "TMP",
+            "HOME",
+            "GH_CONFIG_DIR",
+            "XDG_CONFIG_HOME",
+            "XDG_RUNTIME_DIR",
+            "DBUS_SESSION_BUS_ADDRESS",
         ] {
-            cmd.env_remove(key);
+            if let Some(value) = env::var_os(key) {
+                cmd.env(key, value);
+            }
         }
         cmd.env("GH_PROMPT_DISABLED", "1")
             .env("GH_NO_UPDATE_NOTIFIER", "1")
@@ -345,8 +349,12 @@ mod tests {
             "GH_LOG_LEVEL",
             "GH_HTTP_UNIX_SOCKET",
             "GH_FORCE_TTY",
+            "GH_TOKEN",
+            "GITHUB_TOKEN",
+            "CODEX_HOME",
+            "CLAUDE_CONFIG_DIR",
         ] {
-            assert_eq!(vars.get(std::ffi::OsStr::new(key)), Some(&None));
+            assert!(!vars.contains_key(std::ffi::OsStr::new(key)));
         }
         for key in [
             "GH_PROMPT_DISABLED",

@@ -7,3 +7,4 @@ pub mod domain;
 pub mod report;
 pub mod scan;
 pub mod tui;
+pub mod update;

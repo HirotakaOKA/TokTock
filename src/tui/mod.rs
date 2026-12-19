@@ -185,7 +185,8 @@ pub fn run(home: Home, config_only: bool, single: bool) -> Result<()> {
     if home.database(&a.cfg)?.is_file() {
         reader.request(&mut a)
     }
-    let worker = Worker::start(home, a.cfg.clone());
+    let worker = Worker::start(home.clone(), a.cfg.clone());
+    let mut automatic = crate::update::Automatic::default();
     let mut repaint = true;
     let mut next_refresh = Instant::now() + Duration::from_secs(60);
     loop {
@@ -215,6 +216,9 @@ pub fn run(home: Home, config_only: bool, single: bool) -> Result<()> {
                     if matches!(a.saved(*cfg), Effect::Quit) {
                         return Ok(());
                     }
+                    if !a.cfg.update.auto_download {
+                        a.update = None;
+                    }
                     screen.listen(a.cfg.ui.hover_expand);
                     reader.request(&mut a);
                 }
@@ -223,6 +227,10 @@ pub fn run(home: Home, config_only: bool, single: bool) -> Result<()> {
                     a.notice = Some(message)
                 }
             }
+            repaint = true;
+        }
+        if !config_only && let Some(msg) = automatic.poll(&home, a.cfg.update.auto_download) {
+            a.update = Some(msg);
             repaint = true;
         }
         repaint |= reader.receive(&mut a);

@@ -12,7 +12,7 @@ use toktock::{
     config::{self, Home},
     db,
     domain::Provider,
-    report, scan, tui,
+    report, scan, tui, update,
 };
 
 #[derive(Parser)]
@@ -39,6 +39,11 @@ enum Action {
     },
     /// 同じ端末で設定を編集
     Config,
+    /// 非公開 GitHub Releases から Windows x64 版を更新
+    Update {
+        #[command(subcommand)]
+        action: update::Action,
+    },
     /// ローカルのログから使用量を同期
     Scan {
         /// 読み込み済みの行も含めて再検査
@@ -83,6 +88,7 @@ fn run() -> Result<()> {
     match cli.command.unwrap_or(Action::Tui { once: false }) {
         Action::Tui { once } => tui::run(home, false, once)?,
         Action::Config => tui::run(home, true, false)?,
+        Action::Update { action } => println!("{}", update::run(&home, action)?),
         Action::Scan { verify, json } => {
             let cfg = home.init()?;
             let s = scan::scan(&home, &cfg, verify)?;

@@ -1,0 +1,441 @@
+use crate::{
+    aggregate::{self, Filter, Granularity, Group, Period, Window},
+    config::{Config, Home},
+    db,
+    domain::{Provider, valid_model},
+    report, scan,
+};
+use chrono::{DateTime, Duration, Utc};
+use chrono_tz::Tz;
+use rmcp::{
+    ErrorData, RoleServer, ServerHandler, ServiceExt,
+    model::{
+        CallToolRequestParams, CallToolResponse, CallToolResult, CustomRequest, CustomResult,
+        ErrorCode, Implementation, JsonObject, ListToolsResult, PaginatedRequestParams,
+        ServerCapabilities, ServerConfig, Tool, ToolAnnotations,
+    },
+    service::{QuitReason, RequestContext},
+    transport::{async_rw::AsyncRwTransport, stdio_pipes},
+};
+use serde_json::{Value, json};
+
+const MAX_RESULT_BYTES: usize = 512 * 1024;
+const INVALID: &str = "引数の名前・型・値を確認してください。";
+const RANGE: &str =
+    "from と to を時差付き RFC 3339 で指定してください。開始は終了より前、期間は3660日以内です。";
+const READ: &str = "使用量を読み取れません。toktock doctor で収集状態を確認してください。";
+type Answer<T> = Result<T, &'static str>;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Summary,
+    Series,
+    Models,
+    Session,
+    Status,
+}
+
+const TOOLS: [(&str, Kind, &str); 5] = [
+    (
+        "get_usage_summary",
+        Kind::Summary,
+        "Get token totals and model and provider shares. Calendar weeks start on Monday.",
+    ),
+    (
+        "get_usage_timeseries",
+        Kind::Series,
+        "Get up to 1500 time buckets. A bucket with no events is not proof of missing data.",
+    ),
+    (
+        "get_usage_by_model",
+        Kind::Models,
+        "Get top models plus Other. unknown_ratio is the fraction of tokens with no model.",
+    ),
+    (
+        "get_session_usage",
+        Kind::Session,
+        "Get session totals including undated events. Use the anonymous key from toktock sessions.",
+    ),
+    (
+        "get_collection_status",
+        Kind::Status,
+        "Get the last scan, data quality and collection statistics. Does not start a scan.",
+    ),
+];
+
+fn schema(kind: Kind) -> JsonObject {
+    let mut fields = JsonObject::new();
+    let mut schema = JsonObject::from_iter([
+        ("type".into(), json!("object")),
+        ("additionalProperties".into(), json!(false)),
+    ]);
+    if kind != Kind::Status {
+        fields.insert(
+            "provider".into(),
+            json!({"type":"string","enum":["codex","claude_code"]}),
+        );
+    }
+    if kind == Kind::Session {
+        fields.insert(
+            "session_key".into(),
+            json!({"type":"string","pattern":"^[0-9a-f]{32}$"}),
+        );
+        schema.insert("required".into(), json!(["session_key"]));
+    }
+    if matches!(kind, Kind::Summary | Kind::Models | Kind::Series) {
+        fields.insert(
+            "timezone".into(),
+            json!({"type":"string","description":"IANA zone, defaults to the TokTock setting."}),
+        );
+        fields.insert(
+            "model".into(),
+            json!({
+                "type":"string","minLength":1,"maxLength":96,"pattern":"^[A-Za-z0-9._+:-]+$",
+                "description":"Exact model name. Unavailable when models are hidden."
+            }),
+        );
+        fields.insert("from".into(), json!({"type":"string","format":"date-time","description":"Inclusive start with UTC offset."}));
+        fields.insert("to".into(), json!({"type":"string","format":"date-time","description":"Exclusive end with UTC offset, up to 3660 days after the start."}));
+        if kind == Kind::Series {
+            fields.insert(
+                "granularity".into(),
+                json!({"type":"string","enum":["hour","day","week","month"]}),
+            );
+            schema.insert("required".into(), json!(["from", "to", "granularity"]));
+        } else {
+            fields.insert(
+                "period".into(),
+                json!({
+                    "type":"string","enum":["today","week","month","custom"],"default":"today",
+                    "description":"Only custom accepts and requires from and to."
+                }),
+            );
+            schema.insert(
+                "if".into(),
+                json!({"required":["period"],"properties":{"period":{"const":"custom"}}}),
+            );
+            schema.insert("then".into(), json!({"required":["from","to"]}));
+            schema.insert(
+                "else".into(),
+                json!({"properties":{"from":false,"to":false}}),
+            );
+        }
+        if kind == Kind::Models {
+            fields.insert(
+                "limit".into(),
+                json!({"type":"integer","minimum":1,"maximum":100,"default":10}),
+            );
+        }
+    }
+    schema.insert("properties".into(), Value::Object(fields));
+    schema
+}
+
+struct Server(Home);
+
+impl ServerHandler for Server {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(Implementation::new("TokTock", env!("CARGO_PKG_VERSION")))
+    }
+
+    async fn list_tools(
+        &self,
+        _: Option<PaginatedRequestParams>,
+        _: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, ErrorData> {
+        let tools = TOOLS
+            .into_iter()
+            .map(|(name, kind, description)| {
+                Tool::new(name, description, schema(kind)).with_annotations(
+                    ToolAnnotations::new()
+                        .read_only(true)
+                        .open_world(false)
+                        .destructive(false)
+                        .idempotent(true),
+                )
+            })
+            .collect();
+        Ok(ListToolsResult::with_all_items(tools))
+    }
+
+    async fn on_custom_request(
+        &self,
+        _: CustomRequest,
+        _: RequestContext<RoleServer>,
+    ) -> Result<CustomResult, ErrorData> {
+        Err(ErrorData::new(
+            ErrorCode::METHOD_NOT_FOUND,
+            "Unknown method",
+            None,
+        ))
+    }
+
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        _: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        let (_, kind, _) = TOOLS
+            .into_iter()
+            .find(|(name, _, _)| *name == request.name)
+            .ok_or_else(|| ErrorData::invalid_params("Unknown tool", None))?;
+        let now = Utc::now();
+        let error = |message: &'static str| {
+            CallToolResult::structured_error(json!({
+                "message": message, "as_of_utc": now, "timezone": null, "period_start_utc": null,
+                "period_end_utc": null, "data_quality": null, "last_scan_utc": null, "stale": true
+            }))
+        };
+        let result = match execute(&self.0, kind, request.arguments.unwrap_or_default(), now) {
+            Ok(value) => CallToolResult::structured(value),
+            Err(message) => error(message),
+        };
+        if !serde_json::to_vec(&result).is_ok_and(|b| b.len() <= MAX_RESULT_BYTES) {
+            return Ok(error("応答が大きすぎます。期間や件数を減らしてください。").into());
+        }
+        Ok(result.into())
+    }
+}
+
+pub fn serve(home: Home) -> anyhow::Result<()> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    runtime.block_on(async {
+        let (input, output) = stdio_pipes();
+        let transport = AsyncRwTransport::new_server(input, output).with_max_line_length(64 * 1024);
+        let service = Server(home)
+            .serve(transport)
+            .await
+            .map_err(|_| anyhow::anyhow!("MCP の接続を開始できません。"))?;
+        match service.waiting().await {
+            Ok(QuitReason::Closed | QuitReason::Cancelled) => Ok(()),
+            _ => anyhow::bail!("MCP の接続が中断されました。"),
+        }
+    })
+}
+
+enum Query {
+    Summary(Window, Filter),
+    Series(Window, Filter, Granularity),
+    Models(Window, Filter, usize),
+    Session(String, Option<Provider>),
+    Status,
+}
+
+fn text(args: &mut JsonObject, key: &str) -> Answer<Option<String>> {
+    match args.remove(key) {
+        None => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s)),
+        _ => Err(INVALID),
+    }
+}
+
+fn provider(value: &str) -> Answer<Provider> {
+    match value {
+        "codex" => Ok(Provider::Codex),
+        "claude_code" => Ok(Provider::ClaudeCode),
+        _ => Err(INVALID),
+    }
+}
+
+fn valid_key(key: &str) -> bool {
+    key.len() == 32 && key.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn custom(args: &mut JsonObject) -> Answer<Window> {
+    let mut timestamp = |key| {
+        let value = text(args, key)?.ok_or(RANGE)?;
+        if !matches!(value.as_bytes().get(10), Some(b'T' | b't')) {
+            return Err(RANGE);
+        }
+        DateTime::parse_from_rfc3339(&value)
+            .map(|v| v.to_utc())
+            .map_err(|_| RANGE)
+    };
+    Window::new(timestamp("from")?, timestamp("to")?).map_err(|_| RANGE)
+}
+
+fn parse(
+    kind: Kind,
+    mut args: JsonObject,
+    cfg: &Config,
+    now: DateTime<Utc>,
+) -> Answer<(Query, Tz)> {
+    let mut tz = cfg.general.timezone;
+    let source = if kind == Kind::Status {
+        None
+    } else {
+        text(&mut args, "provider")?
+            .as_deref()
+            .map(provider)
+            .transpose()?
+    };
+    let query = match kind {
+        Kind::Status => Query::Status,
+        Kind::Session => {
+            let key = text(&mut args, "session_key")?.ok_or(INVALID)?;
+            if !valid_key(&key) {
+                return Err(INVALID);
+            }
+            Query::Session(key, source)
+        }
+        Kind::Summary | Kind::Models | Kind::Series => {
+            if let Some(zone) = text(&mut args, "timezone")? {
+                tz = zone.parse().map_err(|_| INVALID)?;
+            }
+            let model = text(&mut args, "model")?;
+            if cfg.mcp.hide_models && model.is_some() {
+                return Err("モデルを非表示にしているため、モデル名で絞り込めません。");
+            }
+            if model.as_ref().is_some_and(|m| !valid_model(m)) {
+                return Err(INVALID);
+            }
+            let filter = Filter {
+                provider: source,
+                model,
+                session_key: None,
+            };
+            if kind == Kind::Series {
+                let granularity = match text(&mut args, "granularity")?.as_deref() {
+                    Some("hour") => Granularity::Hour,
+                    Some("day") => Granularity::Day,
+                    Some("week") => Granularity::Week,
+                    Some("month") => Granularity::Month,
+                    _ => return Err(INVALID),
+                };
+                Query::Series(custom(&mut args)?, filter, granularity)
+            } else {
+                let calendar = |p| Window::calendar(now, tz, p).map_err(|_| RANGE);
+                let window = match text(&mut args, "period")?.as_deref() {
+                    None | Some("today") => calendar(Period::Today)?,
+                    Some("week") => calendar(Period::Week)?,
+                    Some("month") => calendar(Period::Month)?,
+                    Some("custom") => custom(&mut args)?,
+                    _ => return Err(INVALID),
+                };
+                if kind == Kind::Models {
+                    let limit = match args.remove("limit") {
+                        None => 10,
+                        Some(value) => value
+                            .as_u64()
+                            .filter(|n| (1..=100).contains(n))
+                            .ok_or(INVALID)? as usize,
+                    };
+                    Query::Models(window, filter, limit)
+                } else {
+                    Query::Summary(window, filter)
+                }
+            }
+        }
+    };
+    if !args.is_empty() {
+        return Err(INVALID);
+    }
+    Ok((query, tz))
+}
+
+fn execute(home: &Home, kind: Kind, args: JsonObject, now: DateTime<Utc>) -> Answer<Value> {
+    let cfg = home
+        .read()
+        .map_err(|_| "TokTock の設定を確認してください。")?;
+    let (query, tz) = parse(kind, args, &cfg, now)?;
+    let path = home.database(&cfg).map_err(|_| READ)?;
+    let mut reader = db::reader(&path)
+        .map_err(|_| "DB を開けません。初回は toktock scan を実行してください。")?;
+    let tx = reader.transaction().map_err(|_| READ)?;
+    let status = scan::status(&tx).map_err(|_| READ)?;
+    let mut result = json!({
+        "as_of_utc": now, "timezone": tz, "period_start_utc": null, "period_end_utc": null,
+        "data_quality": {
+            "undated_events": status.undated_events, "undated_tokens": status.undated_tokens,
+            "collection_warnings": status.warnings(), "collection_gaps": status.issues.gaps,
+            "pending_files": status.pending_files
+        },
+        "last_scan_utc": status.last_scan_utc,
+        "stale": status.stale(now, cfg.general.refresh_interval_seconds)
+    });
+    match query {
+        Query::Status => result["collection"] = json!(status),
+        Query::Session(key, source) => {
+            let session = report::sessions(&tx, Some(&key), source, 1)
+                .map_err(|_| READ)?
+                .into_iter()
+                .next()
+                .ok_or("該当するセッションがありません。")?;
+            if provider(&session.provider).is_err()
+                || !matches!(session.agent.as_str(), "root" | "child" | "unknown")
+                || session.parent_key.as_deref().is_some_and(|v| !valid_key(v))
+            {
+                return Err(READ);
+            }
+            result["period_start_utc"] = json!(session.first_event_utc);
+            result["period_end_utc"] = json!(
+                session
+                    .last_event_utc
+                    .and_then(|t| t.checked_add_signed(Duration::milliseconds(1)))
+            );
+            result["session"] = json!(session);
+        }
+        Query::Series(window, filter, granularity) => {
+            let buckets = aggregate::timeseries(&tx, window, tz, &filter, granularity).map_err(
+                |_| "推移を取得できません。期間を1500区間以内にして、収集状態を確認してください。",
+            )?;
+            result["period_start_utc"] = json!(window.start);
+            result["period_end_utc"] = json!(window.end);
+            result["granularity"] = json!(granularity);
+            result["data_gaps"] = json!({
+                "empty_buckets":buckets.iter().filter(|b| b.events == 0).count(),
+                "collection_gaps":status.issues.gaps
+            });
+            result["buckets"] = json!(buckets);
+        }
+        Query::Summary(window, ref filter) | Query::Models(window, ref filter, _) => {
+            result["period_start_utc"] = json!(window.start);
+            result["period_end_utc"] = json!(window.end);
+            let totals = aggregate::totals(&tx, window, filter).map_err(|_| READ)?;
+            result["totals"] = json!(totals);
+            let limit = if let Query::Models(_, _, limit) = query {
+                let unknown = match filter.model.as_deref() {
+                    None if totals.unknown_model_events > 0 => {
+                        let filter = Filter {
+                            model: Some("unknown".into()),
+                            ..filter.clone()
+                        };
+                        aggregate::totals(&tx, window, &filter)
+                            .map_err(|_| READ)?
+                            .total
+                    }
+                    Some("unknown") => totals.total,
+                    _ => 0,
+                };
+                result["unknown_ratio"] = json!(if totals.total > 0 {
+                    unknown as f64 / totals.total as f64
+                } else {
+                    0.0
+                });
+                limit
+            } else {
+                let rows = aggregate::breakdown(&tx, window, filter, Group::Provider, 2)
+                    .map_err(|_| READ)?;
+                if rows.iter().any(|row| provider(&row.name).is_err()) {
+                    return Err(READ);
+                }
+                result["by_provider"] = json!(rows);
+                cfg.ui.max_models
+            };
+            result["by_model"] = if cfg.mcp.hide_models {
+                json!([])
+            } else {
+                let rows = aggregate::breakdown(&tx, window, filter, Group::Model, limit)
+                    .map_err(|_| READ)?;
+                if rows.iter().any(|row| !valid_model(&row.name)) {
+                    return Err(READ);
+                }
+                json!(rows)
+            };
+        }
+    }
+    Ok(result)
+}

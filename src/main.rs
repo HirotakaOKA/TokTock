@@ -39,6 +39,8 @@ enum Action {
     },
     /// 同じ端末で設定を編集
     Config,
+    /// 使用量を照会する読み取り専用 stdio MCP サーバー
+    Mcp,
     /// 非公開 GitHub Releases から Windows x64 版を更新
     Update {
         #[command(subcommand)]
@@ -88,6 +90,7 @@ fn run() -> Result<()> {
     match cli.command.unwrap_or(Action::Tui { once: false }) {
         Action::Tui { once } => tui::run(home, false, once)?,
         Action::Config => tui::run(home, true, false)?,
+        Action::Mcp => toktock::mcp::serve(home)?,
         Action::Update { action } => println!("{}", update::run(&home, action)?),
         Action::Scan { verify, json } => {
             let cfg = home.init()?;

@@ -668,6 +668,7 @@ dependencies = [
  "chrono-tz",
  "clap",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

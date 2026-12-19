@@ -1,0 +1,277 @@
+use serde_json::json;
+use std::{
+    fs::{self, OpenOptions},
+    io::Write,
+    path::Path,
+};
+use tempfile::{TempDir, tempdir};
+use toktock::{
+    config::{Config, Home},
+    db,
+    scan::{scan, status},
+};
+
+fn setup() -> (TempDir, Home, Config) {
+    let dir = tempdir().unwrap();
+    let h = Home::at(dir.path().to_owned()).unwrap();
+    let mut cfg = h.init().unwrap();
+    cfg.collectors.codex.paths = vec![h.root().join("codex")];
+    cfg.collectors.claude_code.paths = vec![h.root().join("claude")];
+    for path in [
+        &cfg.collectors.codex.paths[0],
+        &cfg.collectors.claude_code.paths[0],
+    ] {
+        fs::create_dir_all(path).unwrap()
+    }
+    h.save(&cfg, &Config::default()).unwrap();
+    (dir, h, cfg)
+}
+
+fn get(h: &Home, cfg: &Config) -> (i64, i64) {
+    let reader = db::reader(&h.database(cfg).unwrap()).unwrap();
+    reader
+        .query_row(
+            "SELECT count(*),COALESCE(SUM(total),0) FROM usage",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap()
+}
+fn append(path: &Path, s: &str) {
+    OpenOptions::new()
+        .append(true)
+        .open(path)
+        .unwrap()
+        .write_all(s.as_bytes())
+        .unwrap();
+}
+fn claude(mid: &str, out: i64, finalized: bool) -> String {
+    let stop = finalized.then_some("end_turn");
+    json!({"type":"assistant","sessionId":"s-private","requestId":"test-request","timestamp":"2026-02-01T11:00:01Z","message":{"id":mid,"model":"claude-test","content":[{"text":"sentinel-private-content"}],"usage":{"input_tokens":2,"cache_read_input_tokens":3,"cache_creation_input_tokens":5,"output_tokens":out},"stop_reason":stop}}).to_string()+"\n"
+}
+fn counts(n: i64) -> serde_json::Value {
+    json!({"input_tokens":n,"cached_input_tokens":0,"output_tokens":0,"reasoning_output_tokens":0,"total_tokens":n})
+}
+fn snap(n: i64, last: i64) -> String {
+    json!({"type":"event_msg","timestamp":"2026-02-01T11:00:02Z","payload":{"type":"token_count","info":{"total_token_usage":counts(n),"last_token_usage":counts(last)}}}).to_string()+"\n"
+}
+fn modern(id: &str, n: i64, end: i64) -> String {
+    json!({"type":"token_usage_record","timestamp":"2026-02-01T11:00:02Z","payload":{"response_id":id,"thread_id":"s-private","model":"gpt-test","usage":counts(n),"thread_token_usage":counts(end)}}).to_string()+"\n"
+}
+fn meta() -> String {
+    json!({"type":"session_meta","payload":{"id":"s-private","cwd":"sentinel-private-path"}})
+        .to_string()
+        + "\n"
+}
+
+#[test]
+fn old_and_new_codex_counters_reconcile_across_files_and_restart() {
+    let (_d, h, c) = setup();
+    let p = h.root().join("codex/a.jsonl");
+    let copy = h.root().join("codex/b.jsonl");
+    fs::write(&p, meta() + &snap(10, 10) + &snap(17, 7) + &snap(17, 7)).unwrap();
+    scan(&h, &c, false).unwrap();
+    assert_eq!(get(&h, &c), (2, 17));
+    fs::write(&copy, meta() + &modern("id-1", 7, 17)).unwrap();
+    for n in 0..10 {
+        let report = scan(&h, &c, false).unwrap();
+        assert_eq!(get(&h, &c), (2, 17));
+        if n > 0 {
+            assert_eq!(report.stats.parsed_bytes, 0)
+        }
+    }
+    fs::remove_file(&copy).unwrap();
+    scan(&h, &c, true).unwrap();
+    assert_eq!(get(&h, &c), (2, 17));
+    append(&p, &modern("id-1", 7, 17));
+    scan(&h, &c, false).unwrap();
+    assert_eq!(get(&h, &c), (2, 17));
+    fs::copy(&p, &copy).unwrap();
+    scan(&h, &c, false).unwrap();
+    fs::remove_file(&p).unwrap();
+    scan(&h, &c, false).unwrap();
+    assert_eq!(get(&h, &c), (2, 17));
+}
+
+#[test]
+fn complete_lines_only_and_lower_final_value_wins() {
+    let (_d, h, c) = setup();
+    let p = h.root().join("claude/s.jsonl");
+    let copy = h.root().join("claude/copy.jsonl");
+    fs::write(&p, claude("m", 9, false)).unwrap();
+    fs::copy(&p, &copy).unwrap();
+    append(&p, "bad-json\n");
+    let next = claude("m", 4, true);
+    append(&p, &next[..next.len() - 1]);
+    let report = scan(&h, &c, false).unwrap();
+    assert_eq!(report.pending_files, 1);
+    assert_eq!(report.issues.invalid_json, 1);
+    assert_eq!(get(&h, &c), (1, 19));
+    append(&p, "\n");
+    let report = scan(&h, &c, false).unwrap();
+    assert_eq!(report.pending_files, 0);
+    assert_eq!(report.stats.parsed_bytes, next.len() as u64);
+    assert_eq!(get(&h, &c), (1, 14));
+    fs::remove_file(p).unwrap();
+    scan(&h, &c, false).unwrap();
+    assert_eq!(get(&h, &c), (1, 19));
+    fs::remove_file(copy).unwrap();
+    scan(&h, &c, false).unwrap();
+    assert_eq!(get(&h, &c), (0, 0));
+}
+
+#[test]
+fn rewrite_then_grow_truncate_rotate_and_recreate() {
+    let (_d, h, c) = setup();
+    let p = h.root().join("claude/s.jsonl");
+    fs::write(&p, claude("a", 1, true)).unwrap();
+    scan(&h, &c, false).unwrap();
+    fs::write(&p, claude("a", 3, true) + &claude("b", 4, true)).unwrap();
+    scan(&h, &c, false).unwrap();
+    assert_eq!(get(&h, &c), (2, 27));
+    fs::write(&p, claude("a", 2, true)).unwrap();
+    scan(&h, &c, false).unwrap();
+    assert_eq!(get(&h, &c), (1, 12));
+    fs::rename(&p, p.with_extension("bak")).unwrap();
+    fs::write(&p, claude("c", 6, true)).unwrap();
+    scan(&h, &c, false).unwrap();
+    assert_eq!(get(&h, &c), (1, 16));
+    let path = h.database(&c).unwrap();
+    let bytes = fs::read(&path).unwrap();
+    for secret in [
+        "sentinel-private-content",
+        "s-private",
+        "s.jsonl",
+        h.root().to_str().unwrap(),
+    ] {
+        assert!(!bytes.windows(secret.len()).any(|s| s == secret.as_bytes()));
+    }
+    let reader = db::reader(&path).unwrap();
+    assert_eq!(status(&reader).unwrap().files, 1);
+}
+
+#[test]
+fn corrupted_archive_is_reported_and_keeps_previous_data() {
+    let (_d, h, c) = setup();
+    let p = h.root().join("codex/archive.jsonl.zst");
+    fs::write(
+        &p,
+        zstd::encode_all((meta() + &modern("resp", 3, 3)).as_bytes(), 1).unwrap(),
+    )
+    .unwrap();
+    scan(&h, &c, false).unwrap();
+    assert_eq!(get(&h, &c), (1, 3));
+    fs::write(&p, b"not zstd").unwrap();
+    let report = scan(&h, &c, false).unwrap();
+    assert_eq!(report.stats.read_errors, 1);
+    assert_eq!(get(&h, &c), (1, 3));
+}
+
+#[test]
+fn independent_equal_increments_with_distinct_endpoints_and_one_modern_record() {
+    let (_d, h, c) = setup();
+    let p = h.root().join("codex/records.jsonl");
+    fs::write(
+        &p,
+        meta() + &snap(7, 7) + &snap(14, 7) + &modern("modern-b", 7, 14),
+    )
+    .unwrap();
+    scan(&h, &c, false).unwrap();
+    assert_eq!(get(&h, &c), (2, 14));
+}
+
+#[test]
+fn records_in_copied_and_parallel_agent_histories_have_stable_owners() {
+    let (_d, h, c) = setup();
+    let p = h.root().join("codex/parent.jsonl");
+    let child = h.root().join("codex/child.jsonl");
+    let parent = modern("r1", 10, 10);
+    fs::write(&p, meta() + &parent).unwrap();
+    let start =
+        json!({"type":"session_meta","payload":{"id":"child","parent_thread_id":"s-private"}})
+            .to_string()
+            + "\n";
+    fs::write(
+        &child,
+        start + &parent + &modern("r2", 10, 10).replace("s-private", "child"),
+    )
+    .unwrap();
+    scan(&h, &c, false).unwrap();
+    assert_eq!(get(&h, &c), (2, 20));
+    let read = db::reader(&h.database(&c).unwrap()).unwrap();
+    assert_eq!(
+        read.query_row("SELECT count(DISTINCT session_key) FROM usage", [], |r| r
+            .get::<_, i64>(
+            0
+        ))
+        .unwrap(),
+        2
+    );
+    assert_eq!(
+        read.query_row(
+            "SELECT count(*) FROM usage WHERE parent_key IS NOT NULL AND agent='child'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        1
+    );
+}
+
+#[test]
+fn missing_folder_is_not_a_confirmed_deletion_and_rebuild_keeps_old_db() {
+    let (_d, h, c) = setup();
+    let p = h.root().join("codex/records.jsonl");
+    fs::write(&p, meta() + &modern("r", 12, 12)).unwrap();
+    scan(&h, &c, false).unwrap();
+    let old = h.database(&c).unwrap();
+    let alt = h.root().join("offline");
+    fs::rename(h.root().join("codex"), &alt).unwrap();
+    let s = scan(&h, &c, false).unwrap();
+    assert_eq!(s.stats.missing_folders, 1);
+    assert_eq!(get(&h, &c), (1, 12));
+    assert!(toktock::scan::rebuild(&h, &c).is_err());
+    assert_eq!(h.read().unwrap(), c);
+    fs::rename(&alt, h.root().join("codex")).unwrap();
+    fs::write(&p, meta() + &modern("r", 15, 15)).unwrap();
+    toktock::scan::rebuild(&h, &c).unwrap();
+    let new = h.read().unwrap();
+    assert_ne!(old, h.database(&new).unwrap());
+    assert_eq!(get(&h, &new), (1, 15));
+    assert_eq!(get(&h, &c), (1, 12));
+}
+
+#[test]
+fn oversized_record_and_partial_tail_do_not_block_following_records() {
+    let (_d, h, c) = setup();
+    let p = h.root().join("claude/s.jsonl");
+    fs::write(&p, "a".repeat(8 * 1024 * 1024 + 10)).unwrap();
+    let s = scan(&h, &c, false).unwrap();
+    assert_eq!(s.pending_files, 1);
+    append(&p, &format!("\n{}", claude("next", 4, true)));
+    let s = scan(&h, &c, false).unwrap();
+    assert_eq!(s.issues.oversized, 1);
+    assert_eq!(s.pending_files, 0);
+    assert_eq!(get(&h, &c), (1, 14));
+}
+
+#[test]
+fn failed_write_rolls_back_offset_and_all_new_rows() {
+    let (_d, h, c) = setup();
+    let p = h.root().join("claude/s.jsonl");
+    fs::write(&p, claude("one", 1, true)).unwrap();
+    scan(&h, &c, false).unwrap();
+    let db = db::writer(&h.database(&c).unwrap()).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER fail BEFORE UPDATE ON sources BEGIN SELECT RAISE(ABORT,'fault'); END;",
+    )
+    .unwrap();
+    let extra = claude("two", 2, true);
+    append(&p, &extra);
+    assert!(scan(&h, &c, false).is_err());
+    assert_eq!(get(&h, &c), (1, 11));
+    db.execute_batch("DROP TRIGGER fail;").unwrap();
+    let s = scan(&h, &c, false).unwrap();
+    assert_eq!(s.stats.parsed_bytes, extra.len() as u64);
+    assert_eq!(get(&h, &c), (2, 23));
+}

@@ -12,7 +12,7 @@ blake3 = { version = "1", features = ["pure"] }
 chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = { version = "0.10", features = ["serde"] }
 clap = { version = "4", features = ["derive"] }
-rusqlite = { version = "0.44", default-features = false, features = ["bundled", "backup", "cache"] }
+rusqlite = { version = "0.44", default-features = false, features = ["bundled", "backup", "cache", "fallible_uint"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 tempfile = "3"
@@ -24,3 +24,6 @@ zstd = { version = "0.14", default-features = false }
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["process","fs"] }

@@ -11,6 +11,10 @@ anyhow = "1"
 blake3 = { version = "1", features = ["pure"] }
 chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = { version = "0.10", features = ["serde"] }
+crossterm = "0.29"
+notify = { version = "9", default-features = false }
+ratatui = { version = "0.30.2", default-features = false, features = ["crossterm_0_29"] }
+unicode-width = "0.2"
 clap = { version = "4", features = ["derive"] }
 rusqlite = { version = "0.44", default-features = false, features = ["bundled", "backup", "cache", "fallible_uint"] }
 serde = { version = "1", features = ["derive"] }

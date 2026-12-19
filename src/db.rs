@@ -9,7 +9,7 @@ const SCHEMA: i64 = 4;
 fn version(db: &Connection) -> Result<i64> {
     let id: i64 = db
         .pragma_query_value(None, "application_id", |r| r.get(0))
-        .context("DB を読めません。doctor で検査し、必要なら rebuild を実行してください。")?;
+        .context("Cannot read the database. Run toktock doctor, then toktock rebuild if needed.")?;
     let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
     if id == 0 && version == 0 {
         let empty: bool =
@@ -20,10 +20,10 @@ fn version(db: &Connection) -> Result<i64> {
             return Ok(0);
         }
     }
-    ensure!(id == APP_ID, "TokTock の DB を選んでください。");
+    ensure!(id == APP_ID, "Choose a TokTock database.");
     ensure!(
         (1..=SCHEMA).contains(&version),
-        "DB の版が一致しません。新しい TokTock で確認してください。"
+        "Unsupported database version. Try a newer version of TokTock."
     );
     Ok(version)
 }
@@ -39,12 +39,12 @@ pub fn reader(path: &Path) -> Result<Connection> {
         path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
-    .context("DB を開けません。先に toktock scan を実行してください。")?;
+    .context("Cannot open the database. Run toktock scan first.")?;
     configure(&db)?;
     db.execute_batch("PRAGMA query_only=ON;")?;
     ensure!(
         version(&db)? == SCHEMA,
-        "先に toktock scan で DB を更新してください。"
+        "Run toktock scan to update the database first."
     );
     Ok(db)
 }
@@ -80,7 +80,7 @@ pub fn writer(path: &Path) -> Result<Connection> {
     let mode: String = db.query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0))?;
     ensure!(
         mode == "wal",
-        "WAL が使えるローカルフォルダーを指定してください。"
+        "Choose a local folder that supports SQLite WAL mode."
     );
     db.execute_batch("PRAGMA synchronous=FULL; PRAGMA journal_size_limit=16777216;")?;
     if v < SCHEMA {
@@ -112,11 +112,11 @@ pub fn integrity(db: &Connection) -> Result<()> {
     let check: String = db.query_row("PRAGMA quick_check(1)", [], |r| r.get(0))?;
     ensure!(
         check == "ok",
-        "DB の検査に失敗しました。元ログを確認して rebuild を実行してください。"
+        "Database check failed. Check the source logs and run toktock rebuild."
     );
     ensure!(
         !db.prepare("PRAGMA foreign_key_check")?.exists([])?,
-        "DB の参照先がありません。"
+        "The database contains a reference to a missing record."
     );
     Ok(())
 }

@@ -114,19 +114,19 @@ fn short_name(group: Group, name: &str) -> &str {
     match (group, name) {
         (Group::Provider, "claude_code") => "Claude",
         (Group::Provider, "codex") => "Codex",
-        (Group::Agent, "root") => "親",
-        (Group::Agent, "child") => "子",
-        (_, "unknown") => "不明",
+        (Group::Agent, "root") => "Parent",
+        (Group::Agent, "child") => "Child",
+        (_, "unknown") => "Unknown",
         (Group::Project, key) => key.get(..10).unwrap_or(key),
         _ => name,
     }
 }
 fn group_name(group: Group) -> &'static str {
     match group {
-        Group::Model => "モデル",
-        Group::Provider => "提供元",
-        Group::Agent => "親子別",
-        Group::Project => "プロジェクト",
+        Group::Model => "model",
+        Group::Provider => "provider",
+        Group::Agent => "agent",
+        Group::Project => "project",
     }
 }
 fn ratio(share: f64) -> String {
@@ -155,13 +155,13 @@ fn mix(d: &Dashboard, p: Palette, width: usize, height: usize) -> Vec<Text> {
         return Vec::new();
     }
     let rows = mix_rows(d);
-    let label = format!("今週の{} ", group_name(d.selection.by));
+    let label = format!("Week / {} ", group_name(d.selection.by));
     if rows.is_empty() {
         return vec![text(
             if d.summary.collection.files == 0 {
-                "記録なし  4 収集元を設定".into()
+                "No data. Press 4 to set up log folders.".into()
             } else {
-                format!("{label}記録なし")
+                format!("{label} No data")
             },
             p.muted,
         )];
@@ -176,7 +176,7 @@ fn mix(d: &Dashboard, p: Palette, width: usize, height: usize) -> Vec<Text> {
             .map(|(i, (key, share))| {
                 let tone = p.series[i];
                 let mut spans = vec![
-                    Span::styled(cell(if i == 0 { "今週" } else { "" }, prefix), p.muted),
+                    Span::styled(cell(if i == 0 { "Week" } else { "" }, prefix), p.muted),
                     Span::styled(cell(&model_label(key, name), name), tone),
                 ];
                 if room > name {
@@ -194,7 +194,7 @@ fn mix(d: &Dashboard, p: Palette, width: usize, height: usize) -> Vec<Text> {
     let prefix = if width >= 56 {
         label.as_str()
     } else if width >= 39 {
-        "週 "
+        "Week "
     } else {
         ""
     };
@@ -248,21 +248,28 @@ fn column_width(w: usize, n: usize, i: usize) -> usize {
     (w + 1) * (i + 1) / n - (w + 1) * i / n - 1
 }
 
-fn cards(a: &App, d: &Dashboard, p: Palette, w: usize, h: usize, compact: bool) -> Vec<Text> {
+fn cards(
+    a: &App,
+    d: &Dashboard,
+    p: Palette,
+    w: usize,
+    h: usize,
+    compact: bool,
+) -> (Vec<Text>, usize) {
     let ui = &a.cfg.ui;
     let metrics: Vec<_> = ui
         .show_metrics
         .iter()
         .filter_map(|key| match key.as_str() {
-            "today" => Some(("今日", "日", d.summary.today.total, p.periods[0])),
-            "week" => Some(("今週", "週", d.summary.week.total, p.periods[1])),
-            "month" => Some(("今月", "月", d.summary.month.total, p.periods[2])),
+            "today" => Some(("Today", "D", d.summary.today.total, p.periods[0])),
+            "week" => Some(("Week", "W", d.summary.week.total, p.periods[1])),
+            "month" => Some(("Month", "M", d.summary.month.total, p.periods[2])),
             _ => None,
         })
         .collect();
     let mut lines = Vec::new();
     let n = metrics.len().max(1);
-    let more_space = || vec![text("枠を広げて", p.secondary)];
+    let more_space = || (vec![text("Resize", p.secondary)], 0);
     let fit_value = |count, room| {
         let mut value = amount(count, &ui.units);
         if value.width() > room {
@@ -333,7 +340,7 @@ fn cards(a: &App, d: &Dashboard, p: Palette, w: usize, h: usize, compact: bool) 
             let Some(value) = fit_value(count, w - short.width()) else {
                 return more_space();
             };
-            let (name, end) = if value.width() + 7 <= w {
+            let (name, end) = if value.width() + label.width() + 3 <= w {
                 (format!(" {label} "), " ")
             } else {
                 (short.to_owned(), "")
@@ -358,13 +365,16 @@ fn cards(a: &App, d: &Dashboard, p: Palette, w: usize, h: usize, compact: bool) 
         lines.splice(pos..pos, shares);
     }
     if mini {
-        lines.resize_with(3, Line::default);
-        for (line, mut mark) in lines.iter_mut().zip(wordmark::mini(p)) {
+        let mark = wordmark::mini(p);
+        let rows = mark.len();
+        lines.resize_with(rows, Line::default);
+        for (line, mut mark) in lines.iter_mut().zip(mark) {
             mark.spans.append(&mut line.spans);
             *line = mark;
         }
+        return (lines, rows);
     }
-    lines
+    (lines, 0)
 }
 
 fn rank(row: &Row, group: Group, width: usize, p: Palette, unit: &str, tone: Style) -> Text {
@@ -404,11 +414,11 @@ fn rank(row: &Row, group: Group, width: usize, p: Palette, unit: &str, tone: Sty
 }
 fn totals(t: Totals, p: Palette, w: usize) -> Vec<Text> {
     let sections = [
-        ("通常入力", t.input_uncached),
-        ("読取", t.cache_read),
-        ("書込", t.cache_write),
-        ("出力", t.output),
-        ("うち推論", t.reasoning),
+        ("Uncached", t.input_uncached),
+        ("Cache read", t.cache_read),
+        ("Cache write", t.cache_write),
+        ("Output", t.output),
+        ("incl. reasoning", t.reasoning),
     ];
     let mut lines = Vec::new();
     let mut parts = Vec::new();
@@ -437,16 +447,17 @@ fn heading(label: &str, p: Palette, w: usize) -> Text {
         Span::styled(if p.ascii { "-" } else { "─" }.repeat(remaining), p.border),
     ])
 }
-fn overview(a: &App, d: &Dashboard, p: Palette, w: usize, h: usize) -> Vec<Text> {
+fn overview(a: &App, d: &Dashboard, p: Palette, w: usize, h: usize) -> (Vec<Text>, usize) {
     let mut lines = Vec::new();
     let banner = w >= wordmark::WIDTH + 4 && h >= wordmark::HEIGHT + 14;
     if banner {
         lines.extend(wordmark::full(p));
     }
-    lines.extend(cards(a, d, p, w, h, false));
+    let logo_rows = lines.len();
+    lines.extend(cards(a, d, p, w, h, false).0);
     lines.push(Line::default());
     let title = format!(
-        "推移   {}   {} tokens",
+        "Trend  {}  {} tokens",
         d.selection.range.label(),
         amount(d.trend.total, &a.cfg.ui.units)
     );
@@ -473,14 +484,14 @@ fn overview(a: &App, d: &Dashboard, p: Palette, w: usize, h: usize) -> Vec<Text>
     lines.extend(ticks);
     lines.push(Line::default());
     lines.extend(stats);
-    lines
+    (lines, logo_rows)
 }
 
 fn breakdown(a: &App, d: &Dashboard, p: Palette, w: usize) -> Vec<Text> {
     let t = d.mix;
     let mut lines = vec![heading(
         &format!(
-            "{}の{}   {} tokens",
+            "{} by {}   {} tokens",
             a.scope(),
             group_name(d.selection.by),
             t.total
@@ -489,7 +500,7 @@ fn breakdown(a: &App, d: &Dashboard, p: Palette, w: usize) -> Vec<Text> {
         w,
     )];
     if d.ranking.is_empty() {
-        lines.push(text("この条件の記録はありません", p.muted));
+        lines.push(text("No matching usage.", p.muted));
     } else {
         for (i, r) in d.ranking.iter().enumerate() {
             lines.push(rank(
@@ -505,35 +516,39 @@ fn breakdown(a: &App, d: &Dashboard, p: Palette, w: usize) -> Vec<Text> {
     lines.push(Line::default());
     lines.extend(totals(t, p, w));
     lines.push(pair(
-        "応答",
-        format!("{} 件   モデル不明 {} 件", t.events, t.unknown_model_events),
+        "Events",
+        format!("{}   Unknown model {}", t.events, t.unknown_model_events),
         p,
     ));
     if t.turn_model_events > 0 {
         lines.push(pair(
-            "モデル名",
-            format!("ターン指定から {} 件", t.turn_model_events),
+            "Model",
+            format!("From turn metadata {}", t.turn_model_events),
             p,
         ));
     }
     lines.push(pair(
-        "品質",
+        "Quality",
         format!(
-            "確定 {}   算出 {}   一部 {}   不明 {}",
+            "Confirmed {}   Derived {}   Partial {}   Unknown {}",
             t.confirmed, t.derived, t.partial, t.unknown
         ),
         p,
     ));
     if a.page == Page::Models {
         lines.push(key_hints(
-            &[("左右", "期間"), ("b", "分類切替"), ("m", "モデル絞込")],
+            &[
+                ("Left/Right", "Period"),
+                ("b", "Group by"),
+                ("m", "Model filter"),
+            ],
             p,
         ));
         if let Some(r) = d
             .ranking
             .get(a.scroll.min(d.ranking.len().saturating_sub(1)))
         {
-            lines.push(pair("項目", format!("{}   {} tokens", r.name, r.total), p))
+            lines.push(pair("Item", format!("{}   {} tokens", r.name, r.total), p))
         }
     }
     lines
@@ -552,10 +567,10 @@ fn period_label(d: &Dashboard) -> String {
         .strftime(format)
         .to_string();
     let unit = match d.grain {
-        Granularity::Hour => "時間別",
-        Granularity::Day => "日別",
-        Granularity::Week => "週別",
-        Granularity::Month => "月別",
+        Granularity::Hour => "Hourly",
+        Granularity::Day => "Daily",
+        Granularity::Week => "Weekly",
+        Granularity::Month => "Monthly",
     };
     format!("{start} - {end}  {unit}")
 }
@@ -603,10 +618,15 @@ fn trend(a: &App, d: &Dashboard, p: Palette, w: usize, h: usize) -> Vec<Text> {
     let selected = &series[k];
     let selected_line = text(
         format!(
-            "> {}  {}  ({} 件)",
+            "> {}  {}  ({} {})",
             label(selected),
             selected.total,
-            selected.events
+            selected.events,
+            if selected.events == 1 {
+                "event"
+            } else {
+                "events"
+            }
         ),
         p.selected,
     );
@@ -617,10 +637,10 @@ fn trend(a: &App, d: &Dashboard, p: Palette, w: usize, h: usize) -> Vec<Text> {
     if h > 7 {
         lines.push(key_hints(
             &[
-                ("上下", "区間"),
-                ("左右", "範囲"),
-                ("g", "粒度"),
-                ("c", "日付指定"),
+                ("Up/Down", "Select"),
+                ("Left/Right", "Range"),
+                ("g", "Interval"),
+                ("c", "Dates"),
             ],
             p,
         ));
@@ -663,33 +683,33 @@ fn diagnostics(a: &App, d: &Dashboard, p: Palette, w: usize) -> Vec<Text> {
     let tz = &d.summary.timezone;
     let stamp = |t: Option<Timestamp>| {
         t.map_or_else(
-            || "未収集".to_string(),
+            || "Never".to_string(),
             |t| tz.local(t).strftime("%Y-%m-%d %H:%M:%S").to_string(),
         )
     };
     let mode = if a.watching {
-        "変更通知 + 定期確認"
+        "File changes + polling"
     } else {
-        "定期確認"
+        "Polling"
     };
     let mut rows = vec![
-        heading("収集状態", p, w),
-        pair("前回", stamp(s.last_scan_utc), p),
-        pair("成功", stamp(s.last_success_utc), p),
+        heading("Collection status", p, w),
+        pair("Last scan", stamp(s.last_scan_utc), p),
+        pair("Last success", stamp(s.last_success_utc), p),
         pair(
-            "監視",
-            format!("{mode}   {}秒", a.cfg.general.refresh_interval_seconds),
+            "Monitoring",
+            format!("{mode}   {}s", a.cfg.general.refresh_interval_seconds),
             p,
         ),
         pair(
             "Codex",
             format!(
-                "{} ファイル  {}",
+                "Files {}   {}",
                 s.codex_files,
                 if a.cfg.collectors.codex.enabled {
-                    "有効"
+                    "On"
                 } else {
-                    "停止"
+                    "Off"
                 }
             ),
             p,
@@ -697,136 +717,143 @@ fn diagnostics(a: &App, d: &Dashboard, p: Palette, w: usize) -> Vec<Text> {
         pair(
             "Claude Code",
             format!(
-                "{} ファイル  {}",
+                "Files {}   {}",
                 s.claude_files,
                 if a.cfg.collectors.claude_code.enabled {
-                    "有効"
+                    "On"
                 } else {
-                    "停止"
+                    "Off"
                 }
             ),
             p,
         ),
         pair(
-            "収集元",
-            format!("{} フォルダー   未検出 {}", v.folders, v.missing_folders),
+            "Log folders",
+            format!("Found {}   Missing {}", v.folders, v.missing_folders),
             p,
         ),
         pair(
-            "対象",
+            "Totals",
             format!(
-                "{} 行   {} 応答   {} tokens",
+                "Lines {}   Events {}   Tokens {}",
                 s.lines, s.events, s.total_tokens
             ),
             p,
         ),
         pair(
-            "前回の差分",
+            "Last scan changes",
             format!(
-                "更新 {}   変更なし {}   削除 {}",
+                "Updated {}   Unchanged {}   Removed {}",
                 v.updated_files, v.unchanged_files, v.removed_files
             ),
             p,
         ),
-        heading("集計から漏れる可能性", p, w),
-        pair("権限不足", v.permission_errors.to_string(), p),
+        heading("Possible gaps in usage", p, w),
+        pair("Access denied", v.permission_errors.to_string(), p),
         pair(
-            "読取失敗",
+            "Read errors",
             format!(
-                "{}   更新中 {}   リンク除外 {}",
+                "{}   Changing files {}   Skipped links {}",
                 v.read_errors, v.unstable_files, v.skipped_links
             ),
             p,
         ),
         pair(
-            "改行待ち",
-            format!("{} ファイル   長過ぎる行 {}", s.pending_files, i.oversized),
+            "Incomplete files",
+            format!("{}   Oversized lines {}", s.pending_files, i.oversized),
             p,
         ),
         pair(
-            "JSON 破損",
+            "Invalid JSON",
             format!(
-                "{}   未対応 {} 行 / {} ファイル",
+                "{}   Unsupported lines {}   Unsupported files {}",
                 i.invalid_json, i.unsupported, v.unsupported_files
             ),
             p,
         ),
         pair(
-            "usage 欠落",
-            format!("{}   不整合 {}", i.missing_usage, i.invalid_usage),
+            "Missing usage",
+            format!("{}   Invalid usage {}", i.missing_usage, i.invalid_usage),
             p,
         ),
         pair(
-            "時刻不明",
-            format!("{} 件   {} tokens 除外", s.undated_events, s.undated_tokens),
-            p,
-        ),
-        pair(
-            "モデル不明",
+            "Undated events",
             format!(
-                "{} 件   一部欠損 {} 件",
-                s.unknown_model_events, s.partial_events
+                "{}   Excluded tokens {}",
+                s.undated_events, s.undated_tokens
             ),
             p,
         ),
         pair(
-            "ターン指定のモデル",
-            format!("{} 件", s.turn_model_events),
-            p,
-        ),
-        pair(
-            "セッション不明",
-            format!("{} 件", s.unknown_session_events),
-            p,
-        ),
-        pair(
-            "重複除外",
+            "Unknown model",
             format!(
-                "{}   再送 {}   競合 {}",
+                "{}   Partial events {}",
+                s.unknown_model_events, s.partial_events
+            ),
+            p,
+        ),
+        pair("Model from turn", s.turn_model_events.to_string(), p),
+        pair("Unknown session", s.unknown_session_events.to_string(), p),
+        pair(
+            "Duplicates removed",
+            format!(
+                "{}   Replays {}   Conflicts {}",
                 s.duplicate_records, i.replayed, s.conflicts
             ),
             p,
         ),
         pair(
-            "累積リセット",
+            "Counter resets",
             format!(
-                "{}   差分欠損 {} 件 / {} tokens",
+                "{}   Gaps {}   Excluded tokens {}",
                 i.resets, i.gaps, i.excluded_tokens
             ),
             p,
         ),
         pair(
-            "重複の疑い",
+            "Possible duplicates",
             format!(
-                "{} 件 / {} tokens 保留",
+                "{}   Unallocated tokens {}",
                 s.ambiguous_records, s.unallocated_tokens
             ),
             p,
         ),
-        heading("更新", p, w),
+        heading("Updates", p, w),
         text(
             a.update.clone().unwrap_or_else(|| {
                 if a.cfg.update.auto_download {
-                    "自動取得を有効にしています".into()
+                    "Auto-download is on.".into()
                 } else {
-                    "自動取得はオフです".into()
+                    "Auto-download is off.".into()
                 }
             }),
             p.base,
         ),
         key_hints(
-            &[("r", "再収集"), ("R", "全件検査"), ("4", "収集元を編集")],
+            &[
+                ("r", "Rescan"),
+                ("R", "Verify all"),
+                ("4", "Edit log folders"),
+            ],
             p,
         ),
     ];
     if s.files == 0 {
-        rows.insert(1, text("4 で収集元を確認してください", p.warning));
+        rows.insert(1, text("Press 4 to check your log folders.", p.warning));
     }
     if v.retained_files > 0 {
         rows.insert(
             1,
             text(
-                format!("未検出の {} ファイルは前回分を集計中", v.retained_files),
+                format!(
+                    "Using previous data for {} missing {}.",
+                    v.retained_files,
+                    if v.retained_files == 1 {
+                        "file"
+                    } else {
+                        "files"
+                    }
+                ),
                 p.warning,
             ),
         );
@@ -835,27 +862,33 @@ fn diagnostics(a: &App, d: &Dashboard, p: Palette, w: usize) -> Vec<Text> {
 }
 
 fn help(p: Palette, w: usize) -> Vec<Text> {
-    let mut lines = vec![heading("キー操作", p, w)];
+    let mut lines = vec![heading("Keyboard shortcuts", p, w)];
     for (key, action) in [
-        ("Enter", "詳細を開く / 固定する"),
-        ("Space", "固定と解除"),
-        ("Esc", "閉じる / 編集を取り消す"),
-        ("1  2  3", "概況・推移・内訳"),
-        ("4", "設定を開く"),
-        ("d", "収集状態と更新"),
-        ("Tab", "次の画面"),
-        ("p", "提供元を切り替える"),
-        ("m", "モデルで絞り込む"),
-        ("b", "モデル / 提供元 / 親子 / プロジェクト"),
-        ("0", "絞り込みを解除"),
-        ("左右  [ ]", "期間を切り替える"),
-        ("上下  j k", "区間選択 / スクロール"),
-        ("g", "推移の粒度を変更"),
-        ("c", "開始日と終了日を指定"),
-        ("r / R", "差分収集 / 全件検査"),
-        ("設定", "Tab で移動、Enter で編集"),
-        ("s", "設定を保存"),
-        ("q", "終了"),
+        ("Enter", "Open details / toggle pin"),
+        ("Space", "Pin or unpin details"),
+        ("Esc", "Return to compact view / cancel edit"),
+        ("1  2  3", "Overview / Trend / Breakdown"),
+        ("4", "Open settings"),
+        ("d", "Diagnostics and updates"),
+        ("Tab", "Next view"),
+        ("p", "Switch provider"),
+        ("m", "Filter by model"),
+        ("b", "Group by model, provider, agent or project"),
+        ("0", "Clear filters"),
+        (
+            "Left/Right",
+            "Change period or range. You can also use [ and ].",
+        ),
+        (
+            "Up/Down",
+            "Select a time interval or scroll with arrows or k/j",
+        ),
+        ("g", "Change the trend interval"),
+        ("c", "Enter start and end dates"),
+        ("r / R", "Scan changes / verify all files"),
+        ("Settings", "Tab Move  Enter Edit"),
+        ("s", "Save settings"),
+        ("q", "Quit"),
     ] {
         lines.push(Line::from(vec![
             Span::styled(cell(key, 11), p.key),
@@ -880,16 +913,16 @@ fn compact_status(a: &App, p: Palette, w: usize) -> Text {
             let warning = if w < 34 {
                 " ! "
             } else if s.files == 0 {
-                " ! 収集元 "
+                " ! Sources "
             } else if stale {
-                " ! 遅延 "
+                " ! Stale "
             } else {
-                " ! d 診断 "
+                " ! d Issues "
             };
             parts.push(Span::styled(warning, p.warning))
         }
         if let Some(t) = s.last_scan_utc {
-            let prefix = if w >= 44 { "更新 " } else { "" };
+            let prefix = if w >= 44 { "Scan " } else { "" };
             parts.push(Span::styled(
                 format!(
                     " {prefix}{} ",
@@ -899,34 +932,44 @@ fn compact_status(a: &App, p: Palette, w: usize) -> Text {
             ))
         }
     } else if a.failure.is_some() {
-        parts.push(Span::styled(" ! エラー ", p.error))
+        parts.push(Span::styled(" ! Error ", p.error))
     } else {
-        parts.push(Span::styled(" 読込中 ", p.muted))
+        parts.push(Span::styled(" Loading ", p.muted))
     }
     Line::from(parts)
 }
 
 fn tabs(page: Page, p: Palette, w: usize) -> Text {
     let options = [
-        (Page::Summary, "1", "概況"),
-        (Page::Trend, "2", "推移"),
-        (Page::Models, "3", "内訳"),
-        (Page::Settings, "4", "設定"),
-        (Page::Diagnostics, "d", "診断"),
-        (Page::Help, "?", "操作"),
+        (Page::Summary, "1", "Overview"),
+        (Page::Trend, "2", "Trend"),
+        (Page::Models, "3", "Breakdown"),
+        (Page::Settings, "4", "Settings"),
+        (Page::Diagnostics, "d", "Diagnostics"),
+        (Page::Help, "?", "Help"),
     ];
     let mut parts = Vec::new();
     for (item, k, label) in options {
         let active = page == item;
-        if w < 22 && !active {
+        if w < 30 && !active {
             continue;
         }
         if active {
-            parts.push(Span::styled(format!("[{k} {label}]"), p.selected));
+            let title = if w < label.width() + 4 {
+                label.to_string()
+            } else {
+                format!("[{k} {label}]")
+            };
+            if (65..69).contains(&w) && !parts.is_empty() {
+                parts.push(Span::raw(" "));
+            }
+            parts.push(Span::styled(title, p.selected));
         } else {
             parts.push(Span::styled(format!(" {k}"), p.key));
-            let label = if w >= 48 {
+            let label = if w >= 69 {
                 format!(" {label} ")
+            } else if w >= 65 {
+                format!(" {label}")
             } else {
                 " ".into()
             };
@@ -954,9 +997,9 @@ fn key_hints(keys: &[(&'static str, &'static str)], p: Palette) -> Text {
 fn context(a: &App, p: Palette, width: usize) -> Text {
     let tz = a.cfg.general.timezone.to_string();
     let note = if a.pending_query {
-        "  集計中"
+        "  Updating"
     } else if a.scanning {
-        "  収集中"
+        "  Scanning"
     } else {
         ""
     };
@@ -969,7 +1012,7 @@ fn context(a: &App, p: Palette, width: usize) -> Text {
 
 fn hint(a: &App, p: Palette, w: usize) -> Text {
     if a.saving {
-        return text(" 保存中 ", p.secondary);
+        return text(" Saving ", p.secondary);
     }
     if let Some(msg) = &a.notice {
         return text(format!(" {} ", clip(msg, w.saturating_sub(5))), p.warning);
@@ -979,10 +1022,12 @@ fn hint(a: &App, p: Palette, w: usize) -> Text {
     }
     if a.dates.is_some() || a.settings.as_ref().is_some_and(|s| s.editing()) {
         return key_hints(
-            if w < 24 {
-                &[("Enter", "決定")]
+            if w < 15 {
+                &[("Enter", "")]
+            } else if w < 28 {
+                &[("Enter", "Apply")]
             } else {
-                &[("Enter", "決定"), ("Esc", "取消")]
+                &[("Enter", "Apply"), ("Esc", "Cancel")]
             },
             p,
         );
@@ -990,32 +1035,34 @@ fn hint(a: &App, p: Palette, w: usize) -> Text {
     if a.page == Page::Settings {
         return key_hints(
             if w >= 39 {
-                &[("s", "保存"), ("Esc", "戻る"), ("q", "終了")]
+                &[("s", "Save"), ("Esc", "Back"), ("q", "Quit")]
             } else {
-                &[("s", "保存")]
+                &[("s", "Save")]
             },
             p,
         );
     }
     if a.page == Page::Compact {
-        if (19..23).contains(&w) {
+        if (19..26).contains(&w) {
             return Line::from(vec![
                 Span::styled("Enter", p.key),
-                Span::styled(" 詳細 ", p.secondary),
+                Span::styled(if w >= 22 { " Details " } else { " View " }, p.secondary),
                 Span::styled("q", p.key),
-                Span::styled(" 終了", p.secondary),
+                Span::styled(" Quit", p.secondary),
             ]);
         }
         return key_hints(
-            if w >= 41 {
+            if w >= 48 {
                 &[
-                    ("Enter", "詳細"),
-                    ("4", "設定"),
-                    ("?", "操作"),
-                    ("q", "終了"),
+                    ("Enter", "Details"),
+                    ("4", "Settings"),
+                    ("?", "Help"),
+                    ("q", "Quit"),
                 ]
-            } else if w >= 23 {
-                &[("Enter", "詳細"), ("q", "終了")]
+            } else if w >= 26 {
+                &[("Enter", "Details"), ("q", "Quit")]
+            } else if w >= 15 {
+                &[("Enter", "View")]
             } else {
                 &[("Enter", "")]
             },
@@ -1023,16 +1070,23 @@ fn hint(a: &App, p: Palette, w: usize) -> Text {
         );
     }
     let (status, style) = if a.pinned {
-        (" 固定中 ", p.accent)
+        (" Pinned ", p.accent)
     } else {
-        (" 自動縮小 ", p.muted)
+        (if w >= 17 { " Auto-collapse " } else { " Auto " }, p.muted)
     };
     let mut line = text(status, style);
-    if w >= 24 {
+    if w >= 30 {
         let hints = if w >= 54 {
-            key_hints(&[("Space", "固定切替"), ("Esc", "縮小"), ("q", "終了")], p)
+            key_hints(
+                &[
+                    ("Space", if a.pinned { "Unpin" } else { "Pin" }),
+                    ("Esc", "Compact"),
+                    ("q", "Quit"),
+                ],
+                p,
+            )
         } else {
-            key_hints(&[("Esc", "縮小")], p)
+            key_hints(&[("Esc", "Compact")], p)
         };
         line.spans.extend(hints.spans);
     }
@@ -1060,17 +1114,14 @@ fn put_line(frame: &mut Frame, area: &mut Rect, line: Text) {
     area.height -= 1;
 }
 
-pub fn draw(frame: &mut Frame, a: &mut App) {
-    let p = Palette::new(&a.cfg.ui);
+pub fn draw(frame: &mut Frame, a: &mut App, elapsed: std::time::Duration) -> bool {
+    let mut p = Palette::new(&a.cfg.ui);
     let compact = a.page == Page::Compact;
     let rect = frame_size(frame.area(), compact);
     a.area = rect;
     if rect.width < 12 || rect.height < 3 {
-        frame.render_widget(
-            Paragraph::new("TokTock\n画面を広げてください").style(p.base),
-            rect,
-        );
-        return;
+        frame.render_widget(Paragraph::new("TokTock\nResize").style(p.base), rect);
+        return false;
     }
     let w = rect.width as usize;
     let borders = if p.ascii {
@@ -1126,45 +1177,56 @@ pub fn draw(frame: &mut Frame, a: &mut App) {
     }
     if let Some(editor) = &a.settings {
         editor.draw(frame, area, p);
-        return;
+        return false;
     }
     if let Some(dates) = &a.dates {
         if area.height >= 2 {
             put_line(
                 frame,
                 &mut area,
-                text("日付  YYYY-MM-DD..YYYY-MM-DD", p.secondary),
+                text("Dates  YYYY-MM-DD..YYYY-MM-DD", p.secondary),
             );
         }
         put_line(frame, &mut area, text(format!("{dates}_"), p.selected));
     }
     let height = area.height as usize;
-    let lines = match (&a.data, a.page) {
-        (_, Page::Help) => help(p, width),
-        (None, _) if a.failure.is_some() => vec![
-            text("記録を開けません", p.error),
-            text("r 再実行   4 設定", p.secondary),
-        ],
-        (None, _) => vec![
-            text("使用量を集計しています", p.muted),
-            text("4 設定   ? 操作   q 終了", p.secondary),
-        ],
-        (Some(d), _) if d.selection != a.selection && !matches!(a.page, Page::Diagnostics) => {
+    let motion = a.cfg.ui.animate_logo && p.can_animate();
+    if motion {
+        p.animate(elapsed);
+    }
+    let (lines, logo_rows) = match (&a.data, a.page) {
+        (_, Page::Help) => (help(p, width), 0),
+        (None, _) if a.failure.is_some() => (
+            vec![
+                text("Cannot read usage.", p.error),
+                text("r Retry   4 Settings", p.secondary),
+            ],
+            0,
+        ),
+        (None, _) => (
+            vec![
+                text("Loading usage...", p.muted),
+                text("4 Settings   ? Help   q Quit", p.secondary),
+            ],
+            0,
+        ),
+        (Some(d), _) if d.selection != a.selection && !matches!(a.page, Page::Diagnostics) => (
             vec![text(
                 if a.failure.is_some() {
-                    "集計できません。r で再試行"
+                    "Cannot load usage. Press r to retry."
                 } else {
-                    "条件を変更しています"
+                    "Updating filters..."
                 },
                 p.muted,
-            )]
-        }
+            )],
+            0,
+        ),
         (Some(d), Page::Compact) => cards(a, d, p, width, height, true),
         (Some(d), Page::Summary) => overview(a, d, p, width, height),
-        (Some(d), Page::Trend) => trend(a, d, p, width, height),
-        (Some(d), Page::Models) => breakdown(a, d, p, width),
-        (Some(d), Page::Diagnostics) => diagnostics(a, d, p, width),
-        (_, Page::Settings) => Vec::new(),
+        (Some(d), Page::Trend) => (trend(a, d, p, width, height), 0),
+        (Some(d), Page::Models) => (breakdown(a, d, p, width), 0),
+        (Some(d), Page::Diagnostics) => (diagnostics(a, d, p, width), 0),
+        (_, Page::Settings) => (Vec::new(), 0),
     };
     a.scroll = if compact || a.page == Page::Trend {
         0
@@ -1172,6 +1234,7 @@ pub fn draw(frame: &mut Frame, a: &mut App) {
         a.scroll.min(lines.len().saturating_sub(height))
     };
     frame.render_widget(Paragraph::new(lines).scroll((a.scroll as u16, 0)), area);
+    motion && a.scroll < logo_rows
 }
 
 #[cfg(test)]

@@ -20,6 +20,14 @@ Codex CLI と Claude Code の利用者が、端末を離れずに期間ごとの
 - 同じ合成ログと画面サイズで新旧の出力を比較する。文字と数字だけでも区別できること、日本語の幅、長い名前、単位、ダークとライト、色数、ASCII、NO_COLOR、縮小と復帰、キーとホバーを検査する。
 - 旧版を残して、Windows ZIP、SHA-256、画面例、ソース ZIP と Git bundle を 0.1.1 と明記して別に納品する。
 
+## 0.1.2
+
+- Start at `4f9fab0fbdffe241ab90d6a0bb7ac4a02c145e68`. Keep the 0.1.1 layouts. Add a quiet horizontal violet, blue and cyan gradient and changing shade to both TT and TOKTOCK. Keep the lettering, pointer targets, selected row, charts and all data cells in place.
+- Let users stop motion in Settings. Pause it when the mark is absent or the terminal reports lost focus. Keep ASCII, monochrome, NO_COLOR and low-color output still.
+- Use English for all application text, CLI and MCP descriptions, notices, release text and shipped documents. Keep caller data, paths, models, arguments, identifiers, public keys and storage compatible.
+- Check the final binaries with synthetic data. Compare time samples, verify English coverage, test the opt-out and old data, measure idle CPU and distinguish Wine from Windows.
+- Keep all earlier artifacts. Deliver a separate 0.1.2 ZIP, SHA-256 file, recording as a GIF, source ZIP and Git bundle. Only use GitHub if HirotakaOKA/TokTock already exists, is private and grants write access.
+
 ## 成果物
 
 - 配布用の Windows x64 ZIP と SHA-256、ライセンス表示、起動方法・実測値・制限事項を示した README.md、操作と復旧を説明する documentation.md。

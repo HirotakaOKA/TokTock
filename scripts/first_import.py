@@ -21,11 +21,11 @@ def interrupt_and_resume(open_ui, db, status):
     if not __debug__:
         raise RuntimeError("Run the test with assertions enabled")
     with open_ui() as ui:
-        ui.expect("読込中")
+        ui.expect("Loading")
         first_ms = (time.perf_counter() - ui.started) * 1000
         wait_for_import(db)
         keys = {}
-        for key, label in [("?", "キー操作"), ("4", "タイムゾーン")]:
+        for key, label in [("?", "Keyboard shortcuts"), ("4", "Time zone")]:
             start = time.perf_counter()
             ui.send(key)
             ui.expect(label)

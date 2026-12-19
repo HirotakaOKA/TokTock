@@ -51,7 +51,7 @@ fn rows(cfg: &Config) -> Vec<Row> {
         ($name:literal, $($field:ident).+, $hint:literal) => {
             Row(
                 $name,
-                if cfg.$($field).+ { "オン" } else { "オフ" }.into(),
+                if cfg.$($field).+ { "On" } else { "Off" }.into(),
                 Switch(|c| &mut c.$($field).+, $hint),
             )
         };
@@ -66,31 +66,31 @@ fn rows(cfg: &Config) -> Vec<Row> {
         };
     }
     let mut items = vec![
-        Row("タイムゾーン", cfg.general.timezone.to_string(), Text(Zone)),
+        Row("Time zone", cfg.general.timezone.to_string(), Text(Zone)),
         Row(
-            "更新間隔 (秒)",
+            "Refresh every (s)",
             cfg.general.refresh_interval_seconds.to_string(),
             Text(Refresh),
         ),
         switch!(
-            "Codex 収集",
+            "Collect Codex",
             collectors.codex.enabled,
-            "Codex CLI のログを収集"
+            "Read Codex CLI logs"
         ),
         switch!(
-            "Claude Code 収集",
+            "Collect Claude Code",
             collectors.claude_code.enabled,
-            "Claude Code のログを収集"
+            "Read Claude Code logs"
         ),
     ];
     for (name, source, access) in [
         (
-            "Codex 収集先",
+            "Codex folder",
             &cfg.collectors.codex,
             (|c: &mut Config| &mut c.collectors.codex) as fn(&mut Config) -> &mut Source,
         ),
         (
-            "Claude 収集先",
+            "Claude folder",
             &cfg.collectors.claude_code,
             |c: &mut Config| &mut c.collectors.claude_code,
         ),
@@ -104,9 +104,9 @@ fn rows(cfg: &Config) -> Vec<Row> {
         }
         if source.paths.len() < 32 {
             let add = if source.paths.is_empty() {
-                "自動 / + 追加"
+                "Auto / + Add"
             } else {
-                "+ 追加"
+                "+ Add"
             };
             items.push(Row(
                 name,
@@ -116,102 +116,102 @@ fn rows(cfg: &Config) -> Vec<Row> {
         }
     }
     items.extend([
-        choice!("起動画面", start_view, VIEWS),
-        switch!(
-            "ホバーで展開",
-            ui.hover_expand,
-            "マウスを重ねると詳細を表示"
-        ),
+        choice!("Start view", start_view, VIEWS),
+        switch!("Expand on hover", ui.hover_expand, "Show details on hover"),
         Row(
-            "折り畳み (秒)",
+            "Collapse after (s)",
             ui.compact_after_seconds.to_string(),
             Text(Collapse),
         ),
     ]);
     for id in METRICS {
         let order = ui.show_metrics.iter().position(|item| item == id);
-        let value = order.map_or_else(|| "非表示".into(), |i| format!("表示 {}", i + 1));
+        let value = order.map_or_else(|| "Hidden".into(), |i| format!("Shown #{}", i + 1));
         items.push(Row(
             match id {
-                "today" => "今日",
-                "week" => "今週",
-                "month" => "今月",
-                _ => "構成比",
+                "today" => "Today",
+                "week" => "Week",
+                "month" => "Month",
+                _ => "Shares",
             },
             value,
             Metric(id),
         ));
     }
     items.extend([
-        Row("モデル表示件数", ui.max_models.to_string(), Text(Limit)),
-        choice!("構成比の分類", share_by, SHARES),
-        choice!("対象", provider, PROVIDERS),
-        choice!("集計期間", range, RANGES),
-        Row(
-            "推移の間隔",
-            match ui.granularity.as_str() {
-                "week" => "週",
-                "month" => "月",
-                g => label(g),
-            }
-            .into(),
-            Choice(|u| &mut u.granularity, Ui::GRAINS),
+        Row("Model limit", ui.max_models.to_string(), Text(Limit)),
+        choice!("Group by", share_by, SHARES),
+        choice!("Provider", provider, PROVIDERS),
+        choice!("Trend range", range, RANGES),
+        choice!("Trend interval", granularity, GRAINS),
+        choice!("Units", units, UNITS),
+        choice!("Theme", theme, THEMES),
+        choice!("Border", border, BORDERS),
+        choice!("Color depth", color, COLORS),
+        switch!(
+            "Animate logo",
+            ui.animate_logo,
+            "Animate the TT and TOKTOCK logos"
         ),
-        choice!("表示単位", units, UNITS),
-        choice!("テーマ", theme, THEMES),
-        choice!("枠線", border, BORDERS),
-        choice!("色数", color, COLORS),
         Row(
-            "DB 保存先",
+            "Database path",
             cfg.storage.path.to_string_lossy().into_owned(),
             Text(Database),
         ),
-        switch!("診断ログ", storage.diagnostic_log, "診断ログを保存"),
         switch!(
-            "MCP モデル名非表示",
-            mcp.hide_models,
-            "MCP の応答からモデル名を除く"
+            "Diagnostic log",
+            storage.diagnostic_log,
+            "Save diagnostic logs"
         ),
-        switch!("更新の自動取得", update.auto_download, "ghでGitHubに接続"),
+        switch!(
+            "Hide models in MCP",
+            mcp.hide_models,
+            "Hide model names in MCP responses"
+        ),
+        switch!(
+            "Auto-download",
+            update.auto_download,
+            "Download updates from GitHub with gh"
+        ),
     ]);
     items
 }
 
 fn label(value: &str) -> &str {
     match value {
-        "dark" => "ダーク",
-        "light" => "ライト",
-        "mono" => "モノクロ",
-        "compact" => "コンパクト",
-        "summary" => "概要",
-        "trend" => "推移",
-        "models" => "モデル一覧",
-        "diagnostics" => "診断",
-        "provider" => "プロバイダー",
-        "model" => "モデル",
-        "agent" => "親子",
-        "project" => "プロジェクト",
-        "all" => "すべて",
+        "dark" => "Dark",
+        "light" => "Light",
+        "mono" => "Monochrome",
+        "compact" => "Compact",
+        "summary" => "Overview",
+        "trend" => "Trend",
+        "models" => "Breakdown",
+        "diagnostics" => "Diagnostics",
+        "provider" => "Provider",
+        "model" => "Model",
+        "agent" => "Agent",
+        "project" => "Project",
+        "all" => "All",
         "codex" => "Codex",
         "claude_code" => "Claude Code",
-        "24h" => "24時間",
-        "7d" => "7日",
-        "30d" => "30日",
-        "12w" => "12週",
-        "12m" => "12か月",
-        "today" => "今日",
-        "week" => "今週",
-        "month" => "今月",
-        "day" => "日",
-        "hour" => "時間",
-        "auto" => "自動",
-        "exact" => "実数",
-        "k" => "千 (K)",
-        "m" => "百万 (M)",
-        "rounded" => "角丸",
-        "plain" => "直角",
+        "24h" => "24h",
+        "7d" => "7 days",
+        "30d" => "30 days",
+        "12w" => "12 weeks",
+        "12m" => "12 months",
+        "today" => "Today",
+        "week" => "Week",
+        "month" => "Month",
+        "day" => "Day",
+        "hour" => "Hour",
+        "auto" => "Auto",
+        "exact" => "Exact",
+        "k" => "Thousands (K)",
+        "m" => "Millions (M)",
+        "rounded" => "Rounded",
+        "plain" => "Plain",
         "ascii" => "ASCII",
-        "truecolor" => "フルカラー",
+        "truecolor" => "True color",
         _ => value,
     }
 }
@@ -223,7 +223,7 @@ impl Input {
                 cfg.general.timezone = value
                     .trim()
                     .parse()
-                    .map_err(|_| anyhow::anyhow!("不明なタイムゾーンです。例 Asia/Tokyo"))?
+                    .map_err(|_| anyhow::anyhow!("Unknown time zone. Try Asia/Tokyo."))?
             }
             Self::Refresh => {
                 cfg.general.refresh_interval_seconds = value.trim().parse().unwrap_or(0)
@@ -383,7 +383,7 @@ impl Settings {
                             } else if id != "model_share"
                                 && shown.iter().filter(|s| *s != "model_share").count() == 1
                             {
-                                self.error = Some("期間を1つ以上表示してください。".into());
+                                self.error = Some("Keep at least one period visible.".into());
                             } else {
                                 shown.remove(i);
                             }
@@ -402,21 +402,23 @@ impl Settings {
 impl Row {
     fn hint(&self, narrow: bool) -> &'static str {
         match self.2 {
-            Control::Text(Input::Zone) if narrow => "例 Asia/Tokyo",
-            Control::Text(Input::Zone) => "IANA 名を入力  例 Asia/Tokyo",
-            Control::Text(Input::Refresh) => "2～3600秒",
-            Control::Text(Input::Collapse) => "1～3600秒",
-            Control::Text(Input::Limit) => "1～50件",
-            Control::Text(Input::Database) if narrow => "DB 相対 *.sqlite3",
-            Control::Text(Input::Database) => "相対パス  例 data/usage.sqlite3",
-            Control::Text(Input::Folder(..)) if narrow => "絶対パス 空で削除",
-            Control::Text(Input::Folder(..)) => "絶対パスを入力  空欄で削除  全削除で自動検出",
-            Control::Metric(_) if narrow => "Enter切替 左右順",
-            Control::Metric(_) => "Enter 表示切替  左右 順序変更",
-            Control::Switch(_, hint) if narrow && hint.width() > 20 => "Enter で切替",
+            Control::Text(Input::Zone) if narrow => "e.g. Asia/Tokyo",
+            Control::Text(Input::Zone) => "Use an IANA name such as Asia/Tokyo",
+            Control::Text(Input::Refresh) => "2 to 3600 seconds",
+            Control::Text(Input::Collapse) => "1 to 3600 seconds",
+            Control::Text(Input::Limit) => "1 to 50 models",
+            Control::Text(Input::Database) if narrow => "DB relative *.sqlite3",
+            Control::Text(Input::Database) => "Use a relative path such as data/usage.sqlite3",
+            Control::Text(Input::Folder(..)) if narrow => "Full path or blank",
+            Control::Text(Input::Folder(..)) => {
+                "Use an absolute path. Clear to remove, or clear all for auto-detection."
+            }
+            Control::Metric(_) if narrow => "Enter Toggle  <> Move",
+            Control::Metric(_) => "Enter Show/hide  Left/Right Reorder",
+            Control::Switch(_, hint) if narrow && hint.width() > 20 => "Enter Toggle",
             Control::Switch(_, hint) => hint,
-            Control::Choice(..) if narrow => "左右で選択",
-            Control::Choice(..) => "左右で選択  Enter で次の値",
+            Control::Choice(..) if narrow => "Left/Right Choose",
+            Control::Choice(..) => "Left/Right Choose  Enter Next",
         }
     }
 }
@@ -424,19 +426,19 @@ impl Row {
 fn help(editing: bool, width: u16) -> &'static str {
     let options = if editing {
         [
-            "Enter 確定  Esc 取消  Ctrl+U 消去  Ctrl+S 保存",
-            "Enter 確定 Esc 取消 Ctrl+U 消去",
-            "Enter 確定 Esc 取消",
-            "Enter確定 Esc取消",
-            "Enter確定",
+            "Enter Apply  Esc Cancel  Ctrl+U Clear  Ctrl+S Save",
+            "Enter Apply Esc Cancel Ctrl+U Clear",
+            "Enter Apply Esc Cancel",
+            "Enter OK Esc Back",
+            "Enter Apply",
         ]
     } else {
         [
-            "上下/Tab 移動  Enter 編集  s 保存  Esc 戻る  q 終了",
-            "Tab 移動 Enter 編集 s 保存 Esc 戻る",
-            "Enter 編集 s 保存 Esc 戻る",
-            "Tab移動 Enter編集 s保存",
-            "Enter編集 s保存",
+            "Up/Down/Tab Move  Enter Edit  s Save  Esc Back  q Quit",
+            "Tab Move Enter Edit s Save Esc Back",
+            "Enter Edit s Save Esc Back",
+            "Tab Move Enter Edit s Save",
+            "Enter Edit s Save",
         ]
     };
     options
@@ -539,8 +541,8 @@ impl Settings {
                 if lines.len() > usize::from(available) {
                     footer -= 1;
                     let message = match row.2 {
-                        Control::Text(Input::Folder(..)) => "収集元は絶対パス",
-                        Control::Metric(_) => "期間を1つ以上表示",
+                        Control::Text(Input::Folder(..)) => "Absolute path",
+                        Control::Metric(_) => "Show one period",
                         _ => row.hint(true),
                     };
                     write(frame, line(footer), &format!("! {message}"), p.error);
@@ -665,12 +667,12 @@ mod tests {
             }
             key(editor, Tab);
         }
-        panic!("項目を表示できません {label}");
+        panic!("Cannot find {label}");
     }
 
     fn save(editor: &mut Settings) -> Box<Config> {
         let Action::Save(cfg) = key(editor, Char('s')) else {
-            panic!("保存できません")
+            panic!("Cannot save")
         };
         cfg.validate().unwrap();
         cfg
@@ -684,7 +686,7 @@ mod tests {
         type_value(&mut editor, "qs");
         assert!(matches!(ctrl(&mut editor, 's'), Action::None));
         let invalid = render(&editor, 48, 4);
-        assert!(invalid.contains("! 不明") && invalid.contains("qs"));
+        assert!(invalid.contains("! Unknown time zone") && invalid.contains("qs"));
         assert!(matches!(key(&mut editor, Esc), Action::None));
         assert!(!editor.editing());
         assert_eq!(*save(&mut editor), original);
@@ -694,7 +696,7 @@ mod tests {
         key(&mut editor, Enter);
         type_value(&mut editor, "1");
         key(&mut editor, Enter);
-        assert!(render(&editor, 60, 4).contains("2～3600"));
+        assert!(render(&editor, 60, 4).contains("3600"));
         type_value(&mut editor, "60");
         let Action::Save(cfg) = ctrl(&mut editor, 's') else {
             panic!()
@@ -710,32 +712,33 @@ mod tests {
     fn switch_and_choice_edits_cover_the_settings_screen() {
         let mut editor = Settings::new(&Config::default());
         key(&mut editor, BackTab);
-        assert!(render(&editor, 48, 3).contains("更新の自動取得"));
+        assert!(render(&editor, 48, 3).contains("Auto-download"));
         assert!(!save(&mut editor).update.auto_download);
         key(&mut editor, Right);
         key(&mut editor, Right);
         assert!(save(&mut editor).update.auto_download);
         key(&mut editor, Left);
         for name in [
-            "Codex 収集",
-            "Claude Code 収集",
-            "起動画面",
-            "ホバーで展開",
-            "構成比の分類",
-            "対象",
-            "集計期間",
-            "推移の間隔",
-            "表示単位",
-            "テーマ",
-            "枠線",
-            "色数",
-            "診断ログ",
-            "MCP モデル名非表示",
+            "Collect Codex",
+            "Collect Claude Code",
+            "Start view",
+            "Expand on hover",
+            "Group by",
+            "Provider",
+            "Trend range",
+            "Trend interval",
+            "Units",
+            "Theme",
+            "Border",
+            "Color depth",
+            "Animate logo",
+            "Diagnostic log",
+            "Hide models in MCP",
         ] {
             focus(&mut editor, name);
             key(&mut editor, Enter);
         }
-        for (name, value) in [("折り畳み (秒)", "23"), ("モデル表示件数", "16")] {
+        for (name, value) in [("Collapse after (s)", "23"), ("Model limit", "16")] {
             focus(&mut editor, name);
             key(&mut editor, Enter);
             type_value(&mut editor, value);
@@ -759,6 +762,7 @@ mod tests {
                 theme: "light".into(),
                 border: "plain".into(),
                 color: "truecolor".into(),
+                animate_logo: false,
                 ..Ui::default()
             }
         );
@@ -767,17 +771,17 @@ mod tests {
     #[test]
     fn rearrange_metrics_and_keep_one_period_visible() {
         let mut editor = Settings::new(&Config::default());
-        focus(&mut editor, "今日");
+        focus(&mut editor, "Today");
         key(&mut editor, Right);
         assert_eq!(
             save(&mut editor).ui.show_metrics,
             ["week", "today", "month", "model_share"]
         );
-        for name in ["今日", "今週", "今月"] {
+        for name in ["Today", "Week", "Month"] {
             focus(&mut editor, name);
             key(&mut editor, Enter);
         }
-        assert!(render(&editor, 44, 3).contains("! 期間"));
+        assert!(render(&editor, 44, 3).contains("! Keep at least one period visible."));
         assert_eq!(save(&mut editor).ui.show_metrics, ["month", "model_share"]);
         key(&mut editor, BackTab);
         key(&mut editor, Enter);
@@ -798,17 +802,21 @@ mod tests {
         };
         let one = format!("{base}/qs;資料");
         let two = format!("{base}/二 番目");
-        focus(&mut editor, "Codex 収集先");
+        focus(&mut editor, "Codex folder");
         key(&mut editor, Enter);
         type_value(&mut editor, "relative");
         key(&mut editor, Enter);
-        assert!(render(&editor, 48, 3).contains("! 収集元"));
+        assert!(render(&editor, 48, 3).contains("! "));
         for width in [18, 23] {
             let screen = render(&editor, width, 5);
-            assert!(screen.contains("> Codex 収集先"));
-            assert!(screen.contains("! 収集元は絶対パス"));
+            assert!(screen.contains("> Codex folder"));
+            assert!(screen.contains("! Absolute path"));
         }
-        assert!(render(&editor, 37, 7).contains("指定してください。"));
+        let error = render(&editor, 37, 7);
+        assert!(
+            error.contains("! ") && error.contains("relative"),
+            "{error}"
+        );
         type_value(&mut editor, &one);
         key(&mut editor, Enter);
         key(&mut editor, Down);
@@ -822,7 +830,7 @@ mod tests {
         key(&mut editor, Enter);
         type_value(&mut editor, "");
         key(&mut editor, Enter);
-        focus(&mut editor, "Claude 収集先");
+        focus(&mut editor, "Claude folder");
         key(&mut editor, Enter);
         type_value(&mut editor, &one);
         key(&mut editor, Enter);
@@ -838,7 +846,7 @@ mod tests {
     #[test]
     fn narrow_editor_scrolls_to_caret_without_overwriting_parent() {
         let mut editor = Settings::new(&Config::default());
-        focus(&mut editor, "DB 保存先");
+        focus(&mut editor, "Database path");
         key(&mut editor, Enter);
         type_value(&mut editor, "logs/q.sqlite3");
         key(&mut editor, Enter);

@@ -1,64 +1,67 @@
-# TokTock の画面設計
+# TokTock display guide
 
-起動時に読みたいのは、今日、今週、今月の合計と、今週どのモデルを使ったかだ。既定の76列×5行に収め、数字の隣に単位と割合を残す。大きなピクセル文字は、`Enter` で開く「概況」にだけ置く。
+The compact view puts today's total, the week so far, and the month so far in one frame. The last row of content shows the top two models for the week and the remaining share. Press `Enter` to open **Overview**.
 
-## 旧版と比べたこと
+## The two logos
 
-0.1.0 の実行ファイルで合成ログを開いた。76列×5行では縦の仕切りが目立ち、期間名、モデル名、操作案内が同じ灰色に見えた。84列×24行の概況では推移もモデルの内訳も水色の棒だった。日付は両端にしかなく、最も使った日を読み取るには推移画面を開く必要があった。
+At the default size of 76 columns by 5 rows, the two initial letters take three rows beside the totals. In **Overview**, the full wordmark uses a 61-column, eight-pixel-high pattern. A one-column, half-row offset creates its shadow. The block characters `▀`, `▄`, and `█` fit both layers into five text rows.
 
-0.1.1 では2案を同じ条件で試した。一方は太い帯と見出しを使い、長い名前の末尾を残す案。もう一方は小さな「TT」と背景色で3期間を区切る案だ。前者は帯が数字より目立ち、後者は同じ文字で始まるモデル名を区別しにくかった。そこで小さな「TT」と期間ごとの背景を使い、長い名前では先頭と末尾の間を `~` に置き換えた。帯は名前と割合を置いた後の空きに描く。
+Version 0.1.2 adds a violet, blue, and cyan gradient that moves to the right. One cycle takes eight seconds. The shading rises and falls every four seconds. The gradient scales to each logo's width so both initial letters see the full range of colors. Truecolor varies the shadow as well. In 256 colors the face uses five shades and the shadow stays still.
 
-旧版と新版の比較画像では、更新時刻がどちらも日本時間の07時41分だった。今日19,739、今週237,209、今月293,125トークンで、上位2モデルと残りの割合は表示順に70%、18%、11%。個別に丸めているので合計は99%になる。
+- To stop the effect, press `4` and choose **Animate logo** below **Color depth**. Press `Space` and then `s` to save. You can also set `animate_logo = false` under `[ui]`.
+- ASCII borders, `TERM=dumb`, monochrome, `NO_COLOR`, and 16-color modes keep the logo still. ASCII uses `#` for the letters. Monochrome drops the shadow and keeps bold text, brackets, underlines, and selection marks.
+- When the logo is visible, the event loop schedules one frame every 125 ms. It uses the existing terminal event poll. Ratatui compares successive buffers and writes changed cells. Animation never requests a scan, reads the database, changes the mouse area, or resets the idle timer.
+- Hidden logos, other views, and disabled animation have no animation deadline. Focus loss pauses the clock on terminals that report it. Returning to the window resumes the effect. Ordinary status, scan, and input updates still work.
 
-## 幅と高さに応じた表示
+## How the layout adapts
 
-|端末の例|既定の表示|
+| Columns × rows | Default layout |
 |---|---|
-|76列×5行|小さな「TT」、横並びの3期間、今週の割合、更新時刻と主なキー|
-|60列×5行|値の桁数が収まるときだけ「TT」を表示。モデル名と割合を優先する|
-|47列×5行|ロゴを省き、3期間を横並びにして、下に構成比を1行で表示|
-|46列×8行|3期間は横並び。モデルごとに行を分けて割合の横棒を表示|
-|30列×8行|期間を縦に並べ、値を右に揃える。割合にも短い横棒を付ける|
-|19列×8行|3期間と3つの割合、`Enter` と `q`。更新時刻と棒は省く|
-|35列×4行|「日」「週」「月」と値で1行、モデル別の割合で1行|
-|12列×5行|期間名を縮め、単位付きの値を3行で表示|
-|12列×3行|3期間が入らないときは「枠を広げて」と表示|
+| 76 × 5 | TT, three totals, model shares, last scan time, and key hints |
+| 60 × 5 | TT if the values fit beside it |
+| 47 × 5 | Three columns with a single row of shares |
+| 46 × 8 | Three columns with a separate bar for each share |
+| 30 × 8 | One period per row, values aligned to the right, short bars for shares |
+| 19 × 8 | Three totals, three shares, `Enter` and `q` |
+| 35 × 4 | One line of totals and one line of shares |
+| 12 × 5 | Short period labels and three totals with units |
+| 12 × 3 | A resize prompt if the totals cannot fit |
 
-数字が収まらなければ単位を自動で選び直す。単位を切ると桁を誤読するので、なお収まらなければ画面を広げるよう促す。12列未満か3行未満では枠を省く。この大きさでは案内自体が欠ける場合がある。
+The short labels **D**, **W**, and **M** stand for **Today**, **Week**, and **Month**. When a value would lose digits or its unit, TokTock first tries an automatic unit. If it still cannot fit, the dashboard asks for more space. Below 12 columns or 3 rows, even the prompt can be cut off.
 
-詳細の上限は96列×26行。概況が70列×23行以上なら、上の5行に独自のロゴを描く。61列×8段で組んだ文字に右1列、下半行の影を付け、`▀`、`▄`、`█` で表す。幅か高さが足りなければロゴを外す。推移、内訳、設定などには大きなロゴを置かない。画面を開いたままの点滅やアニメーションは使わない。
+Detail views use at most 96 columns and 26 rows. **Overview** needs at least 70 columns and 23 rows for the full logo. Smaller windows keep more room for data. The application preserves both ends of a long model name and marks the omitted middle with `~`.
 
-## 色と文字
+## Color and reading order
 
-|用途|ダーク|ライト|
+| Meaning | Dark theme | Light theme |
 |---|---|---|
-|背景|#151329|#F8F7FF|
-|期間の背景|#231E44|#EAE7FE|
-|本文と実数|#F3F1FF|#1A1434|
-|更新時刻や目盛り|#B2AFD3|#4D4868|
-|枠、横棒の残り|#7268CB|#7566B0|
-|今日、選んだ区間|#C2F677|#385D03|
-|今週|#7BB1FF|#204DA3|
-|今月|#BC9BFF|#5834A7|
-|操作案内、推移の高い部分|#A9EBFF|#075269|
-|キー、注意の印|#FFD372|#8C3E02|
-|エラー|#FF8980|#AB222C|
+| Background | #151329 | #F8F7FF |
+| Period background | #231E44 | #EAE7FE |
+| Text and exact counts | #F3F1FF | #1A1434 |
+| Time and axis labels | #B2AFD3 | #4D4868 |
+| Frame and empty bar | #7268CB | #7566B0 |
+| Today and selected interval | #C2F677 | #385D03 |
+| Week | #7BB1FF | #204DA3 |
+| Month | #BC9BFF | #5834A7 |
+| Hints and tall peaks | #A9EBFF | #075269 |
+| Keys and warnings | #FFD372 | #8C3E02 |
+| Errors | #FF8980 | #AB222C |
 
-期間の色は表示順を変えても変わらない。モデルや提供元には多い順に青、紫、黄緑、水色を繰り返し使う。個別の製品に割り当てた色ではない。棒と名前、割合に同じ色を使い、数字と並び順でも照合できるようにした。構成比の帯は累積の割合をセル境界に丸める。0%より大きく0.5%未満の割合は `<1%` と表示する。
+Period colors stay with their labels when you reorder them. Models and providers use blue, violet, lime, and cyan in rank order. Match a bar to a name by position or by the percentage. Small positive shares under 0.5% appear as `<1%`. Independently rounded percentages can sum to 99% or 101%.
 
-推移は下から紫、青、水色の順に色が変わる。概況は最大4行、推移は最大5行を使う。棒が多ければ隣の区間と合計し、日付の目盛りが重なる場合は省く。推移の上下キーでは元の区間を1つずつ選べる。選択した棒には下線、数値の行には `>` を付ける。棒の高さが逆に見えないよう、反転は数値の行に限る。
+The history chart uses violet, blue, and cyan in order of height. **Overview** uses up to four rows and **Trend** up to five. When columns run out, adjacent time buckets share a column. The arrow keys still select individual buckets. An underline marks the selection and `>` identifies the value row.
 
-フルカラーと256色では、疑似端末に描かれた日本語と英数字について文字色と背景色の相対輝度からコントラスト比を計算した。調べたセルの最小値はフルカラーでダーク6.92対1、ライト6.35対1、256色でダーク6.92対1、ライト4.94対1。対象は合成データの期間、推移、内訳などで、ロゴの影や罫線は含まない。16色の見え方は端末の設定による。
+In the 0.1.2 Linux terminal tests, the lowest measured contrast ratios on alphanumeric cells were 6.92 to 1 in dark truecolor and 6.35 to 1 in light truecolor. With the test terminal's 256-color palette the minima were 6.92 and 4.94 to 1. These results exclude decorative blocks and borders. The user's terminal defines the 16-color palette.
 
-`NO_COLOR` またはモノクロでは色と影を使わず、太字、反転、角括弧、下線、記号を残す。ASCII の枠ではロゴを `#` で描き、棒にも ASCII 記号を使う。どちらも日本語を表示できる等幅フォントが必要だ。
+## Interaction
 
-## 操作
+On terminals that report mouse movement, the pointer opens **Overview** when it enters the compact frame. The keyboard works independently of hover. Unpinned details close after eight idle seconds by default. Editing settings, entering dates, pinning the view, or losing focus suspends that countdown. In **Settings**, use the arrow keys or `Tab` to move. A failed save keeps your edits visible so you can correct them.
 
-枠の中にポインターが入ると、`Enter` と同じ概況を開く。対応しない端末でもキーだけで全画面を開ける。無操作なら既定で8秒後に畳む。固定中、設定中、日付入力中は畳まない。端末からフォーカスが外れた通知を受けたときも待つ。設定の移動は上下キーか `Tab`、保存は `s`。保存に失敗した場合は入力を残してエラーを示す。
+## Design and verification
 
-## UI/UX Pro Max を使った比較
+The 0.1.0 dashboard used similar gray text for labels and controls. Trend bars and model shares also looked alike. Version 0.1.1 introduced period colors, TT beside the counts, and the large wordmark in **Overview**. It reserved space for names and percentages before adding bars. The same measurements and lettering carry over to 0.1.2.
 
-[UI/UX Pro Max](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill/tree/0e3b53b6ee21e4c5e7c2b8a0a2daf55238f98eb2) の npm 配布版 2.15.0 を開発専用フォルダーに入れ、Codex 用の検索スクリプトを実行した。導入手順はソースの implement.md にある。
+We used [UI/UX Pro Max 2.15.0](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill/tree/0e3b53b6ee21e4c5e7c2b8a0a2daf55238f98eb2) in a separate development folder. The pixel typography, contrast, and chart searches informed the stepped letters and the single-row share bar. The reduced and continuous motion guidance led to one moving element, a stop control, and static fallbacks.
 
 ```sh
 s=.agents/skills/ui-ux-pro-max/scripts/search.py
@@ -68,6 +71,7 @@ python3 "$s" "retro pixel typography" --domain style -n 2
 python3 "$s" "vibrant playful color contrast" --domain style -n 2
 python3 "$s" "color independent identification" --domain ux -n 2
 python3 "$s" "proportions stacked percentage" --domain chart -n 2
+python3 "$s" "motion accessibility reduced continuous animation" --domain ux -n 3
 ```
 
-Pixel Art と Vibrant & Block-based の案から、段の付いた文字と期間の色分けを選んだ。Cyberpunk UI の強い発光や点滅は小さな数字の輪郭を損なうため見送った。割合の表示には10×10マスの図も候補に挙がったが、5行の画面には入らない。次候補の100%積み上げ棒を1行に縮め、割合も併記した。Color Only と Color Contrast の注意点を、`scripts/visual_check.py` のモノクロ試験と文字のコントラスト検査に反映した。
+See the [acceptance tests](ACCEPTANCE.md) for the terminal checks and [resource measurements](PERFORMANCE.md) for the cost of idle animation.

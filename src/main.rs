@@ -19,11 +19,14 @@ use toktock::{
 #[command(
     name = "toktock",
     version,
-    about = "Codex CLI と Claude Code のトークン使用量を端末に表示します。"
+    about = "Track Codex CLI and Claude Code token usage in your terminal"
 )]
 struct Cli {
-    /// 設定と DB の保存先。省略時は実行ファイルのあるフォルダー
-    #[arg(long, global = true)]
+    #[arg(
+        long,
+        global = true,
+        help = "Folder for settings and data. Defaults to the folder containing TokTock"
+    )]
     home: Option<PathBuf>,
     #[command(subcommand)]
     command: Option<Action>,
@@ -31,37 +34,37 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Action {
-    /// 端末に使用量を表示（既定）
+    #[command(about = "Open the token usage dashboard (default)")]
     Tui {
-        /// 1回だけ集計し、画面をテキストで出力
-        #[arg(long)]
+        #[arg(long, help = "Print a single dashboard snapshot as plain text")]
         once: bool,
     },
-    /// 同じ端末で設定を編集
+    #[command(about = "Edit settings in this terminal")]
     Config,
-    /// 使用量を照会する読み取り専用 stdio MCP サーバー
+    #[command(about = "Start a read-only MCP server over stdio for usage queries")]
     Mcp,
-    /// 非公開 GitHub Releases から Windows x64 版を更新
+    #[command(about = "Update TokTock for Windows x64 from private GitHub releases")]
     Update {
         #[command(subcommand)]
         action: update::Action,
     },
-    /// ローカルのログから使用量を同期
+    #[command(about = "Sync usage from local logs")]
     Scan {
-        /// 読み込み済みの行も含めて再検査
-        #[arg(long)]
+        #[arg(long, help = "Recheck all lines, including previously scanned ones")]
         verify: bool,
         #[arg(long)]
         json: bool,
     },
-    /// 設定、収集元、DB の状態を確認
+    #[command(about = "Check settings, log folders and database health")]
     Doctor {
         #[arg(long)]
         json: bool,
     },
-    /// 新しい DB に再構築し、元の DB はそのまま保存
+    #[command(about = "Build a new database and keep the original")]
     Rebuild,
-    /// 今日・今週・今月と今週の構成比を JSON で表示
+    #[command(
+        about = "Show totals for today, this week and this month, plus weekly shares, as JSON"
+    )]
     Summary {
         #[arg(long)]
         provider: Option<Provider>,
@@ -69,13 +72,12 @@ enum Action {
         model: Option<String>,
         #[arg(long)]
         session_key: Option<String>,
-        /// 集計の基準日時（タイムゾーン付き RFC 3339）
-        #[arg(long, value_parser = toktock::clock::timestamp)]
+        #[arg(long, value_parser = toktock::clock::timestamp, help = "Reference time in RFC 3339 format with a UTC offset")]
         at: Option<Timestamp>,
         #[arg(long)]
         timezone: Option<toktock::clock::Zone>,
     },
-    /// MCP 照会用のセッションキーと使用量を JSON で表示
+    #[command(about = "List usage and session keys for MCP queries as JSON")]
     Sessions {
         #[arg(long)]
         provider: Option<Provider>,
@@ -99,11 +101,11 @@ fn run() -> Result<()> {
                 println!("{}", serde_json::to_string(&s)?)
             } else {
                 println!(
-                    "{} ファイル / 更新 {} / {} 応答 / 合計 {} トークン（時刻不明 {}）",
+                    "Files {}   Updated {}   Events {}   Tokens {} (undated {})",
                     s.files, s.stats.updated_files, s.events, s.total_tokens, s.undated_tokens
                 );
                 if s.warnings() > 0 || s.files == 0 {
-                    println!("収集状態を確認してください。toktock doctor")
+                    println!("Run toktock doctor to check log collection.")
                 }
             }
         }
@@ -137,41 +139,45 @@ fn run() -> Result<()> {
                     "TokTock {}   SQLite {}   DB {}   {}",
                     env!("CARGO_PKG_VERSION"),
                     rusqlite::version(),
-                    state,
+                    if report.is_some() {
+                        "ok"
+                    } else {
+                        "not initialized"
+                    },
                     cfg.general.timezone
                 );
                 println!(
-                    "収集元 {found}/{}   対話端末 {}",
+                    "Log folders {found}/{}   Interactive terminal {}",
                     roots.len(),
-                    if tty { "あり" } else { "なし" }
+                    if tty { "yes" } else { "no" }
                 );
                 if let Some(r) = report {
                     println!(
-                        "Codex {} / Claude Code {} ファイル   {} 応答   前回の収集 {}",
+                        "Codex files {}   Claude Code files {}   Events {}   Last scan {}",
                         r.codex_files,
                         r.claude_files,
                         r.events,
                         r.last_scan_utc
-                            .map_or_else(|| "未収集".into(), |v| v.to_string())
+                            .map_or_else(|| "never".into(), |v| v.to_string())
                     );
                     println!(
-                        "時刻不明 {} 件 ({} トークン)   モデル不明 {} 件   保留 {} ファイル",
+                        "Undated events {} ({} tokens)   Unknown model {}   Pending files {}",
                         r.undated_events, r.undated_tokens, r.unknown_model_events, r.pending_files
                     );
                     if r.turn_model_events > 0 {
                         println!(
-                            "ターンの指定をモデル名に使った応答 {} 件",
+                            "Events using the model from the turn {}",
                             r.turn_model_events
                         );
                     }
                     if r.stats.retained_files != 0 {
                         println!(
-                            "今回見つからなかった {} ファイルは前回の記録を集計しています。",
+                            "Missing files {}   Totals include their last known usage.",
                             r.stats.retained_files
                         );
                     }
                     println!(
-                        "読み取りエラー {}   JSON 破損 {}   未対応 {}   usage 欠落 {} / 異常 {}",
+                        "Read errors {}   Invalid JSON {}   Unsupported {}   Missing usage {}   Invalid usage {}",
                         r.stats.errors(),
                         r.issues.invalid_json,
                         r.issues.unsupported,
@@ -179,14 +185,14 @@ fn run() -> Result<()> {
                         r.issues.invalid_usage
                     );
                     println!(
-                        "重複除外 {}   判定保留 {}   差分漏れ {}   詳細は toktock doctor --json",
+                        "Duplicates excluded {}   Ambiguous records {}   Gaps {}   Run toktock doctor --json for details.",
                         r.duplicate_records, r.ambiguous_records, r.issues.gaps
                     );
                     if r.stale(Timestamp::now(), cfg.general.refresh_interval_seconds) {
-                        println!("更新が遅れています。toktock scan を実行してください。")
+                        println!("Usage data is stale. Run toktock scan.")
                     }
                 } else {
-                    println!("DB を作成するには toktock scan を実行してください。")
+                    println!("Run toktock scan to create the database.")
                 }
             }
         }

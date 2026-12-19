@@ -1,132 +1,178 @@
-# TokTock 0.1.1 の動作確認
+# TokTock acceptance tests
 
-2026-12-19 に Codex Cloud で Linux 版を検査し、Windows x64 用にビルドした実行ファイルを Wine 10 で動かした。
+## Version 0.1.2
 
-**クリーンな Windows での試験と、利用者の実ログとの照合は未実施**。Windows 初版の合格判定は保留している。
+We tested the Linux x64 release and the Windows x64 GNU executable under Wine 10 in Codex Cloud on 2026-12-19 UTC. The tests used synthetic files only. The Windows ZIP is a portable preview. A clean native Windows build, interactive use in Windows Terminal, and comparison with the user's own logs remain open.
 
-検証には合成データを使った。項目の出典と集計から除いた値は [ログの調査記録](LOG_FORMAT_RESEARCH.md) に記した。ソースの `docs/toktock.cast` には Linux の疑似端末の出力だけを収録した。`asciinema play docs/toktock.cast` で再生できる。
+### Display and language
 
-## 0.1.1 で確かめたこと
+- The Linux and Windows Rust suites each passed 124 tests. The Windows suite ran under Wine. Formatting and Clippy checks passed.
+- The POSIX terminal tests covered six pages at 35 sizes in dark, light, and monochrome themes. They checked minimum-size prompts, long model names, shares, exact counts, keyboard input, hover, focus, and restoration after resize. Eleven color and border combinations passed.
+- The motion check compared five later samples against the first for each logo in both themes and color depths. In truecolor, 24 TT cells and 217 TOKTOCK cells changed color. Every glyph and every cell outside the logo stayed identical. In 256 colors the smaller palette changed fewer cells. The test checked both halves of each wordmark.
+- The terminal sent no idle frames during the half-second checks for hidden logos, focus loss, the settings editor, and disabled animation. The saved choice survived a restart. Enabling motion restored the effect. Monochrome, `NO_COLOR`, ASCII, `TERM=dumb`, and 16-color modes stayed still.
+- Under Wine, the extracted program emitted changing block colors in dark and light truecolor and in dark 256-color mode. Monochrome ASCII, color ASCII, 16 colors, and `NO_COLOR` produced no idle frames after startup settled. A separate Windows console test sent movement and focus records. It verified hover boundaries and idle collapse after focus returned.
+- We checked 39 terminal snapshots, including the 27 default settings rows, date entry, and validation errors. We inspected 15 CLI help screens, six CLI failures, diagnostics, all five MCP descriptions and error replies, and the nine bundled guides. The application's English text leaves model names and paths as supplied. The source retains Japanese examples in tests that check Unicode input.
 
-基準は 0.1.0 の `e6cb57b`。画面とテストを更新したコミットは `ba27875`。起動方法、キー割り当て、収集と集計、DB の形式、設定の形式、MCP、更新処理はそのままにした。
+The separate eight-second GIF shows two actual terminal recordings together, compact at 76 × 5 above the pinned 84 × 26 overview. Each logo has 64 distinct color frames. Decoding the GIF confirmed that every pixel outside the two logo regions remained unchanged. The source includes an additional interaction recording at `docs/toktock.cast`.
 
-|検査|環境と結果|
+### Compatibility and updates
+
+- Version 0.1.1 opened three recorded responses worth 2,727 tokens. The test selected the light theme and changed the order of the totals. A fresh 0.1.2 extraction read the copied settings and database, preserved the order and totals, and parsed zero bytes on its next scan. The five MCP tools returned consistent data.
+- An offline GitHub CLI fixture let the 0.1.1 updater download and verify the 0.1.2 ZIP, apply it, restore the exact 0.1.1 executable, and apply it again. The database and configuration stayed intact. For a saved opt-out, see the [older configuration format](UPDATES.md#restore-the-previous-version).
+- The 0.1.2 updater kept automatic downloads off by default. A separate test build used a higher version number to exercise staging, damaged downloads, database migration, recovery, and rollback. That test build is excluded from distribution. The ordinary Linux commands, interactive dashboard, and MCP produced no Internet socket calls in the offline check.
+- The Python MCP client verified all five tools, time-zone changes, model privacy, updates, and reconnects. Three concurrent readers under Wine made 727 calls across eight commits. Calendar checks compared 258,934 buckets across 598 zones. The [resource measurements](PERFORMANCE.md) include a Wine key press that exceeded 100 ms.
+
+### Repeat the 0.1.2 checks
+
+Use the development dependencies and platform setup below. Run these commands from the source directory on Linux. The motion check needs `pexpect` and `pyte`. It only uses temporary synthetic data.
+
+```sh
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo build --release --locked
+python scripts/motion_check.py target/release/toktock
+python scripts/terminal_check.py target/release/toktock
+python scripts/terminal_check.py target/release/toktock --sizes
+python scripts/visual_check.py target/release/toktock
+python scripts/settings_check.py target/release/toktock
+python scripts/mcp_client.py target/release/toktock
+python scripts/calendar_check.py target/release/toktock
+python scripts/replay_check.py target/release/toktock --seeds 8
+python scripts/offline_check.py target/release/toktock
+```
+
+## Historical results for 0.1.1
+
+On 2026-12-19, we tested the Linux build in Codex Cloud and ran the Windows x64 executable under Wine 10.
+
+**Windows acceptance remained open.** The tests covered neither a clean Windows installation nor the user's own logs.
+
+We used synthetic data. The [log format research](LOG_FORMAT_RESEARCH.md) identifies the source fields and the values excluded from totals. The 0.1.1 source included `docs/toktock.cast`, a recording of Linux pseudoterminal output. To play it from that checkout, run `asciinema play docs/toktock.cast`.
+
+### Scope and results
+
+We compared 0.1.0 at `e6cb57b` with the interface and test changes in `ba27875`. Launch commands, key bindings, collection, aggregation, database and configuration formats, MCP, and updates stayed the same.
+
+| Check | Environment and result |
 |---|---|
-|旧版との比較|同じ合成ログを Linux の疑似端末で開き、76列×5行と84列×24行の出力を比較。今日19,739、今週237,209、今月293,125。合計と構成比は新旧で一致した|
-|小さな画面|Rust のテストで幅12～76列、高さ3～8行の390通りを確認。12列×8行で単位が切れた例を修正した。12列×3行など3期間が収まらない大きさでは表示を広げる案内を出す|
-|テーマと文字|Linux の実行ファイルを11通りの配色と罫線で起動した。モノクロ、`NO_COLOR`、ASCII、16色、256色とフルカラーを含む。ロゴの境界は69列×24行、70列×22行、70列×23行で検査。結果は[画面設計](DESIGN_SYSTEM.md)に記録した|
-|モデル名と桁数|共通の長い接頭辞を持つ2モデルを合成し、`max` と `mini` の末尾と割合を照合した。日本語の長い名称は描画テスト用の値で試した。収集時に許可するモデル ID の範囲は変更していない。16桁の実数は横幅60列でロゴより優先する|
-|キーとリサイズ|疑似端末で3テーマ各35サイズ、6画面を操作し、84列×24行に戻して合計を照合した。日本語を含む収集先、表示順、設定の保存、再起動も検査した|
-|マウス|Cloud の Linux 版 Xfce Terminal で、枠内への移動で展開し、無操作で畳まれることを確認した。固定、推移の選択、提供元への切り替え、設定からの復帰、ウィンドウの縮小と終了も試した。最小幅の修正後は疑似端末で再検査した|
-|自動テスト|Linux x64 と Wine 10 上の Windows x64 版で Rust 各120件が合格。両方で Clippy、Linux で rustfmt を実行。Linux で32種類の入力順と598地域、258,934区間を照合した|
-|CLI と MCP|外部通信を遮断した環境で公式 CLI が書いた合成応答は、Codex 110、Claude Code 2,650、合計2,760トークン。Linux と Wine 上の Windows で読み取りと全5ツールの照会を確認した。MCP の試験では、期間名と数値が同じ行に並ぶ場合も3期間すべてを照合するよう試験側を修正した|
-|通信|Linux の既定の7経路で外部コマンドとインターネット用ソケットの作成は0件。設定画面で自動取得を有効にした場合は、模擬した GitHub CLI から検証済み ZIP を取得し、適用前に止まった|
-|同時読み取り|Wine の疑似コンソールで ZIP を展開。8回の書き込み中に3接続で703回、MCP から照会した。未確定の値は返らなかった|
-|使用量の追記|Linux と Wine で、初期状態と97回の追記後に3期間の合計を比較した。TUI、CLI、接続中の MCP が全98回一致。日付をまたぐ実時間での記録は下の旧版の試験を参照|
-|負荷|[0.1.1 の測定結果](PERFORMANCE.md) に起動、切り替え、待機中の負荷、1,000ファイルの初回取り込みと再収集を記載した|
+| Comparison with 0.1.0 | Both versions opened the same synthetic logs in a Linux pseudoterminal at 76 × 5 and 84 × 24 (columns by rows). The shares and totals matched. Today had 19,739 tokens, the week 237,209, and the month 293,125. |
+| Small screens | Rust tests covered 390 combinations of 12 to 76 columns and 3 to 8 rows. We fixed a clipped unit at 12 × 8. When the three periods cannot fit, as at 12 × 3, TokTock asks for more space. |
+| Themes and characters | The Linux executable ran with 11 color and border combinations, including monochrome, `NO_COLOR`, ASCII, 16 colors, 256 colors, and true color. We checked the logo threshold at 69 × 24, 70 × 22, and 70 × 23. See the [design notes](DESIGN_SYSTEM.md). |
+| Model names and large totals | For two synthetic names with a long shared prefix, we checked the `max` and `mini` suffixes and percentages. Rendering tests included long Japanese names. The collector kept its model ID restrictions. At 60 columns, a full 16-digit count took priority over the logo. |
+| Keys and resizing | In a pseudoterminal, we visited six screens at 35 sizes per theme across three themes. We checked the totals again at 84 × 24. We also tested a collection path containing Japanese characters, period order, saving settings, and restart. |
+| Mouse | In Xfce Terminal on Linux in the cloud, moving into the frame expanded the view. Inactivity collapsed it. We tested pinning, trend selection, the provider view, returning from settings, shrinking the window, and quitting. After the minimum-width fix, we repeated the check in a pseudoterminal. |
+| Automated tests | Linux x64 and Windows x64 under Wine 10 each passed 120 Rust tests. We ran Clippy for both targets and rustfmt on Linux. Linux checks covered 32 input orders, 598 time zones, and 258,934 intervals. |
+| CLI and MCP | With external traffic blocked, the official CLIs wrote synthetic responses worth 110 Codex tokens and 2,650 Claude Code tokens, or 2,760 total. Both builds read the logs and served all five tools. We corrected the MCP test to check all three periods when names and values shared a line. |
+| Network activity | The seven default Linux paths launched no external command and opened no internet socket. After we enabled automatic downloads in settings, a simulated GitHub CLI supplied a verified ZIP. TokTock staged it and stopped before installation. |
+| Concurrent reads | We extracted the ZIP and used a Wine pseudoconsole. Three MCP connections issued 703 queries during eight writes. None returned uncommitted values. |
+| Appends | On Linux and under Wine, we compared all three totals at startup and after each of 97 appends. The TUI, CLI, and connected MCP client agreed on all 98 checks. The 0.1.0 record below covers an actual date change. |
+| Performance | The [0.1.1 measurements](PERFORMANCE.md) cover startup, switching screens, idle load, and initial and repeat scans of 1,000 files. |
 
-### 設定と DB の引き継ぎ
+### Settings and database migration
 
-0.1.0 の配布 ZIP から起動し、合成ログ2件、3応答、計2,727トークンを収集した。テーマをライトに、表示順を今月、今日、今週に変更した。Windows 版を Wine 10 上で検査した。
+We ran the Windows build under Wine 10. We started from the 0.1.0 ZIP and imported two synthetic logs with three responses totaling 2,727 tokens. We selected the light theme and changed the period order to month, day, week.
 
-- [手元の ZIP での移行](UPDATES.md#手元の-zip-で-010-から移る) では、新しい展開先に旧版の `config` と `data` をコピーした。起動前に設定と DB のハッシュを照合し、表示順、CLI の値、MCP の5ツールを確認した。旧フォルダーの設定、DB、実行ファイルのハッシュは変わらなかった。
-- 更新機能では、試験用の GitHub CLI から 0.1.1 の ZIP を取得して保管し、適用、0.1.0 への復元、再適用を試した。実行ファイルを入れ替えたときに設定と DB のハッシュは変わらず、再走査で新たに解析した量は0バイトだった。
-- 別途、0.1.1 から試験用の 0.1.2 に更新し、DB の移行と復元を確かめた。通信の失敗、ZIP や復元用ファイルの破損も試し、不正なファイルの適用を中止することを確認した。試験用の実行ファイルや模擬した GitHub CLI は配布物に含まない。
+- For the [local ZIP upgrade](UPDATES.md), we copied the old `config` and `data` directories into the new installation. We compared the settings and database hashes before launch. We then checked the period order, CLI totals, and all five MCP tools. The hashes of the old settings, database, and executable stayed the same.
+- The updater downloaded and staged the 0.1.1 ZIP through a test GitHub CLI. We applied it, restored 0.1.0, and applied it again. Replacing the executable preserved the settings and database hashes. The next scan parsed 0 new bytes.
+- We also used a test build labeled 0.1.2 to check migration and rollback from 0.1.1. This was a fixture for the 0.1.1 tests. Network failures, a damaged ZIP, and damaged recovery files stopped installation of invalid files. The package excluded the test executable and the simulated GitHub CLI.
 
-### 残っている確認
+### Outstanding checks at 0.1.1
 
-Windows 標準ユーザーでの展開と起動（AT-15）、Windows Terminal などでのキー操作、ホバー、フォントと幅（AT-19）、実際の非公開リリースからの取得、利用者の実ログは未検証。Wine の疑似コンソールには Windows 形式の入力を送った。Windows の実端末、Windows ランナーとは検証条件が異なる。
+Tests still needed a standard Windows account for extraction and launch (AT-15), and Windows terminals for key input, hover, fonts, and character widths (AT-19). A real private release and the user's logs also remained untested. The Wine pseudoconsole received Windows input events. Native terminals and a Windows runner require separate checks.
 
-## 0.1.0 の受け入れテストと補足記録
+## Historical acceptance criteria for 0.1.0
 
-以下は旧版を評価したときの記録。「更新と配布の試験」に登場する試験用 0.1.1 は、当時のソースの版番号を一時的に変更したものだ。今回の画面変更を含む 0.1.1 の結果は上に記した。
+The update tests in this section used a temporary 0.1.1 version number on the 0.1.0 source. The preceding section covers the later 0.1.1 interface.
 
-「確認」は表の条件で期待値と一致した項目、「一部」は試していない環境が残る項目を示す。Rust の自動テストは Linux と Wine で各118件に合格した。OS によって一部の試験が異なる。
+**Pass** means the result matched the expectation under the stated conditions. **Partial** means some environments remained untested. Linux and Wine each passed 118 Rust tests. Some tests differed by OS.
 
-|番号|判定|確かめたこと|
+| ID | Result | Evidence |
 |---|---|---|
-|AT-01|確認|`tests/cli.rs` で別プロセスから10回読み、合計が一定。未変更時に解析するバイト数は0|
-|AT-02|確認|`tests/import.rs` で同じ応答の累積、増分、応答 ID 付き記録を混ぜた。別ファイルや再起動を挟んでも重複しなかった。時刻差5秒と5.001秒、同点、時刻不明の組み合わせも検査|
-|AT-03|確認|`tests/accounting.rs` で入力100のうちキャッシュ読み取り40、書き込み60、出力10のうち推論5。合計110|
-|AT-04|確認|同じ Claude の応答が複数行に分かれ、出力が小さい値に訂正されても最後の確定値だけを加算。複数の応答に該当する記録は保留|
-|AT-05|確認|改行待ち、壊れた行、8 MiB を超える行を区別。追記と次の正常な行を取り込めた|
-|AT-06|確認|短縮、上書き後の追記、複製、削除、再作成を検査。探索失敗と削除を区別し、保持した履歴は診断に表示|
-|AT-07|確認|`tests/periods.rs` で年初、月初、月曜が重なる日本時間の元日、閏日、夏時間、暦から1日を省いた地域を検査。実際に日付が変わる前後の表示と、Python の時差データとの照合結果は後述|
-|AT-08|確認|画面で日本時間から UTC に変更。画面に描かれた3期間の数値、CLI、MCP が変更前後と追記後に一致|
-|AT-09|確認|モデル不明、内訳欠落、時刻不明、未対応形式を検査。時刻不明の量は診断に残し、期間別の合計から除外|
-|AT-10|確認|Linux の疑似端末でダーク、ライト、単色の3テーマを試した。それぞれ35通りの画面サイズで操作し、84列×24行に戻して3期間の数値を照合。ホバーを無効にしてキーで展開し、推移の棒の高さが選択によって変わらないことも確認|
-|AT-11|確認|枠内でのマウス移動、無操作、固定、設定と日付の編集、フォーカスの移動と復帰を検査。端末別の差は次の表を参照|
-|AT-12|確認|不正な値、同時編集、書き込み失敗の後も元の設定は同じ。長い日本語のパスの編集、収集先の追加と削除、再構築も検査。Windows 版ではファイルの置換を禁止した状態で失敗させ、解除後に再試行できた|
-|AT-13|確認|TUI を動かしたまま接続、30トークンの追記、切断、再接続を実施。Windows 版では別に3接続を同時に試し、書き込み途中の未確定の値が返らないことを確認|
-|AT-14|確認|Python MCP SDK、Codex CLI、Claude Code のそれぞれから5つのツールを実行。標準出力の各行を JSON として検査|
-|AT-15|一部|Wine で日本語と空白を含む新しいフォルダーに ZIP を展開し、別の作業場所から起動。Wine 上の [IsUserAnAdmin](https://learn.microsoft.com/en-us/windows/win32/api/shlobj_core/nf-shlobj_core-isuseranadmin) は真を返した。Windows の標準ユーザーでは未検証|
-|AT-16|確認|Linux で1,000ファイルのサイズを約19 MiB から約316 MiB に増やして比較。[測定方法と数値](PERFORMANCE.md) を参照|
-|AT-17|確認|親子、複数セッション、同じ応答の引き継ぎを検査。帰属の根拠がない応答を親や子に振り分けなかった|
-|AT-18|確認|WAL への書き込みを検知してプロセスを強制終了。再起動と再収集で重複なし。DB への書き込み失敗時は読み取り位置も戻った。初回収集中にキーで終了し、再起動して残りを取り込む操作も検査|
-|AT-19|一部|Linux の端末、疑似端末、Wine の互換実装でキー操作を確認。Windows Terminal、VS Code、旧コンソールは未検証|
+| AT-01 | Pass | In `tests/cli.rs`, 10 reads in separate processes returned the same total. An unchanged scan parsed 0 bytes. |
+| AT-02 | Pass | In `tests/import.rs`, cumulative values, increments, and records with a response ID described one response. Copies in separate files and restarts preserved a single count. Tests included offsets of 5 and 5.001 seconds, ties, and missing timestamps. |
+| AT-03 | Pass | In `tests/accounting.rs`, 100 input tokens included 40 cache reads and 60 writes. The 10 output tokens included 5 reasoning tokens. The total was 110. |
+| AT-04 | Pass | When Claude split a response across lines and corrected output downward, only the final confirmed amount counted. Ambiguous records stayed pending. |
+| AT-05 | Pass | The collector distinguished a missing newline, damaged lines, and lines over 8 MiB. It accepted appended data and the next valid line. |
+| AT-06 | Pass | Tests covered truncation, append after overwrite, copying, deletion, and recreation. The collector distinguished discovery failures from deletion. Diagnostics listed retained history. |
+| AT-07 | Pass | `tests/periods.rs` covered a Monday that began both a year and a month in Japan, a leap day, daylight saving time, and a skipped local date. The clock checks below cover midnight and Python time zone data. |
+| AT-08 | Pass | We changed Japan time to UTC in the TUI. All three displayed totals matched the CLI and MCP before and after the change and after an append. |
+| AT-09 | Pass | Tests covered unknown models, incomplete breakdowns, missing times, and unsupported formats. Undated usage remained in diagnostics and outside period totals. |
+| AT-10 | Pass | We used dark, light, and monochrome themes at 35 sizes each in a Linux pseudoterminal. We checked the three totals again at 84 × 24. With hover off, a key expanded the view. Selecting a trend bar preserved its height. |
+| AT-11 | Pass | Tests covered pointer movement inside the frame, inactivity, pinning, settings, date editing, and focus loss and return. Terminal-specific results follow. |
+| AT-12 | Pass | Invalid values, concurrent edits, and write failures preserved the original settings. We edited a long Japanese path, added and removed sources, and rebuilt the database. On the Windows build, blocking file replacement caused a failure. Releasing the block allowed a retry. |
+| AT-13 | Pass | With the TUI running, we connected, appended 30 tokens, disconnected, and reconnected. On the Windows build, three concurrent clients saw no uncommitted values. |
+| AT-14 | Pass | The Python MCP SDK, Codex CLI, and Claude Code each called all five tools. Every stdout line parsed as JSON. |
+| AT-15 | Partial | Under Wine, we extracted the ZIP into a new folder with Japanese characters and spaces and launched it from another directory. [IsUserAnAdmin](https://learn.microsoft.com/en-us/windows/win32/api/shlobj_core/nf-shlobj_core-isuseranadmin) returned true under Wine. A standard Windows account remained untested. |
+| AT-16 | Pass | We increased the total size of 1,000 files on Linux from about 19 MiB to about 316 MiB. See the [measurement methods and results](PERFORMANCE.md). |
+| AT-17 | Pass | Tests covered parent and child sessions, multiple sessions, and inherited copies of one response. TokTock left responses unattributed when it lacked evidence for either parent or child. |
+| AT-18 | Pass | We killed the process during a WAL write. Restart and rescan produced no duplicates. A database write failure rolled back the read offset. Quitting with a key during the first scan and restarting imported the remaining data. |
+| AT-19 | Partial | Keyboard input worked in a Linux terminal, a pseudoterminal, and Wine. Windows Terminal, VS Code, and the legacy console remained untested. |
 
-### 端末による違い
+### Terminal coverage
 
-|環境|確認範囲|使い方|
+| Environment | Observations | How to use the results |
 |---|---|---|
-|Linux の Xfce Terminal|実際のマウスポインターを枠内へ動かし、展開と8秒後の縮小を確認。固定、推移、内訳、設定、終了も確認|ホバーまたは `Enter`|
-|Linux の疑似端末|マウス移動とフォーカスの信号、リサイズ、キー操作、単色と ASCII 罫線を自動検査|画面と操作を再現する試験に使用|
-|Wine 10 の ConPTY|入出力を明示した補助プロセス経由で起動、推移、設定、診断、終了を確認。Windows のマウス移動とフォーカスの信号に反応した。端末のエスケープシーケンスによるホバーは確認できず、サイズ変更 API は未実装|キー操作を確認。Windows 実機でのポインター移動は未検証|
-|Windows Terminal 上の PowerShell、VS Code 統合ターミナル|未検証。PowerShell はシェルで、マウス移動の通知は端末に依存する|移動で開かなければ `Enter`。設定でホバーを無効にできる|
-|従来の Windows コンソール、表示が乱れる環境|カラー、罫線、マウス入力は保証しない|単色、ASCII 罫線、`tui --once` を試す。日本語を表示できるフォントが必要|
+| Xfce Terminal on Linux | Moving the actual pointer into the frame expanded the view. It collapsed after 8 seconds. We tested pinning, trends, breakdowns, settings, and quit. | Use hover or `Enter`. |
+| Linux pseudoterminal | Automated checks covered mouse motion and focus events, resizing, keys, monochrome, and ASCII borders. | Use these tests to reproduce the output and controls. |
+| Wine 10 ConPTY | A helper connected input and output explicitly. Tests covered startup, trends, settings, diagnostics, and quit. Windows mouse motion and focus events worked. Hover via terminal escape sequences remained unconfirmed. Wine lacked the resize API. | Keys worked. Pointer movement on native Windows remained untested. |
+| PowerShell in Windows Terminal and the VS Code integrated terminal | Untested. PowerShell is the shell. The terminal determines whether it sends motion events. | If pointer movement does nothing, press `Enter`. You can disable hover in settings. |
+| Legacy Windows consoles and terminals with display issues | Color, borders, and mouse input may vary. | Try monochrome, ASCII borders, or `tui --once`. The 0.1.0 interface required a font with Japanese glyphs. |
 
-画面サイズの試験では、1列×1行から130列×48行までを選び、サイズを変えるたびに概況、推移、内訳、診断、ヘルプ、設定へ移動した。24列×8行と47列×5行では、小型表示で3期間の数値と構成比を同時に確認できた。極端に小さい場合は、サイズを戻すと元の表示に復帰することを確かめた。
+We sampled sizes between 1 × 1 and 130 × 48. After each resize, we visited the overview, trends, breakdowns, diagnostics, help, and settings. At 24 × 8 and 47 × 5, the compact view showed all three totals and shares together. After an extreme reduction, restoring the size restored the original view.
 
-`packaging/windows/console_events.py` は、ZIP を展開した後、試験用の疑似コンソールで [WriteConsoleInputW](https://learn.microsoft.com/en-us/windows/console/writeconsoleinput) を使う。枠外の移動では表示が変わらず、枠内で展開した。フォーカスを外して9秒待っても縮まず、戻すと無操作で小型表示に戻った。この試験だけでは、実際の端末がポインターの動きを通知するかは分からない。
+After extraction, `packaging/windows/console_events.py` used [WriteConsoleInputW](https://learn.microsoft.com/en-us/windows/console/writeconsoleinput) in a test pseudoconsole. Moving outside the frame left the view unchanged. Moving inside expanded it. The view stayed open after 9 seconds without focus. After focus returned, inactivity collapsed it. This test cannot establish whether a physical terminal sends pointer motion events.
 
-Wine 10 の疑似コンソールで、[制御シーケンスの処理](https://learn.microsoft.com/en-us/windows/console/setconsolemode) を有効にしても、画面のバッファーに制御文字が残った。出力の途中に改行が入ったり、空白が消去命令に置き換わったりしたため、改行だけを除くと差分描画の桁がずれた。そこで、日付変更と連続追記の試験では [ReadConsoleOutputCharacterW](https://learn.microsoft.com/en-us/windows/console/readconsoleoutputcharacter) で試験用コンソールのバッファーを直接読み、`pyte` で描画を再現した。Windows Terminal での文字幅や配置は判定していない。
+Wine 10 left control characters in the pseudoconsole buffer even with [virtual terminal processing](https://learn.microsoft.com/en-us/windows/console/setconsolemode) enabled. Wine inserted line breaks and replaced spaces with erase commands. Removing just the line breaks shifted columns during incremental redraws. For the midnight and repeated append checks, we read the test console buffer with [ReadConsoleOutputCharacterW](https://learn.microsoft.com/en-us/windows/console/readconsoleoutputcharacter) and replayed the output with `pyte`. Character widths and layout in Windows Terminal remained unverified.
 
-### 数値の照合
+### Totals and data integrity
 
-#### 収集と再構築
+#### Collection and rebuilds
 
-- `scripts/native_logs.py` で実際の Linux 版と Wine 上の Windows 版の CLI に合成応答を書き出させた。Codex CLI は新旧2形式を残し、Claude Code は同じ応答を2行に分けた。両方のログを両方の TokTock で検査した。再起動と全件検査を経ても110と2,650の計2,760トークン。モデル名は1件がターンでの指定、1件が応答の記録で、不明は0件だった。
-- `4f12382` で作成した DB 形式3を読み取り専用で開くと、新版は変更せずに移行を促した。`scan` で形式4に移行すると、元の DB のバックアップが読めた。旧版で書き込みを試しても移行後の DB は変わらなかった。
-- 配布テストでは Codex と Claude Code の2ファイルに3応答を用意した。総数は2,727、キャッシュ読み取り2,041、書き込み560、推論5。時刻を固定した CLI の3期間、MCP のモデル別と24区間の合計が一致した。
-- `scripts/settings_check.py` で、画面から日本語と空白を含む3か所を指定した。表示順、テーマ、提供元別の割合を変えて再起動し、数値を CLI と照合した。1か所を外すと37応答を保ったまま、診断に前回分の1ファイルが表示された。`rebuild` 後は36応答になり、3期間とも差は110トークン。元の DB の内容は変わらなかった。
-- `scripts/replay_check.py` は提供元ごとに8セッション、各30応答を作り、重複や訂正を入れる前の数値を正解とする。Linux で32通り、Windows 版を Wine で4通り試した。各480応答について、書きかけ、追記、再起動、複製、元ファイル削除、完全な再検査の各段階で内訳と合計が一致した。
+- In `scripts/native_logs.py`, the official Linux CLIs and the Windows CLIs under Wine wrote synthetic responses. Codex CLI wrote both record formats. Claude Code split one response across two lines. We read both sets with both TokTock builds. Restart and full verification preserved 110 and 2,650 tokens, or 2,760 in total. One model came from the turn, one from a response, and 0 were unknown.
+- When the new build opened a schema 3 database created by `4f12382` in read-only mode, it requested migration and left the database unchanged. After `scan` migrated it to schema 4, the original backup was readable. A write attempt by the older build left the migrated database intact.
+- The package test used two files from Codex and Claude Code with three responses. The 2,727 tokens included 2,041 cache reads, 560 writes, and 5 reasoning tokens. At a fixed time, we cross-checked the three CLI periods, MCP model totals, and the sum of 24 buckets.
+- In `scripts/settings_check.py`, we added three paths with Japanese characters and spaces in the TUI. We changed the period order and theme, selected provider shares, restarted, and compared the values with the CLI. Removing one source kept 37 responses. Diagnostics listed one retained file. After `rebuild`, 36 responses remained. Each period decreased by 110 tokens. The original database stayed intact.
+- The `scripts/replay_check.py` test generates eight sessions per provider with 30 responses each. Counts before adding duplicates and corrections define the expected result. We ran 32 input orders on Linux and four on the Windows build under Wine. For all 480 responses per run, breakdowns and totals matched after partial writes, appends, restarts, copies, deletion of the originals, and full verification.
 
-#### タイムゾーンと日付変更
+#### Time zones and date changes
 
-- `scripts/mcp_client.py` は日付が変わる時刻の違いを利用し、一方の「今日」だけに入る101トークンを用意する。試験時の日本時間の今日、今週、今月は19,739、237,310、293,226。UTC に変えると19,840、197,915、293,226。30トークンを追記した後は19,870、197,945、293,256だった。実行する日によって週と月が変わる。
-- `scripts/calendar_check.py` は [Python の zoneinfo](https://docs.python.org/ja/3/library/zoneinfo.html) と `tzdata` 2026.6 を使い、IANA 2026f の598地域で日・週・月の境界を計算した。1,472応答を取り込み、2026年とその前後を含む検索範囲に入った1,462応答を照合した。MCP が返した計258,934区間の開始・終了、件数、合計が一致した。旧版 `3efe1b6` はカサブランカの2026年9月21日の始まりを UTC で1時間早く返した。
-- `scripts/midnight_check.py` で、端末と MCP を開いたまま2026年12月19日から20日への切り替わりを確認した。ホストの時刻は変えていない。Linux 版を `Asia/Kabul` で試し、次に `Asia/Dubai` で Linux 版と Wine 上の Windows 版を2つずつ起動した。記録を変更せずに待つと、今日が12,345から0に変わった。今週は12,655、今月は12,768のまま。67,890トークンを追記すると、画面、CLI、MCP のいずれも67,890、80,545、80,658になった。
-- `Asia/Dubai` の4回は起動時刻をずらし、既定の15秒間隔で収集した。日付が変わってから「今日」に0が表示されるまで、Linux では0.572秒と13.019秒、Wine では0.904秒と4.302秒だった。収集のタイミングで変わるため、OS 間の処理速度の比較には使えない。
+- The `scripts/mcp_client.py` test places 101 tokens in a time range that belongs to today in just one zone. At test time in Japan, the day, week, and month totaled 19,739, 237,310, and 293,226. In UTC they totaled 19,840, 197,915, and 293,226. After appending 30 tokens, the totals were 19,870, 197,945, and 293,256. The week and month depend on the run date.
+- The `scripts/calendar_check.py` test used [Python zoneinfo](https://docs.python.org/3/library/zoneinfo.html) and `tzdata` 2026.6 to calculate day, week, and month boundaries for 598 zones in IANA 2026f. Of 1,472 imported responses, 1,462 fell within a query range spanning 2026 and adjacent dates. Starts, ends, counts, and totals matched for all 258,934 MCP intervals. An earlier build, `3efe1b6`, returned the start of 2026-09-21 in Casablanca one hour early in UTC.
+- With `scripts/midnight_check.py`, we left the terminal and MCP open across midnight on 2026-12-19 to 2026-12-20 without changing the host clock. We tested Linux in `Asia/Kabul`. Next, in `Asia/Dubai`, we ran two Linux instances and two Windows instances under Wine. With no log changes, today's total fell from 12,345 to 0. The week stayed at 12,655 and the month at 12,768. After we added 67,890 tokens, the TUI, CLI, and MCP all reported 67,890, 80,545, and 80,658.
+- The four `Asia/Dubai` runs started at different times and used the default 15-second scan interval. After midnight, today's total reached 0 in 0.572 and 13.019 seconds on Linux and in 0.904 and 4.302 seconds under Wine. Scan timing affects the delay. These results cannot establish a speed difference between operating systems.
 
-#### MCP の接続と追記
+#### MCP connections and appends
 
-連続追記の試験では、Linux 版と Wine で動かした Windows 版のタイムゾーンを `Asia/Tokyo` に設定した。最初の状態と97回の追記後に、端末の表示、CLI、接続中の MCP を照合した。98回とも3期間の合計が入力から求めた値と一致した。最後の値は今日195,042、今週207,697、今月207,810。
+We set both Linux and the Windows build under Wine to `Asia/Tokyo`. We compared the TUI, CLI, and connected MCP client at startup and after each of 97 appends. On all 98 checks, the three period totals matched the input. The final day, week, and month totals were 195,042, 207,697, and 207,810.
 
-Python MCP SDK 1.29.0、Codex CLI 0.172.0-alpha.2、Claude Code 2.1.353 から5つのツールを実行した。接続手順と公開する情報は [MCP の仕様](MCP_CONTRACT.md) に記した。
+The Python MCP SDK 1.29.0, Codex CLI 0.172.0-alpha.2, and Claude Code 2.1.353 each called all five tools. The [MCP contract](MCP_CONTRACT.md) describes the connection steps and the data returned.
 
-外部通信を遮断して、Linux 版どうしと Wine 上の Windows 版どうしでクライアント登録から削除まで試した。日本語と空白を含むフォルダーに実行ファイルを置き、合成応答から読み取った2,760トークンを照合した。Codex は `app-server` 経由で、Claude Code はローカルの模擬サーバーが返した `tool_use` の指示で照会した。週の総数、提供元・モデル別の内訳、日別7区間の合計、セッション、収集状態が CLI と一致した。実行ファイル、設定、DB のハッシュは変わらなかった。外部の AI モデルは使っていない。
+With external traffic blocked, we tested client registration, queries, and removal. We paired Linux clients with the Linux server and Windows clients with the Windows server under Wine. The executable path contained Japanese characters and spaces. The synthetic responses totaled 2,760 tokens. Codex queried via `app-server`. Claude Code followed a `tool_use` instruction from a local mock server. The weekly total, provider and model breakdowns, sum of seven daily intervals, sessions, and collection status matched the CLI. Hashes of the executable, settings, and database stayed the same. The test used no external AI model.
 
-Windows の ZIP を展開し、Python MCP SDK から同時に3つのサーバーへ接続した。別のプロセスが Codex の応答を200件ずつ8回取り込む間に、計938回照会した。各接続で、すべての更新前後の値と関連のないセッションの合計を検査した。最終的に Claude Code が1,000応答、Codex が1,800応答、計28万トークンで、DB の整合性検査にも合格した。
+With the Windows ZIP extracted under Wine, we connected the Python MCP SDK to three servers at once. A separate process imported eight batches of 200 Codex responses. Across 938 queries, each connection checked the values before and after every update and the total for an unrelated session. The final database held 1,000 Claude Code responses, 1,800 Codex responses, and 280,000 tokens. It passed the integrity check.
 
-同じ条件を Windows で再現するために、Python の標準ライブラリだけで動く `packaging/windows/parallel_mcp.py` も用意した。Wine 上では3接続で747回照会した。書き込みにかかる時間に応じて照会回数は変わる。読み取りごとに確定前か確定後のどちらかの値になること、内訳の合計が一致することを確認する。
+To repeat the test on Windows with only the Python standard library, use `packaging/windows/parallel_mcp.py`. Under Wine, the script made 747 queries over three connections. The count varies with write time. Each read must return a committed value from either side of the transaction. The breakdown must add up to that value.
 
-### 更新と配布の試験
+### Updates and packaging
 
-Linux では `strace` 6.13 で通常起動、`tui --once`、`scan`、`doctor`、`summary`、`sessions`、`mcp` の7通りを調べた。既定の状態では外部コマンドの起動も、IPv4、IPv6、パケット用のソケットの作成もなかった。通常起動では最初の集計表示から32秒間待った。比較のために Python で接続先のないソケットを作ると記録された。`update check` を明示すると、試験用の `gh` に届き、模擬した失敗が利用者に伝わった。
+On Linux, we used `strace` 6.13 for seven paths, including normal startup, `tui --once`, `scan`, `doctor`, `summary`, `sessions`, and `mcp`. With default settings, none launched an external command or created an IPv4, IPv6, or packet socket. On normal startup, we waited 32 seconds after the first totals appeared. As a control, the trace detected an unconnected socket created by Python. An explicit `update check` reached a test `gh` and reported its simulated failure to the user.
 
-Wine 10 では `strace -ff -e trace=socket,connect,execve,execveat` で、展開した ZIP のコマンドと疑似コンソールでの通常起動を追跡した。比較のために `cmd.exe` で `echo` だけを実行した場合も、Wine の起動1回につき IPv4 の UDP ソケットが7個、`wineboot.exe` によるポート0への `connect` が2回あった。どの試験でも、ほかの IP ポートへの接続は記録されなかった。Windows 上での通信は未検査。
+On Wine 10, we ran `strace -ff -e trace=socket,connect,execve,execveat` on commands from the extracted ZIP and a normal pseudoconsole launch. Even the control, running only `echo` in `cmd.exe`, created seven IPv4 UDP sockets per Wine startup. It also recorded two `connect` calls by `wineboot.exe` to port 0. No test recorded connections to other IP ports. Network activity on native Windows remained untested.
 
-GitHub CLI の応答をローカルで再現した。Linux 版と、Wine 上の Windows 版の両方で設定画面を開き、更新の自動取得を切り替えた。初期状態では通信を始めず、有効にして保存すると検証済みの ZIP を取得し、適用前に止まった。同じ配布物を再取得せず、無効にした後は起動しても確認を始めなかった。`scan`、`doctor`、`tui --once` も更新を確認しなかった。
+We simulated GitHub CLI responses locally. In the Linux TUI and the Windows TUI under Wine, we toggled automatic downloads. The default configuration made no requests. After enabling and saving the setting, TokTock downloaded and verified the ZIP and stopped before applying it. It skipped a second download of the same package. After we disabled the option, startup no longer checked for updates. Neither `scan`, `doctor`, nor `tui --once` checked for updates.
 
-Windows 版では別にビルドした試験用の 0.1.1 に入れ替え、0.1.0 に戻して再適用した。通信失敗、配布元の不一致、ダウンロード中と保存後の破損、復元用ファイルの破損を試した。検証できないファイルは適用せず、設定と DB のハッシュは変わらなかった。実際の非公開リリースと GitHub Actions を使った試験は残っている。
+On the Windows build under Wine, we applied the test build labeled 0.1.1, restored 0.1.0, and reapplied the update. Tests covered network failure, a mismatched release source, damage during download and after staging, and damaged rollback files. TokTock rejected files it could not verify. The settings and database hashes stayed unchanged. A real private release and GitHub Actions still required testing.
 
-実行ファイルを入れ替えた後の `scan` で初期の DB 形式1から4への移行も試した。バックアップを検査し、合計2,727トークンと再スキャン時の解析量0バイトを確認した。バックアップを別名でコピーして復旧し、元の DB とバックアップが変わらないことも調べた。さらに Windows 用の開発版 `c041883` が作成した形式3の DB を、試験用 0.1.1 に入れ替えて形式4に移行した。旧版に戻すと形式4の DB を変更せずに停止した。[復旧手順](../documentation.md) に沿って、形式3のバックアップを `data/recovered.sqlite3` にコピーした。旧版で `scan --verify` と `doctor` を実行すると、合計は2,727トークン。残した形式4の DB のハッシュは変わらなかった。
+After replacing the executable, we used `scan` to migrate schema 1 to 4. We checked the backup, the total of 2,727 tokens, and the 0 bytes parsed on rescan. Restoring a copy of the backup under a different name preserved both the database and the backup.
 
-配布の試験14件は、合成した ZIP と、実際にビルドした Windows 版 ZIP の両方で実行した。GitHub への通信は模擬した。下書きの作成後にリポジトリが公開に変わる、main が移動する、タグが作られる、Windows の試験が再実行される、ダウンロードした内容が変わるといった場合には、下書きを確定しなかった。試験の条件は [GitHub Actions の実行情報](https://docs.github.com/en/rest/actions/workflow-runs#get-a-workflow-run) と [リリースのファイル情報](https://docs.github.com/en/rest/releases/assets#get-a-release-asset) に合わせた。
+We also used a schema 3 database from Windows development build `c041883`. The test build labeled 0.1.1 migrated it to schema 4. After rollback, the old build stopped and left schema 4 unchanged. Following the [recovery instructions](../documentation.md), we copied the schema 3 backup to `data/recovered.sqlite3`. The older build ran `scan --verify` and `doctor` and returned 2,727 tokens. The retained schema 4 database kept its original hash.
 
-## 0.1.1 の再実行
+We ran 14 packaging tests with both a synthetic ZIP and the built Windows ZIP. GitHub responses were simulated. After draft creation, the tests changed repository visibility to public, moved `main`, created a tag, reran Windows tests, or changed downloaded content. Each case left the draft unpublished. The test conditions follow the GitHub APIs for [workflow runs](https://docs.github.com/en/rest/actions/workflow-runs#get-a-workflow-run) and [release assets](https://docs.github.com/en/rest/releases/assets#get-a-release-asset).
 
-ソースのルートで実行する。Rust 1.100.1 と Cargo.lock、Linux の端末試験には Python 3.12、pexpect 4.9.0、pyte 0.8.2、mcp 1.29.0、tzdata 2026.6 を使った。最後の2つのコマンドには Codex CLI と Claude Code が必要。専用の一時設定を使い、利用者の設定を変更しない。
+## Reproduce the 0.1.1 checks
+
+Use the 0.1.1 source tree and run these commands from its root. The original tests used Rust 1.100.1 with `Cargo.lock`. The Linux terminal tests used Python 3.12, pexpect 4.9.0, pyte 0.8.2, mcp 1.29.0, and tzdata 2026.6. The last two commands require Codex CLI and Claude Code. They use temporary settings and leave your configuration unchanged.
 
 ```sh
 cargo fmt --check
@@ -146,11 +192,15 @@ python scripts/client_check.py target/release/toktock
 python scripts/native_logs.py target/release/toktock
 ```
 
-日付が変わる場面も試す場合は、指定した地域の午前0時の5分ほど前に `--updates-only 97` を外して実行する。Windows では実行ファイルの代わりに `dist/TokTock-Windows-x64.zip` を渡す。この試験には `pyte` と `tzdata` が必要。Wine 10 のときだけ `--console-bridge` を付ける。
+To test an actual date change, run `scripts/midnight_check.py` about five minutes before midnight in the selected zone. Omit `--updates-only 97`. On Windows, pass `dist/TokTock-Windows-x64.zip` in place of the executable. This test needs `pyte` and `tzdata`. Add `--console-bridge` only under Wine 10.
 
-`native_logs.py` は Linux x64 用で、`bwrap`（bubblewrap）、Python 3、Codex CLI 0.172.0-alpha.2、Claude Code 2.1.353 を使った。`--codex` と `--claude` に各 CLI 本体のパスを指定できる。起動用のスクリプトは使わず、単体で動くバイナリを指定する。外部通信を遮断できなければ終了する。両 CLI と同じ OS 向けの TokTock があれば、合成ログの検査後に MCP の登録、照会、削除も試す。
+### Generate logs with the official CLIs
 
-Wine で再現するには、Debian 版 Wine 10 の `usr` ディレクトリ、x64 用の zlib1.dll、Windows 版の各 CLI 本体を用意する。公式 npm パッケージ `@openai/codex@0.172.0-alpha.2-win32-x64` と `@anthropic-ai/claude-code-win32-x64@2.1.353` は取得時にレジストリの SHA-512 と照合した。次の例では `WINE_USR` をそのディレクトリ、`CODEX_EXE` と `CLAUDE_EXE` を各実行ファイルのパスとする。テスト用の Wine 環境は毎回作り直す。先に Windows 版をビルドしておく。検証に使う実行ファイルには、同じ版の ZIP を展開したものも指定できる。
+The Linux x64 test `native_logs.py` used `bwrap` (bubblewrap), Python 3, Codex CLI 0.172.0-alpha.2, and Claude Code 2.1.353. Use `--codex` and `--claude` to supply paths to the standalone CLI binaries. Launcher scripts are unsuitable. The test exits if it cannot block external traffic. If TokTock targets the same OS as both CLIs, the script also tests MCP registration, queries, and removal after checking the synthetic logs.
+
+For Wine, prepare the `usr` directory from Debian's Wine 10 package, an x64 `zlib1.dll`, and both Windows CLI binaries. We checked the official npm packages `@openai/codex@0.172.0-alpha.2-win32-x64` and `@anthropic-ai/claude-code-win32-x64@2.1.353` against the registry's SHA-512 values at download time.
+
+Set `WINE_USR` to that directory. Set `CODEX_EXE` and `CLAUDE_EXE` to the binary paths. The test creates a fresh Wine environment for each run. Build the Windows target first or point the commands at the executable extracted from the matching ZIP.
 
 ```sh
 python scripts/native_logs.py target/x86_64-pc-windows-gnu/release/toktock.exe \
@@ -160,7 +210,9 @@ python scripts/native_logs.py target/release/toktock --wine-usr "$WINE_USR" \
   --also target/x86_64-pc-windows-gnu/release/toktock.exe
 ```
 
-Linux から Windows 用の検証版を作るには、Rust 1.100.1、Python 3.12.14、zlib 1.3.2、GNU binutils 2.44 の `objdump` を使った。以下はソースを新しいフォルダーに展開し、専用の仮想環境を有効にしてから実行する。
+### Cross-compile the Windows build on Linux
+
+The original build used Rust 1.100.1, Python 3.12.14, zlib 1.3.2, and `objdump` from GNU binutils 2.44. Extract the source into a fresh directory and activate a dedicated virtual environment before running these commands.
 
 ```sh
 rustup target add x86_64-pc-windows-gnu
@@ -170,9 +222,11 @@ sha256sum target/x86_64-pc-windows-gnu/release/toktock.exe
 python packaging/windows/test_publish.py --package
 ```
 
-実行ファイルの日時をそろえるために [SOURCE_DATE_EPOCH](https://sourceware.org/binutils/docs/ld/Options.html) を2026年12月19日22時00分 UTC に固定した。GNU 版の実行ファイルの SHA-256 は `fa0809937c15d8b97818933c7f446f7bef779dbc285974e930b086d1562fbae2`。ZIP は同じ版の文書を含めて作り直し、配布した `.sha256` と照合する。すでにビルド済みのフォルダーでは、日時の指定を変えてもリンクし直さないことがある。
+We set [SOURCE_DATE_EPOCH](https://sourceware.org/binutils/docs/ld/Options.html) to 2026-12-19 at 22:00 UTC to fix the executable timestamp. The 0.1.1 GNU executable had SHA-256 `fa0809937c15d8b97818933c7f446f7bef779dbc285974e930b086d1562fbae2`. Rebuild the ZIP with the documentation for the same version. Compare it with the distributed `.sha256` file. Changing the timestamp in a previous build directory may leave the existing linked executable in place.
 
-Windows の開発環境では Visual Studio の C++ ビルドツール、Windows SDK、Rust の MSVC 版、Python 3.13 を使う。次のコマンドで ZIP を作り、展開後の動作と復元を試す。ZIP を使う人はこれらの開発用ツールをインストールする必要はない。
+### Build and test on Windows
+
+For development, use the Visual Studio C++ Build Tools, Windows SDK, the MSVC toolchain for Rust, and Python 3.13. These commands build the ZIP and test the extracted program and rollback. Running the portable ZIP requires none of these development tools.
 
 ```powershell
 cargo test --locked --target x86_64-pc-windows-msvc
@@ -187,13 +241,19 @@ python scripts/replay_check.py target/x86_64-pc-windows-msvc/release/toktock.exe
 python packaging/windows/update_check.py --console
 ```
 
-Windows では ZIP を書き込み可能な新しいフォルダーに展開し、標準ユーザーで `.\toktock.exe` を実行する。枠内へポインターを動かす。8秒待って畳まれることを確認し、`Enter`、`Space`、`2`、`3`、`4`、`Esc`、`d` の順に試す。画面の縦横を縮めて戻す。`q` で元の端末に戻り、`.\toktock.exe doctor` で DB の状態を確認する。
+For a manual check, sign in as a standard Windows user.
 
-## 画面の記録
+1. Extract the ZIP into a new writable folder and run `.\toktock.exe`.
+2. Move the pointer inside the frame. After 8 seconds of inactivity, check that the view collapses.
+3. Try `Enter`, `Space`, `2`, `3`, `4`, `Esc`, and `d` in that order.
+4. Reduce both the width and height of the window, then restore its size.
+5. Press `q` to return to the terminal. Run `.\toktock.exe doctor` to check the database.
 
-比較画像では同じ2ファイル、36応答の合成ログを旧版と新版で読み、同じ大きさで端末に書いた文字と色を左右に並べた。別添の GIF は7場面。枠の外に説明を加え、読める長さに合わせて表示時間を決めた。スライドが切り替わる間隔はアプリの処理時間を示さない。
+## Screen recordings for 0.1.1
 
-ソースに収録した `docs/toktock.cast` は同じ版の操作試験で記録した84列×24行の端末出力で、テーマや画面サイズを比較した別添の GIF とは収録範囲が異なる。次の例で [agg 1.9.0](https://github.com/asciinema/agg/releases/tag/v1.9.0) を使って操作の様子を再生用の GIF にできる。
+The comparison image shows the characters and colors the two versions wrote side by side at matching terminal sizes. Both versions read the same two synthetic files with 36 responses. The separate GIF has seven scenes with captions outside the terminal. The display times allow time to read the captions. They provide no measure of app latency.
+
+The 0.1.1 source included `docs/toktock.cast`, recorded during the 84-column, 24-row interaction test. The separate GIF also compared themes and terminal sizes. To create a GIF of the recorded session from that checkout, use [agg 1.9.0](https://github.com/asciinema/agg/releases/tag/v1.9.0).
 
 ```sh
 agg --font-family "DejaVu Sans Mono,Noto Sans Mono CJK JP" \

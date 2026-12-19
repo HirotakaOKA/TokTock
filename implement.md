@@ -1,5 +1,11 @@
 # 開発手順
 
+## Version 0.1.2
+
+Keep the 0.1.1 code and ZIP as the upgrade fixtures. Use the [0.1.2 test commands](docs/ACCEPTANCE.md) with synthetic data. Run `scripts/motion_check.py` from a POSIX terminal and check the extracted Windows executable separately. The packaged documentation, release text, and all human-readable product strings use English. Earlier Japanese writing instructions apply to older releases.
+
+For this update, the user stopped poteto-mode after the initial work. The remaining implementation and release checks ran directly. The older setup notes below describe the prior environment.
+
 ## 作業単位
 
 要件は prompt.md、計画と判定は plans.md を参照する。作業前に未完了の段階、関連ファイル、受け入れ条件、現在の差分を確認する。利用者の作業を残し、関係のない修正を混ぜない。

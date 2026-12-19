@@ -15,15 +15,15 @@ use std::{
 
 #[derive(Debug, clap::Subcommand)]
 pub enum Action {
-    /// GitHub の最新安定版を確認（通信あり）
+    #[command(about = "Check GitHub for the latest stable release (online)")]
     Check,
-    /// 新しい安定版を検証して保存（通信あり）
+    #[command(about = "Download, verify and stage a newer stable release (online)")]
     Fetch,
-    /// 保存済みの ZIP を GitHub と再照合して入れ替え（通信あり）
+    #[command(about = "Recheck the staged ZIP against GitHub and install it (online)")]
     Apply,
-    /// 保管した前の実行ファイルを復元
+    #[command(about = "Restore the previous executable from the local backup")]
     Rollback,
-    /// この版の配布 ZIP と指定した SHA-256 をオフラインで検査
+    #[command(about = "Check this version's ZIP against the supplied SHA-256 (offline)")]
     Verify {
         zip: PathBuf,
         #[arg(long)]
@@ -42,11 +42,11 @@ fn staged(home: &Home) -> Result<PathBuf> {
 fn image(zip: &[u8], release: &Release) -> Result<Vec<u8>> {
     ensure!(
         release.version > installed(),
-        "現在より新しい版が必要です。"
+        "The update must be newer than the installed version."
     );
     ensure!(
         zip.len() as u64 == release.size,
-        "配布サイズと一致しません。"
+        "The ZIP size does not match the release."
     );
     package::verify(zip, &release.version, &release.sha256)
 }
@@ -73,7 +73,7 @@ pub fn run(home: &Home, action: Action) -> Result<String> {
             let bytes = install::read(&zip, package::ZIP_LIMIT)?;
             package::verify(&bytes, &installed(), &sha256.to_ascii_lowercase())?;
             Ok(format!(
-                "TokTock {} Windows x64   SHA-256 一致",
+                "TokTock {} Windows x64   SHA-256 verified",
                 installed()
             ))
         }
@@ -81,7 +81,7 @@ pub fn run(home: &Home, action: Action) -> Result<String> {
             install::require_portable_windows(home)?;
             let _lock = home.lock("updates/update.lock")?;
             install::swap(home, &install::previous(home)?, false)?;
-            Ok("前の版を復元しました。次回の起動から使えます。".into())
+            Ok("Previous version restored. Restart TokTock to use it.".into())
         }
         Action::Check | Action::Fetch | Action::Apply => {
             if matches!(action, Action::Apply) {
@@ -89,11 +89,11 @@ pub fn run(home: &Home, action: Action) -> Result<String> {
             }
             let release = github::latest()?;
             if release.version <= installed() {
-                return Ok(format!("更新はありません。使用中 v{}", installed()));
+                return Ok(format!("No updates available. Running v{}.", installed()));
             }
             if matches!(action, Action::Check) {
                 return Ok(format!(
-                    "v{} が利用できます。toktock update fetch で取得できます。",
+                    "v{} is available. Run toktock update fetch to download it.",
                     release.version
                 ));
             }
@@ -101,16 +101,16 @@ pub fn run(home: &Home, action: Action) -> Result<String> {
             if matches!(action, Action::Fetch) {
                 fetch(home, &release, github::download)?;
                 return Ok(format!(
-                    "v{} を取得しました。toktock update apply で適用できます。",
+                    "Downloaded v{}. Run toktock update apply to install it.",
                     release.version
                 ));
             }
             let bytes = install::read(&staged(home)?, package::ZIP_LIMIT)
-                .context("先に toktock update fetch で更新を取得してください。")?;
+                .context("Run toktock update fetch to download the update first.")?;
             let verified = image(&bytes, &release)?;
             install::swap(home, &verified, true)?;
             Ok(format!(
-                "v{} を適用しました。次回の起動から使えます。",
+                "Installed v{}. Restart TokTock to use it.",
                 release.version
             ))
         }
@@ -132,7 +132,7 @@ impl Automatic {
                     self.request = None;
                     if on {
                         return Some(
-                            result.unwrap_or_else(|_| "更新を確認できませんでした。".into()),
+                            result.unwrap_or_else(|_| "Could not check for updates.".into()),
                         );
                     }
                 }
@@ -154,7 +154,7 @@ impl Automatic {
             let result = run(&home, Action::Fetch).unwrap_or_else(|e| e.to_string());
             let _ = tx.send(result);
         });
-        Some("GitHub で更新を確認しています。".into())
+        Some("Checking GitHub for updates...".into())
     }
 }
 

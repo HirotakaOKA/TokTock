@@ -1,51 +1,61 @@
-# 使用量を保存して表示するまで
+# How TokTock stores and displays usage
 
-収集側がログの各行を読み、使う項目を選んで正規化する。SQLite に残すのは件数、使用量、時刻、検証したモデル名、識別子のダイジェストと出典の区分。DB には本文と生のパスを保存しない。手動で入力した収集先は設定ファイルに残る。集計側は期間とフィルターを受け取って結果を返す。端末と MCP はこの処理を共有する。
+The collector reads each log line, selects the fields it needs, and normalizes them. SQLite stores counts, usage, timestamps, validated model names, identifier digests, and source categories. It excludes message bodies and raw paths. The configuration file retains collection paths that you enter manually.
 
-## 技術の選択
+The terminal and MCP share the same aggregation code. It takes a time range and filters and returns the matching totals and breakdowns.
 
-Windows x64 で利用者に別の実行環境を要求しないため、Rust と [rusqlite](https://docs.rs/rusqlite/) の bundled 構成を採用した。時刻は UTC で保存し、[Jiff 1.1.1](https://docs.rs/jiff/1.1.1/jiff/) で現地時間に換算する。画面は [Ratatui](https://ratatui.rs/)、入力は [Crossterm](https://docs.rs/crossterm/latest/crossterm/event/)、stdio は [公式 Rust SDK](https://github.com/modelcontextprotocol/rust-sdk) を使う。OS 固有の処理は端末入出力、保存先の判定、ファイル操作と更新処理に置く。依存の正確な版は Cargo.lock で管理する。
+## Runtime and platform support
 
-Linux の疑似端末で、Crossterm 0.29.0 のマウス移動、フォーカス喪失と復帰、リサイズ、終了キーを試した。SQLite 3.55.0 が組み込まれた。Windows Terminal のホバーはこの試験から判断できない。
+Rust and [rusqlite](https://docs.rs/rusqlite/) with the `bundled` feature let the Windows x64 build run without a separate runtime. TokTock stores timestamps in UTC and uses [Jiff 1.1.1](https://docs.rs/jiff/1.1.1/jiff/) to convert them to local time. [Ratatui](https://ratatui.rs/) draws the interface, [Crossterm](https://docs.rs/crossterm/latest/crossterm/event/) handles input, and the [official Rust MCP SDK](https://github.com/modelcontextprotocol/rust-sdk) handles stdio. Platform-specific code handles terminal I/O, storage locations, file operations, and updates. `Cargo.lock` pins the dependency versions.
 
-## 日付が変わる時刻
+Tests in a Linux pseudoterminal covered mouse movement, focus loss and recovery, resizing, and the quit key with Crossterm 0.29.0. The build included SQLite 3.55.0. Hover behavior in Windows Terminal requires a separate check.
 
-TUI、CLI と MCP は `src/clock.rs` と `src/aggregate.rs` を共有する。`jiff-tzdb` 1.0.0 に収録された [IANA 2026f](https://data.iana.org/time-zones/tzdb/NEWS) を実行ファイルに含めた。タイムゾーン名を OS の設定や外部ファイルから取得する必要はない。日本時間は `Asia/Tokyo` を使う。各地の時差が改定された場合は、時差データを更新したアプリを配布する。
+## Calendar boundaries
 
-今日、月曜始まりの今週、1日始まりの今月は現地の日付で区切る。午前0時が存在しない日はその日の最初の時刻から始める。午前0時が2回ある日は早い方を採用する。時間別の推移は、正時より前に時差が変わる場合、その時点でも区切る。`tests/periods.rs` では、日付が飛んだサモア、30分単位の夏時間、2026年に時差の扱いが変わったカナダの3都市を検査した。
+The TUI, CLI, and MCP share `src/clock.rs` and `src/aggregate.rs`. The executable embeds [IANA 2026f](https://data.iana.org/time-zones/tzdb/NEWS) through `jiff-tzdb` 1.0.0. Named zones work without an OS time zone setting or an external data file. For Japan, use `Asia/Tokyo`. Changes to local time rules require an app release with updated zone data.
 
-DB には UTC の Unix 時刻をミリ秒に切り下げて記録する。検索区間の開始と終了はミリ秒に切り上げて比較し、開始を含め、終了を除く。時刻が欠けた応答は期間の集計から外し、診断に残す。
+Today, the week starting on Monday, and the month starting on the first all follow local dates. If midnight does not exist, the day starts at its first valid instant. If midnight occurs twice, the earlier instant starts the day. Hourly charts also split a bucket when the UTC offset changes between hours.
 
-## 収集の単位をどう決めたか
+The cases in `tests/periods.rs` include a skipped date in Samoa, a half-hour daylight saving change, and three Canadian cities whose time rules changed in 2026.
 
-ファイルごとの総数を足すと、同じ履歴のコピーを除けない。応答ごとに1行だけ残すと、採用したファイルが消えたときにもう片方の記録に戻せない。そこで各ファイルの記録を保存し、集計には応答ごとに1件を選ぶ。集計対象の選択と読み取り位置を同じトランザクションで更新する。
+SQLite stores Unix timestamps in UTC, rounded down to milliseconds. Queries round both bounds up to milliseconds. They include the start and exclude the end. Responses without timestamps appear in diagnostics and stay out of period totals.
 
-|判定条件|設計案 A|設計案 B|採用方針|
+## Collection and deduplication
+
+Adding file totals would count copied histories twice. Keeping only one row per response would lose the alternative source if the selected file disappeared. TokTock keeps each file's records and selects one record per response for aggregation. It commits the selection and the read offset in one transaction.
+
+| Case | Design A | Design B | Implemented behavior |
 |---|---|---|---|
-|再起動|既読部分を照合|境界を照合して定期検査|追記時に既読部分も照合する|
-|複製|同一応答と累積区間を照合|応答優先で累積の重なりを判定|応答を優先。重複の疑いがある値は診断に保留分として示す|
-|訂正|最後の完全な行|確定した応答を優先|確定の印、品質の順に優先する。Codex の同じ時刻の応答では、モデル名を直接記録した行を優先する。同じファイルで同条件なら後の行を使う|
-|削除|正常に探索した後で除去|読めない場合は前回分を保留|探索失敗と削除を区別する|
-|負荷|読み直しは増えるが検出が早い|背景での検査が複雑になる|変更なしのファイルはメタデータで判定。手動で完全な再検査もできるようにする|
+| Restart | Verify the entire processed prefix. | Check the boundary and run periodic audits. | Verify the processed prefix on append. |
+| Copies | Match responses and cumulative ranges. | Prefer responses and check for overlapping totals. | Prefer response records. Withhold likely duplicates and show them in diagnostics. |
+| Corrections | Take the last complete line. | Prefer a finalized response. | Prioritize the final marker, then quality. For Codex records at the same time, prefer an explicit model. Within one file, use the later line to break a tie. |
+| Deletion | Remove records after a successful directory scan. | Keep the last result if the file is unreadable. | Distinguish a failed scan from a confirmed deletion. |
+| Work per scan | Read more data to detect changes sooner. | Add background verification with more complex scheduling. | Use metadata to skip unchanged files. Allow a manual full check. |
 
-同じモデル設定を引き継いだ2案を比較した。別ベンダーの審査はない。設計上の仮説は再スキャン、訂正、削除、プロセス強制終了の試験で確かめた。
+Both design proposals used the same model configuration. No other vendor reviewed them. Tests covered rescans, corrections, deletion, and forced process termination.
 
-## モデル名の出典
+## Model provenance and migrations
 
-DB 形式4で `records.model_from_turn` を追加した。ターンの指定を使った件数は、確定した集計対象だけを選ぶ `usage` ビューを通して求める。ファイルの読み取り位置には解析処理の版を保存しており、版5への移行後は未変更のログも初回に読み直す。取得できなかったファイルは前回の結果を残すため、再読できるまでは旧版の結果が混ざる。MCP と集計コマンドは形式の変更を行わない。
+Schema version 4 added `records.model_from_turn`. The count of responses attributed to a turn uses the `usage` view, which includes only the records selected for aggregation.
 
-## 並行処理と復旧
+Each file's checkpoint stores the parser version. The first scan with parser version 5 rereads unchanged logs too. If a file is unavailable, TokTock keeps the previous result. Totals can therefore include results from the older parser until the file becomes readable. MCP and the aggregation commands leave the schema unchanged.
 
-SQLite の [WAL](https://www.sqlite.org/wal.html) を使い、収集側と表示側で接続を分ける。収集処理は `data/collector.lock` に対する OS のファイルロックで1つに制限する。SQLite が使用中の場合は最大3秒待つ。MCP からは読み取り専用で開き、同じ照会の結果を一貫させる。実行中に DB ファイルや -wal、-shm を個別に移動しない。
+## Concurrency and recovery
 
-## どのファイルを読むか
+The collector and display use separate SQLite connections in [write-ahead logging mode](https://www.sqlite.org/wal.html). An OS file lock on `data/collector.lock` permits one collector at a time. TokTock waits up to 3 seconds if SQLite is busy. MCP opens the database read-only and uses a consistent snapshot for each query.
 
-Windows では [GetDriveTypeW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getdrivetypew) でネットワークドライブを除外する。ログを開いたら、同じハンドルから [GetSecurityInfo](https://learn.microsoft.com/en-us/windows/win32/api/aclapi/nf-aclapi-getsecurityinfo) で所有者の SID を取得する。[GetTokenInformation](https://learn.microsoft.com/en-us/windows/win32/api/securitybaseapi/nf-securitybaseapi-gettokeninformation) で取得したプロセスの利用者と [EqualSid](https://learn.microsoft.com/en-us/windows/win32/api/securitybaseapi/nf-securitybaseapi-equalsid) で照合する。Linux では開いたファイルの所有者 UID と実効 UID を照合する。
+While TokTock is running, keep the database and its `-wal` and `-shm` files together. Do not move them individually.
 
-この検査はログを開いて読むときに行う。読み取れない場合は直前の集計値を残し、診断に表示する。信頼できるローカルの保存先を前提とし、上位フォルダーのすり替えや同じアカウントで行われる改変まで防ぐものではない。
+## File ownership and access
 
-## 同じ大きさのファイルが置き換わったら
+On Windows, [GetDriveTypeW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getdrivetypew) excludes network drives. After opening a log, TokTock calls [GetSecurityInfo](https://learn.microsoft.com/en-us/windows/win32/api/aclapi/nf-aclapi-getsecurityinfo) on the same handle to obtain the owner's security identifier (SID). It uses [GetTokenInformation](https://learn.microsoft.com/en-us/windows/win32/api/securitybaseapi/nf-securitybaseapi-gettokeninformation) to identify the process user and [EqualSid](https://learn.microsoft.com/en-us/windows/win32/api/securitybaseapi/nf-securitybaseapi-equalsid) to compare the SIDs. On Linux, it checks the open file's owner UID against the process's effective UID.
 
-Windows では [GetFileInformationByHandleEx](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-getfileinformationbyhandleex) で [ファイル ID とボリュームの情報](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_id_info) を取得する。128ビットの ID を取得できないときは [GetFileInformationByHandle](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfileinformationbyhandle) のファイル番号を使う。取得できれば [ChangeTime](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_basic_info) も加え、ハッシュ値だけを DB に残す。Linux ではデバイス番号、inode 番号、状態変更時刻を使う。
+TokTock checks ownership when it opens a log for reading. If it cannot read the file, it keeps the last totals and reports the problem in diagnostics. These checks assume trusted local directories. They cannot prevent changes by the same account or the substitution of a parent directory.
 
-これらの識別情報、更新時刻、サイズ、解析方法の版が同じなら、通常はファイルの中身を読み直さない。サイズが増えた場合は確定済みの部分をすべて照合する。ファイルが置き換わっていても、確定済みの部分が一致したときだけ続きから解析する。読み取りの途中で変化した場合はそのファイルの更新を取り消す。時刻の精度が粗いファイルシステムなどで全項目が同じなら、`scan --verify` で本文を保持せずに全件を再検査できる。
+## File replacements and incremental reads
+
+On Windows, [GetFileInformationByHandleEx](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-getfileinformationbyhandleex) returns the [file ID and volume information](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_id_info). If the 128-bit ID is unavailable, TokTock uses the file index from [GetFileInformationByHandle](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfileinformationbyhandle). It includes [ChangeTime](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_basic_info) when available and stores only a hash of the identifying information. On Linux, it uses the device number, inode number, and status change time.
+
+A normal scan skips content if the file identity, modification time, size, and parser version all match. When a file grows, TokTock verifies the entire committed prefix. Even after a replacement, it resumes at the saved offset only if that prefix matches. A change during the read rolls back the update for that file.
+
+A file system with coarse timestamps can leave all these fields unchanged after an edit. Run `scan --verify` to recheck the full contents without retaining message bodies.

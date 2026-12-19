@@ -57,7 +57,7 @@ impl Worker {
             .is_err()
         {
             let _ = out.send(Event::Failed(
-                "収集を開始できません。起動し直してください。".into(),
+                "Cannot start collection. Restart TokTock.".into(),
             ));
         }
         Self { requests, events }
@@ -167,7 +167,7 @@ fn collect(
                 if home.save(&new, &cfg).is_err() {
                     if out
                         .send(Event::SaveFailed(
-                            "保存できません。設定の変更や書き込み権限を確認してください。".into(),
+                            "Cannot save. Check for settings changes and write access.".into(),
                         ))
                         .is_err()
                     {
@@ -214,7 +214,7 @@ fn collect(
         let result = match scan::scan(&home, &cfg, verify) {
             Ok(status) => Event::Scanned(Box::new(status)),
             Err(_) => Event::Failed(
-                "収集できません。ほかの収集処理や DB の保存先を確認してください。".into(),
+                "Scan failed. Check for other scans and verify the database path.".into(),
             ),
         };
         if out.send(result).is_err() {

@@ -146,7 +146,7 @@ def observe(package, folder, zone, bridge, updates):
     def values():
         lines = ["".join(screen.buffer[y][x].data for x in range(92)) for y in range(6)]
         for i, line in enumerate(lines[:-1]):
-            if all(k in line.replace(" ", "") for k in ("今日", "今週", "今月")):
+            if all(k in line.replace(" ", "") for k in ("Today", "Week", "Month")):
                 return [int(x) for x in re.findall(r"[0-9]+", lines[i + 1])]
         return []
 

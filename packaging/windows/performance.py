@@ -78,7 +78,12 @@ def trial(app, count, seconds, interval, bridge, settle_ms):
             startup.append((time.perf_counter() - ui.started) * 1000)
             if settle_ms:
                 time.sleep(settle_ms / 1000)
-            for key, marker in [("1", "Asia/Tokyo"), ("2", "日別"), ("d", "収集状態"), ("?", "キー操作")]:
+            for key, marker in [
+                ("1", "Asia/Tokyo"),
+                ("2", "Daily"),
+                ("d", "Collection status"),
+                ("?", "Keyboard shortcuts"),
+            ]:
                 start = time.perf_counter()
                 ui.send(key)
                 ui.expect(marker)
@@ -86,7 +91,7 @@ def trial(app, count, seconds, interval, bridge, settle_ms):
                 by_key.setdefault(key, []).append(switches[-1])
             if attempt == count - 1:
                 ui.send("\x1b")
-                ui.expect("Enter詳細")
+                ui.expect("Enter Details")
                 handle = ui.process.process
                 if bridge:
                     # Measure the child TUI only. The extra interpreter is excluded from idle counters.
@@ -135,6 +140,7 @@ def measure(archive, repeats, seconds, interval, bridge, settle_ms):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         app = Portable(root, archive, samples=False)
+        app.env["COLORTERM"] = "truecolor"
         (root / "cx/sessions").mkdir(parents=True)
         projects = root / "cc/projects"
         projects.mkdir(parents=True)

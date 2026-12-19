@@ -9,8 +9,8 @@ use std::{
 use tempfile::NamedTempFile;
 
 const MARKER: &str = "updates/previous.sha256";
-const INVALID: &str = "更新ファイルを読み取れないか、内容が変わりました。";
-const RESTORE: &str = "入れ替えに失敗しました。updates 内のバックアップから復元してください。";
+const INVALID: &str = "The update file is unreadable or has changed.";
+const RESTORE: &str = "Could not replace TokTock. Restore the backup in the updates folder.";
 
 pub(super) fn read(path: &Path, max: u64) -> Result<Vec<u8>> {
     let meta = fs::symlink_metadata(path).context(INVALID)?;
@@ -53,8 +53,8 @@ fn backup(home: &Home, hash: &str) -> Result<PathBuf> {
 }
 
 pub(super) fn previous(home: &Home) -> Result<Vec<u8>> {
-    let hash =
-        read(&home.local(Path::new(MARKER))?, 64).context("復元できる前の版がありません。")?;
+    let hash = read(&home.local(Path::new(MARKER))?, 64)
+        .context("No previous version is available to restore.")?;
     let sha = std::str::from_utf8(&hash).context(INVALID)?;
     let bytes = read(&backup(home, sha)?, EXE_LIMIT)?;
     ensure!(
@@ -70,7 +70,7 @@ pub(super) fn swap(home: &Home, image: &[u8], remember: bool) -> Result<()> {
     let exe = home.local(Path::new("toktock.exe"))?;
     let old = read(&exe, EXE_LIMIT)?;
     ensure!(package::windows_x64(&old), INVALID);
-    ensure!(old != image, "同じ実行ファイルがすでにあります。");
+    ensure!(old != image, "This executable is already installed.");
     let hash = package::digest(&old);
     let saved = backup(home, &hash)?;
     if saved.try_exists()? {
@@ -85,18 +85,18 @@ pub(super) fn swap(home: &Home, image: &[u8], remember: bool) -> Result<()> {
     };
     // Windows can keep a running image open. Rename it on the same volume first.
     fs::rename(&exe, &saved)
-        .context("起動中のファイルを移動できません。ほかの TokTock を閉じてください。")?;
+        .context("Cannot move the running executable. Close other copies of TokTock.")?;
     if next.persist_noclobber(&exe).is_err() {
         if !exe.try_exists()? {
             fs::rename(&saved, &exe).context(RESTORE)?
         }
-        bail!("更新を中止しました。前の版を保持しました。")
+        bail!("Update canceled. TokTock kept the previous version.")
     }
     if let Some((temp, path)) = marker
         && temp.persist(path).is_err()
     {
         fs::rename(&saved, &exe).context(RESTORE)?;
-        bail!("復元先を記録できなかったため、元の版に戻しました。")
+        bail!("Cannot save rollback details. TokTock restored the previous version.")
     }
     Ok(())
 }
@@ -104,13 +104,13 @@ pub(super) fn swap(home: &Home, image: &[u8], remember: bool) -> Result<()> {
 pub(super) fn require_portable_windows(home: &Home) -> Result<()> {
     ensure!(
         cfg!(all(windows, target_arch = "x86_64")),
-        "適用と復元は Windows x64 版のみで利用できます。"
+        "Installing and rolling back updates requires Windows x64."
     );
     let actual = std::env::current_exe()?;
     let expected = home.local(Path::new("toktock.exe"))?;
     ensure!(
         actual.canonicalize()? == expected.canonicalize()?,
-        "展開したフォルダーの toktock.exe を --home なしで起動してください。"
+        "Run toktock.exe from the extracted folder without --home."
     );
     Ok(())
 }

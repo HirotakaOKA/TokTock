@@ -220,7 +220,7 @@ def exercise(app):
     require(app.json("doctor", "--json")["database"] == "not_initialized", "DB pre-created")
     require(not app.cfg.exists() and not app.db.exists(), "doctor wrote files")
     first = app.run()
-    require(all(s in first for s in ["TokTock", "今日", "今週", "今月"]), "incorrect default screen")
+    require(all(s in first for s in ["TokTock", "Today", "Week", "Month"]), "incorrect default screen")
     require(app.db.is_file() and app.cfg.is_file() and not any(app.cwd.iterdir()), "not portable")
     cfg = tomllib.loads(app.cfg.read_text(encoding="utf-8"))
     require(not cfg["update"]["auto_download"] and not (app.home / "updates").exists(), "network default")
@@ -231,7 +231,7 @@ def exercise(app):
             "repeat scan changed the total",
         )
     require(app.json("doctor", "--json")["database"] == "ok", "integrity check failed")
-    require("今週" in app.run("tui", "--once"), "one-shot output missing")
+    require("Week" in app.run("tui", "--once"), "one-shot output missing")
     summary = app.json("summary", "--at", "2026-05-01T01:00:00Z")
     require(all(summary[p]["total"] == 2727 for p in ["today", "week", "month"]), "calendar mismatch")
     require(

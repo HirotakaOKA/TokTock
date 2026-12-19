@@ -226,7 +226,12 @@ def interactive(exe, repeats):
         for i in range(repeats):
             proc, ms = start_tui(exe, root, env)
             startup.append(ms)
-            for key, response in [("1", "Asia/Tokyo"), ("2", "区"), ("d", "権"), ("?", "Tab")]:
+            for key, response in [
+                ("1", "Asia/Tokyo"),
+                ("2", "Daily"),
+                ("d", "Collection status"),
+                ("?", "Tab"),
+            ]:
                 start = time.perf_counter_ns()
                 proc.send(key)
                 proc.expect_exact(response)

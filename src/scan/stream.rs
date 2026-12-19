@@ -36,7 +36,7 @@ pub(super) fn process(
         parsed += n as u64;
         ensure!(
             !compressed || parsed <= MAX_DECOMPRESSED,
-            "圧縮ログが展開上限を超えています。"
+            "The decompressed log exceeds the size limit."
         );
         if partial > MAX_LINE as u64 {
             if oversize_restore.is_none() {

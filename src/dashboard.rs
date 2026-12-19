@@ -19,20 +19,18 @@ impl Range {
     pub fn parse(value: &str, tz: &Zone) -> Result<Self> {
         let (a, b) = value
             .split_once("..")
-            .context("YYYY-MM-DD..YYYY-MM-DD の形で入力してください。")?;
+            .context("Enter dates as YYYY-MM-DD..YYYY-MM-DD.")?;
         let date = |s: &str| -> Result<Date> {
-            let d = Date::strptime("%Y-%m-%d", s.trim()).context("年月日を確認してください。")?;
-            ensure!(
-                (1..=9999).contains(&d.year()),
-                "年は1～9999で指定してください。"
-            );
+            let d =
+                Date::strptime("%Y-%m-%d", s.trim()).context("Check the year, month and day.")?;
+            ensure!((1..=9999).contains(&d.year()), "Use a year from 1 to 9999.");
             Ok(d)
         };
         let (a, b) = (date(a)?, date(b)?);
         let range = Self::Dates(a, b);
         range
             .window(Timestamp::now(), tz)
-            .context("開始日と終了日を確認してください。最長3660日です。")?;
+            .context("Check both dates. The range cannot exceed 3660 days.")?;
         Ok(range)
     }
     pub fn shift(&mut self, direction: isize) {
@@ -46,10 +44,17 @@ impl Range {
     pub fn label(&self) -> String {
         match self {
             Self::Preset(i) => [
-                "24時間", "7日間", "30日間", "12週間", "12か月", "今日", "今週", "今月",
+                "24h",
+                "7 days",
+                "30 days",
+                "12 weeks",
+                "12 months",
+                "Today",
+                "Week",
+                "Month",
             ][*i]
                 .to_string(),
-            Self::Dates(_, _) => "指定期間".to_string(),
+            Self::Dates(_, _) => "Custom".to_string(),
         }
     }
     fn window(&self, now: Timestamp, tz: &Zone) -> Result<Window> {

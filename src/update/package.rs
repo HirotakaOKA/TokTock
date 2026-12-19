@@ -8,7 +8,7 @@ use zip::ZipArchive;
 pub(super) const ZIP_LIMIT: u64 = 32 * 1024 * 1024;
 pub(super) const EXE_LIMIT: u64 = 48 * 1024 * 1024;
 const PREFIX: &str = "TokTock-Windows-x64/";
-const INVALID: &str = "配布ファイルの形式が違います。更新を中止しました。";
+const INVALID: &str = "Invalid release package. Update canceled.";
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -46,7 +46,7 @@ pub(super) fn windows_x64(bytes: &[u8]) -> bool {
 pub(super) fn verify(bytes: &[u8], version: &Version, sha256: &str) -> Result<Vec<u8>> {
     ensure!(
         (1..=ZIP_LIMIT).contains(&(bytes.len() as u64)) && digest(bytes) == sha256,
-        "ZIP の SHA-256 が一致しません。更新を中止しました。"
+        "ZIP SHA-256 mismatch. Update canceled."
     );
     let mut archive = ZipArchive::new(Cursor::new(bytes)).context(INVALID)?;
     ensure!(
@@ -107,11 +107,11 @@ pub(super) fn verify(bytes: &[u8], version: &Version, sha256: &str) -> Result<Ve
             && m.product == "TokTock"
             && m.target == "windows-x64"
             && m.version == version.to_string(),
-        "製品名、対象 OS、バージョンのいずれかが一致しません。"
+        "The product, platform or version does not match the release."
     );
     ensure!(
         windows_x64(&exe) && digest(&exe) == m.exe_sha256,
-        "実行ファイルの形式か SHA-256 が一致しません。"
+        "The executable format or SHA-256 does not match the release."
     );
     Ok(exe)
 }

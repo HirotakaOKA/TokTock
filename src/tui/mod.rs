@@ -76,7 +76,7 @@ impl Reader {
             .send((self.latest, a.cfg.clone(), a.selection.clone()))
             .is_ok();
         if !a.pending_query {
-            a.failure = Some("集計できません。起動し直してください。".into())
+            a.failure = Some("Cannot load usage. Restart TokTock.".into())
         }
     }
     fn receive(&self, a: &mut App) -> bool {
@@ -86,8 +86,9 @@ impl Reader {
                 match result {
                     Ok(data) => a.data = Some(data),
                     Err(_) if !a.scanning => {
-                        a.failure =
-                            Some("集計できません。toktock doctor で DB を確認してください。".into())
+                        a.failure = Some(
+                            "Cannot load usage. Run toktock doctor to check the database.".into(),
+                        )
                     }
                     _ => {}
                 }
@@ -103,8 +104,7 @@ struct Screen {
 }
 impl Screen {
     fn enter() -> Result<Self> {
-        terminal::enable_raw_mode()
-            .context("対話端末を開けません。toktock tui --once を試してください。")?;
+        terminal::enable_raw_mode().context("Cannot open the terminal. Try toktock tui --once.")?;
         let guard = Self { mouse: false };
         execute!(io::stdout(), EnterAlternateScreen, Hide)?;
         let _ = execute!(io::stdout(), EnableFocusChange);
@@ -156,14 +156,16 @@ fn once(home: &Home, cfg: Config) -> Result<()> {
     app.data = Some(snapshot(home, &app.cfg, app.selection.clone())?);
     app.cfg.ui.color = "mono".into();
     let mut terminal = Terminal::new(TestBackend::new(80, 24))?;
-    terminal.draw(|frame| render::draw(frame, &mut app))?;
+    terminal.draw(|frame| {
+        render::draw(frame, &mut app, Duration::ZERO);
+    })?;
     println!("{}", plain(terminal.backend().buffer()));
     Ok(())
 }
 
 fn command(worker: &Worker, cmd: Command, a: &mut App) {
     if !worker.request(cmd) {
-        a.failure = Some("収集処理が停止しました。起動し直してください。".into());
+        a.failure = Some("Collection stopped. Restart TokTock.".into());
         a.saving = false;
         a.scanning = false;
     }
@@ -172,7 +174,7 @@ fn command(worker: &Worker, cmd: Command, a: &mut App) {
 pub fn run(home: Home, config_only: bool, single: bool) -> Result<()> {
     let interactive = io::stdin().is_terminal() && io::stdout().is_terminal();
     if !interactive && config_only {
-        bail!("設定を編集するには対話端末で起動してください。")
+        bail!("Open TokTock in an interactive terminal to edit settings.")
     }
     let cfg = home.init()?;
     if single || !interactive {
@@ -189,6 +191,9 @@ pub fn run(home: Home, config_only: bool, single: bool) -> Result<()> {
     let worker = Worker::start(home.clone(), a.cfg.clone());
     let mut automatic = crate::update::Automatic::default();
     let mut repaint = true;
+    const FRAME_INTERVAL: Duration = Duration::from_millis(125);
+    let mut elapsed = Duration::ZERO;
+    let mut next_frame = None;
     let mut next_refresh = Instant::now() + Duration::from_secs(60);
     loop {
         let now = Instant::now();
@@ -236,8 +241,21 @@ pub fn run(home: Home, config_only: bool, single: bool) -> Result<()> {
         }
         repaint |= reader.receive(&mut a);
         repaint |= a.expire(now);
+        if let Some(due) = next_frame
+            && now >= due
+        {
+            elapsed += FRAME_INTERVAL + now.duration_since(due);
+            next_frame = None;
+            repaint = true;
+        }
         if repaint {
-            terminal.draw(|frame| render::draw(frame, &mut a))?;
+            let mut moving = false;
+            terminal.draw(|frame| moving = render::draw(frame, &mut a, elapsed))?;
+            if moving && a.focused {
+                next_frame.get_or_insert(now + FRAME_INTERVAL);
+            } else {
+                next_frame = None;
+            }
             repaint = false;
         }
         let timeout = if a.pending_query || a.saving || a.data.is_none() && a.failure.is_none() {
@@ -245,13 +263,20 @@ pub fn run(home: Home, config_only: bool, single: bool) -> Result<()> {
         } else {
             200
         };
-        if !event::poll(Duration::from_millis(timeout))? {
+        let mut wait = Duration::from_millis(timeout);
+        if let Some(due) = next_frame {
+            wait = wait.min(due.saturating_duration_since(Instant::now()));
+        }
+        if !event::poll(wait)? {
             continue;
         }
         let effect = match event::read()? {
             Event::Key(key) => a.key(key),
             Event::Mouse(mouse) => a.mouse(mouse),
-            Event::FocusLost => a.focus(false),
+            Event::FocusLost => {
+                next_frame = None;
+                a.focus(false)
+            }
             Event::FocusGained => a.focus(true),
             Event::Resize(..) => {
                 a.touch();
@@ -283,7 +308,11 @@ mod tests {
 
     fn screen(app: &mut App, w: u16, h: u16) -> String {
         let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
-        terminal.draw(|frame| render::draw(frame, app)).unwrap();
+        terminal
+            .draw(|frame| {
+                render::draw(frame, app, Duration::ZERO);
+            })
+            .unwrap();
         let body = plain(terminal.backend().buffer());
         assert!(body.lines().all(|row| row.width() <= w as usize));
         assert!(body.lines().count() <= h as usize);
@@ -346,10 +375,14 @@ mod tests {
                 );
             }
             if h == 24 {
-                assert!(body.contains("推移") && body.contains("品質"), "{body}");
+                assert!(body.contains("Trend") && body.contains("Quality"), "{body}");
             } else {
                 assert!(
-                    body.contains("Enter 詳細") && body.contains("q 終了"),
+                    body.contains(if w == 19 {
+                        "Enter View"
+                    } else {
+                        "Enter Details"
+                    }) && body.contains("q Quit"),
                     "{body}"
                 );
                 assert!(body.contains("ge") && body.contains("st"), "{body}");
@@ -374,7 +407,7 @@ mod tests {
             for h in 3..=8 {
                 let body = screen(&mut app, w, h);
                 if w < 28 && h < 5 {
-                    assert!(body.contains("枠を広げて"), "{w}x{h}\n{body}");
+                    assert!(body.contains("Resize"), "{w}x{h}\n{body}");
                 } else {
                     for value in ["19.74K", "237.2K", "293.1K"] {
                         assert!(body.contains(value), "{w}x{h}\n{body}");
@@ -414,7 +447,7 @@ mod tests {
             ] {
                 let body = screen(&mut app, w, h);
                 if page == Page::Compact && w >= 19 && h >= 5 {
-                    for name in ["今日", "今週", "今月"] {
+                    for name in ["Today", "Week", "Month"] {
                         assert!(body.contains(name), "{w}x{h}\n{body}");
                     }
                 }

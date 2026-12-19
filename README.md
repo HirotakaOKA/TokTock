@@ -1,72 +1,67 @@
 # TokTock
 
-この PC に残る Codex CLI と Claude Code の記録からトークン数を集計し、ターミナルに表示します。小さな枠に今日、今週、今月の合計と今週のモデル別の割合が並びます。`Enter` を押すと、日ごとの推移やキャッシュの内訳を同じ画面で確認できます。
+TokTock shows how many tokens Codex CLI and Claude Code used on this PC. The compact dashboard shows **Today**, **Week**, and **Month** together, with this week's model shares below. Press `Enter` to see the trend and cache breakdown.
 
-**0.1.1 は Windows x64 向けの検証版です。** Codex Cloud でビルドし、Windows 用の実行ファイルを Wine 10 で試しました。Windows の新規環境、Windows Terminal のホバー、利用者の実ログは未検証です。
+**Version 0.1.2 is a portable preview for Windows x64.** The interface and guides are in English. On supported terminals, a blue-violet to cyan gradient moves across the TT and TOKTOCK logos. The letters, numbers, and charts stay in place.
 
-0.1.0 をお使いなら、[設定と集計を引き継ぐ手順](docs/UPDATES.md#手元の-zip-で-010-から移る) を先にご覧ください。
+If you already use 0.1.1 or 0.1.0, follow the [offline upgrade steps](docs/UPDATES.md#upgrade-from-an-offline-zip) to keep your settings and database.
 
-## 初めて使う
+## Start on Windows
 
-1. PowerShell で `Get-FileHash .\TokTock-0.1.1-Windows-x64.zip -Algorithm SHA256` を実行します。ファイル名はダウンロードした ZIP に合わせてください。添付の `.sha256` の先頭にある値と違う場合は開かないでください。
-2. 自分だけが書き込めるローカルフォルダーに ZIP を展開します。`Program Files` や共有フォルダーは避けてください。
-3. 展開した `TokTock-Windows-x64` フォルダーで PowerShell を開き、次のコマンドを実行します。
+You can run TokTock without administrator rights or a separate runtime.
+
+1. In PowerShell, run `Get-FileHash .\TokTock-0.1.2-Windows-x64.zip -Algorithm SHA256` in the download folder.
+2. Compare the hash with the first value in the accompanying `.sha256` file from your trusted source. **If the values differ, leave the ZIP closed.**
+3. Extract the ZIP into a local folder that only you can write to. Avoid `Program Files` and shared folders.
+4. Open PowerShell in the extracted `TokTock-Windows-x64` folder and run the command below.
 
 ```powershell
 .\toktock.exe
 ```
 
-通常の利用に管理者権限やランタイムの追加は不要です。
+On first launch, TokTock creates `config` and `data` beside the executable. It scans existing logs under `.codex\sessions` and `.claude\projects` in your user profile. The first scan can take time. Later scans process changes. While open, the dashboard watches for file changes and checks every 15 seconds by default.
 
-初回は記録を読み取り、実行ファイルと同じフォルダーに設定用の `config` と集計用の `data` を作ります。次回からは変更のあったファイルを調べます。
+## Read the dashboard
 
-## 画面でできること
+Try 76 columns by 5 rows for the compact view. The bar segments follow the same order as the model names. Read the percentages for shares too small to fill a cell. At 70 columns by 23 rows or larger, **Overview** has room for the full TOKTOCK logo.
 
-76列×5行では、小さな「TT」の横に今日、今週、今月の順で合計を表示します。下の帯とモデル名は同じ順です。短い帯で差が読み取りにくいときは、各モデル名の右にある割合をご覧ください。
-
-`Enter` で概況を開くと、日ごとの棒グラフと内訳をまとめて見られます。70列×23行以上なら、上にピクセル文字のロゴが出ます。
-
-|目的|操作|
+| Task | Keys |
 |---|---|
-|詳細を見る|`Enter`。マウス移動を通知する端末なら、枠の中にポインターを移動しても開く|
-|開いたままにする|`Space` で固定。通常は8秒で小さな表示に戻る|
-|推移や内訳を見る|`2` で推移、`3` で内訳。`b` でモデル、提供元、親子、プロジェクトを切り替える|
-|ログの場所や表示を変える|`4` で設定、`s` で保存。既定は日本時間で、今週は月曜から、今月は1日から|
-|記録がない、数が合わない|`d` で診断、`r` で再収集。`!` が出ていたら、読み込みの遅れや欠けている記録を確認する|
-|操作を調べる・終了する|`?` でヘルプ、`Esc` で戻る、`q` で終了|
+| Open **Overview** | Press `Enter` or `1`. You can also move the pointer inside the compact frame if your terminal reports mouse movement. |
+| Keep details open | Press `Space` to pin or unpin. Unpinned details collapse after 8 seconds of inactivity by default. |
+| Inspect usage | Press `2` for **Trend** or `3` for **Breakdown**. Press `b` to group by model, provider, agent, or project. |
+| Change log folders or time zone | Press `4` for **Settings** and `s` to save. The default zone is `Asia/Tokyo`. Weeks start on Monday and months on the first. |
+| Investigate a warning | Press `d` for **Diagnostics** when you see `!`. Check for missing logs or a late scan. Press `r` to scan again. |
+| Get help or quit | Press `?` for **Help**, `Esc` to go back, or `q` to quit. |
 
-最初は Codex の `.codex\sessions` と Claude Code の `.claude\projects` を探します。記録が見つからないときは `4` で場所を指定します。起動中はファイルの変更通知を受け取り、既定では15秒ごとにも確認します。
+To stop the animation, press `4` and select **Animate logo** just below **Color depth**. Press `Space` to turn it off, then `s` to save. The logo also stays still in ASCII, monochrome, and 16-color modes, or when `NO_COLOR` is set.
 
-明るい端末では `4` で「テーマ」を「ライト」に変え、`s` で保存します。罫線や文字がずれるときは「枠線」を「ASCII」にします。`.\toktock.exe tui --once` なら1回分をテキストで表示できます。
+For a light terminal, select the light theme in **Settings**. If the borders look uneven, choose ASCII borders. To print one snapshot, run `.\toktock.exe tui --once`.
 
-## 数値とプライバシー
+## Understand the numbers and protect your data
 
-- トークン数はローカルに残る記録の集計です。時刻不明の分は期間別の合計に含めず、診断に件数と量を表示します。料金や契約の残り枠は表示しません。
-- Codex の応答にモデル名がないときは、そのターンの指定を参照します。`3` で該当件数を確認できます。名前を特定できなかった応答も集計に含めます。
-- 会話本文やツールの出力は保存しません。設定には手動で入力したパス、暗号化していない SQLite には使用量や時刻、モデル名などを保存します。使用後のフォルダーをほかの人と共有しないでください。
-- 通常はオフラインで使えます。読み取り専用の [MCP](docs/MCP_CONTRACT.md) は登録したクライアントに集計を渡します。クライアント側で外部に送られる可能性があります。
-- [更新の自動取得](docs/UPDATES.md) は既定で無効です。有効にする場合は、非公開の `HirotakaOKA/TokTock` にアクセスできる GitHub CLI を使います。検証済みの ZIP を保存し、適用は手動で行います。
+- Totals reflect local records. TokTock cannot report charges or remaining quotas. Responses without a time appear in **Diagnostics** and stay out of calendar totals.
+- When a Codex response omits the model, TokTock checks the turn settings. Press `3` to see how often it did so. Usage with an unknown model still counts.
+- TokTock stores usage, times, and model names in an unencrypted SQLite database. Settings can include paths you entered. It keeps conversation text and tool output out of the database. Keep the application folder private.
+- Normal collection works offline. The optional [read-only MCP server](docs/MCP_CONTRACT.md) shares results with registered clients. A client can forward them to an external model.
+- [Automatic update downloads](docs/UPDATES.md) are off by default. They require GitHub CLI access to private releases in `HirotakaOKA/TokTock`. TokTock stages a verified ZIP for you to install manually.
 
-## 測定結果
+## Test results for 0.1.2
 
-TokTock 0.1.1 を Codex Cloud の Linux x64 で計測しました。起動、画面の切り替え、待機の測定には、集計済みの100セッション、1,000応答を使いました。
+These measurements used synthetic logs for 100 sessions and 1,000 responses. Both programs ran in Codex Cloud with the compact logo moving in truecolor.
 
-|測定項目|条件|結果|
-|---|---|---:|
-|最初の集計表示まで|11回起動|中央値36.96 ms|
-|キーによる画面切り替え|44回|中央値0.83 ms|
-|待機中のメモリと CPU|10分間監視|RSS 最大8.61 MiB、1コア換算で平均0.140%|
-|初回取り込み|1,000ファイル、約316 MiB|中央値3.24秒|
-|変更のない再収集|同じ1,000ファイル|中央値24.71 ms|
-|1応答を追記した再収集|同じ1,000ファイル|中央値24.50 ms|
+| Measurement | Linux x64 | Windows x64 under Wine 10 |
+|---|---:|---:|
+| Median startup, 11 launches | 36.44 ms | 496.88 ms |
+| Median screen change, 44 key presses | 0.78 ms | 8.33 ms |
+| Average CPU, 120 seconds idle | 0.35% of one core | 0.27% of one core |
+| Peak memory sample | 8.49 MiB RSS | 23.45 MiB working set |
 
-Wine 10 上の Windows x64 版では、起動の中央値は536ミリ秒でした。10分間待機させたときのワーキングセットは最大23.84 MiB、CPU 使用率は平均0.027%でした。キー操作44回のうち初回だけ232ミリ秒かかり、100ミリ秒の目標を超えました。ほかの43回は最大40ミリ秒でした。Windows 実機での性能は未測定です。
+The first switch to **Overview** under Wine took 269 ms. It was the only switch over the 100 ms target. We have not tested this build on native Windows, in Windows Terminal, or on your own logs. See the [test record](docs/ACCEPTANCE.md) and [performance notes](docs/PERFORMANCE.md) for the measurements and their limits.
 
-[測定条件と再実行手順](docs/PERFORMANCE.md) と [受け入れテストの記録](docs/ACCEPTANCE.md) に詳しい数値と制限を記載しています。
+## More guides
 
-## 詳しい使い方
-
-- [操作ガイド](documentation.md) で、キー一覧、ログの場所、絞り込み、コマンド、バックアップと DB の復元を確認できます。
-- [ログの調査記録](docs/LOG_FORMAT_RESEARCH.md) で、Codex の累積値と増分、Claude Code の重複、キャッシュの数え方を説明しています。
-- [画面設計](docs/DESIGN_SYSTEM.md) と [保存と集計の仕組み](docs/ARCHITECTURE.md) には、端末とデータの制約を記しています。
-- ソースから試す場合は [ビルドとテストの手順](docs/ACCEPTANCE.md) を参照してください。
+- The [user guide](documentation.md) covers keys, display options, log folders, filters, commands, backups, and recovery.
+- The [log format notes](docs/LOG_FORMAT_RESEARCH.md) explain Codex counters, Claude Code duplicates, and cache usage.
+- The [display guide](docs/DESIGN_SYSTEM.md) covers colors and motion. The [architecture notes](docs/ARCHITECTURE.md) describe storage and aggregation.
+- The [build and test instructions](docs/ACCEPTANCE.md) cover checks you can run from source.

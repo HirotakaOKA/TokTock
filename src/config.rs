@@ -93,6 +93,8 @@ pub struct Ui {
     pub theme: String,
     pub start_view: String,
     pub hover_expand: bool,
+    #[serde(skip_serializing_if = "is_true")]
+    pub animate_logo: bool,
     pub compact_after_seconds: u64,
     pub show_metrics: Vec<String>,
     pub max_models: usize,
@@ -105,6 +107,10 @@ pub struct Ui {
     pub color: String,
 }
 
+fn is_true(value: &bool) -> bool {
+    *value
+}
+
 pub const METRICS: [&str; 4] = ["today", "week", "month", "model_share"];
 
 impl Default for Ui {
@@ -113,6 +119,7 @@ impl Default for Ui {
             theme: "dark".into(),
             start_view: "compact".into(),
             hover_expand: true,
+            animate_logo: true,
             compact_after_seconds: 8,
             show_metrics: METRICS.map(str::to_owned).to_vec(),
             max_models: 5,
@@ -162,16 +169,13 @@ impl Config {
         let ui = &self.ui;
         ensure!(
             (2..=3600).contains(&self.general.refresh_interval_seconds),
-            "更新間隔は2～3600秒で指定してください。"
+            "Refresh interval must be 2 to 3600 seconds."
         );
         ensure!(
             (1..=3600).contains(&ui.compact_after_seconds),
-            "折り畳むまでの時間は1～3600秒で指定してください。"
+            "Choose a delay of 1 to 3600 seconds before returning to compact view."
         );
-        ensure!(
-            (1..=50).contains(&ui.max_models),
-            "表示件数は1～50で指定してください。"
-        );
+        ensure!((1..=50).contains(&ui.max_models), "Show 1 to 50 models.");
         ensure!(
             !ui.show_metrics.is_empty()
                 && ui.show_metrics.len() <= 4
@@ -182,7 +186,7 @@ impl Config {
                     .all(|(i, item)| METRICS.contains(&item.as_str())
                         && !ui.show_metrics[..i].contains(item))
                 && ui.show_metrics.iter().any(|item| item != "model_share"),
-            "今日・今週・今月から1つ以上選び、項目の重複を除いてください。"
+            "Select Today, Week or Month at least once. Remove duplicate metrics."
         );
         for (name, v, options) in [
             ("theme", &ui.theme, Ui::THEMES),
@@ -197,18 +201,21 @@ impl Config {
         ] {
             ensure!(
                 options.contains(&v.as_str()),
-                "ui.{name} の指定を確認してください。"
+                "Check the value of ui.{name}."
             );
         }
         for src in [&self.collectors.codex, &self.collectors.claude_code] {
-            ensure!(src.paths.len() <= 32, "収集元は各32か所までです。");
+            ensure!(
+                src.paths.len() <= 32,
+                "Use up to 32 log folders per provider."
+            );
             for path in &src.paths {
                 ensure!(
                     local_source(path)
                         && path.parent().is_some()
                         && !path.components().any(|c| matches!(c, Component::ParentDir))
                         && !path.is_file(),
-                    "収集元にはローカルのフォルダーを絶対パスで指定してください。"
+                    "Absolute path required for the local log folder."
                 );
             }
         }
@@ -222,7 +229,7 @@ impl Config {
                     .is_some_and(|c| c.as_os_str().eq_ignore_ascii_case(x)))
                 && path.extension().is_some_and(|e| e == "sqlite3")
                 && !path.to_string_lossy().contains(':'),
-            "DB には配布フォルダー内の相対パスを指定してください。例 data/usage.sqlite3"
+            "Use a relative database path such as data/usage.sqlite3."
         );
         Ok(())
     }
@@ -249,7 +256,7 @@ impl Home {
         #[cfg(windows)]
         ensure!(
             crate::windows::local_drive(&absolute),
-            "保存先にはローカルドライブのフォルダーを使ってください。"
+            "Choose a folder on a local drive."
         );
         Ok(Self(absolute))
     }
@@ -259,7 +266,7 @@ impl Home {
             None => Self::at(
                 env::current_exe()?
                     .parent()
-                    .context("実行フォルダーがありません。")?
+                    .context("Cannot find the folder containing TokTock.")?
                     .to_owned(),
             ),
         }
@@ -276,13 +283,16 @@ impl Home {
         for part in path.components() {
             ensure!(
                 matches!(part, Component::Normal(_)),
-                "指定した場所は保存先に使えません。"
+                "Choose a different storage location."
             );
             current.push(part);
             match fs::symlink_metadata(&current) {
-                Ok(m) => ensure!(!is_link(&m), "保存先にリンクやジャンクションを使えません。"),
+                Ok(m) => ensure!(
+                    !is_link(&m),
+                    "Storage paths cannot contain links or junctions."
+                ),
                 Err(e) if e.kind() == ErrorKind::NotFound => {}
-                Err(_) => bail!("保存先を確認できません。書き込めるフォルダーに展開してください。"),
+                Err(_) => bail!("Cannot access storage. Extract TokTock to a writable folder."),
             }
         }
         Ok(current)
@@ -296,20 +306,20 @@ impl Home {
         let file = match File::open(path) {
             Ok(f) => f,
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Config::default()),
-            Err(_) => bail!("config/config.toml を開けません。読み取り権限を確認してください。"),
+            Err(_) => bail!("Cannot open config/config.toml. Check read permissions."),
         };
         ensure!(
             file.metadata()?.is_file(),
-            "config/config.toml はファイルである必要があります。"
+            "config/config.toml must be a file."
         );
         let mut raw = String::new();
         file.take(262145)
             .read_to_string(&mut raw)
-            .context("設定は UTF-8 で保存してください。")?;
-        ensure!(raw.len() <= 262144, "設定が256 KiBを超えています。");
+            .context("Save the settings file as UTF-8.")?;
+        ensure!(raw.len() <= 262144, "Settings exceed 256 KiB.");
         let cfg:Config=toml::from_str(raw.trim_start_matches('\u{feff}')).map_err(|e| {
             let line=e.span().map_or(1,|s|raw.as_bytes()[..s.start.min(raw.len())].iter().filter(|&&b|b==b'\n').count()+1);
-            anyhow::anyhow!("config/config.toml の{line}行目付近で設定を読めません。項目名・値・タイムゾーンを確認してください。")
+            anyhow::anyhow!("Cannot read config/config.toml near line {line}. Check the settings, values and time zone.")
         })?;
         cfg.validate()?;
         Ok(cfg)
@@ -336,7 +346,7 @@ impl Home {
         let text = toml::to_string_pretty(cfg)?;
         ensure!(
             text.len() <= 262144,
-            "設定が256 KiBを超えています。収集先の指定を減らしてください。"
+            "Settings exceed 256 KiB. Use fewer log folders."
         );
         file.write_all(text.as_bytes()).context(WRITABLE)?;
         file.as_file().sync_all().context(WRITABLE)?;
@@ -347,7 +357,7 @@ impl Home {
         let _lock = self.lock("config/write.lock")?;
         ensure!(
             &self.read()? == expected,
-            "別の操作で設定が変わりました。開き直してください。"
+            "Settings changed elsewhere. Reopen settings and try again."
         );
         self.temp(cfg)?
             .persist(self.config_path())
@@ -365,13 +375,13 @@ impl Home {
             .open(path)
             .context(WRITABLE)?;
         file.try_lock()
-            .context("別の操作が進行中です。完了後に再実行してください。")?;
+            .context("Another operation is in progress. Try again when it finishes.")?;
         Ok(file)
     }
 }
 
 pub const WRITABLE: &str =
-    "保存できません。空き容量を確認し、書き込み可能なフォルダーに展開してください。";
+    "Cannot save. Check free space and extract TokTock to a writable folder.";
 
 pub fn roots(cfg: &Config) -> Vec<(Provider, PathBuf)> {
     let home = env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);

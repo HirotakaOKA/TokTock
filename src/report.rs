@@ -67,13 +67,16 @@ pub fn sessions(
     provider: Option<Provider>,
     limit: usize,
 ) -> Result<Vec<Session>> {
-    ensure!((1..=100).contains(&limit), "1～100件で指定してください。");
+    ensure!(
+        (1..=100).contains(&limit),
+        "Choose a limit of 1 to 100 sessions."
+    );
     if let Some(k) = key {
         ensure!(
             k.len() == 32
                 && k.bytes()
                     .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
-            "セッションキーの形式が違います。"
+            "Use a session key with 32 lowercase hexadecimal digits."
         );
     }
     let mut stmt=db.prepare_cached(

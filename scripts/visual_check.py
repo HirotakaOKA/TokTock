@@ -76,45 +76,45 @@ def scenario(exe, root, theme, depth, border, no_color):
         shares = Counter(f"{row['share']:.0%}" for row in rows)
         for w, h in [(76, 5), (47, 5), (46, 8), (30, 8), (24, 8), (19, 8), (76, 5)]:
             app.resize(w, h)
-            view = app.wait("今日")
-            assert all(token in view for token in [*values, "今日", "今週", "今月"]), (w, view)
+            view = app.wait("Today")
+            assert all(token in view for token in [*values, "Today", "Week", "Month"]), (w, view)
             assert Counter(re.findall(r"\d+%", view)) == shares, (w, view)
             if w >= 47:
                 assert "max" in view and "mini" in view, view
             check_cells(view)
         app.resize(12, 3)
-        app.wait("枠を広げて")
+        app.wait("Resize")
         for w, h in [(12, 5), (12, 8), (28, 4), (30, 4), (35, 4)]:
             app.resize(w, h)
-            view = app.wait("月")
-            assert all(token in view for token in [*values, "日", "週", "月"]), view
+            view = app.wait("M")
+            assert all(token in view for token in [*values, "D", "W", "M"]), view
             if h != 5:
                 assert Counter(re.findall(r"\d+%", view)) == shares, view
             check_cells(view)
         app.resize(84, 24)
         app.wait("Other")
-        view = app.key("\r", "概況")
-        assert all(token in view for token in [*values, "今週のモデル", "推移"]), view
+        view = app.key("\r", "Overview")
+        assert all(token in view for token in [*values, "Week by model", "Trend"]), view
         wordmark = "#######" if border == "ascii" else "███████"
-        assert wordmark in view and "品質" in view, view
+        assert wordmark in view and "Quality" in view, view
         check_cells(view)
         for w, h in [(69, 24), (70, 22), (70, 23), (96, 26), (84, 24)]:
             app.resize(w, h)
-            view = app.wait("概況")
+            view = app.wait("Overview")
             assert (wordmark in view.splitlines()[3]) == (w >= 70 and h >= 23), (w, h, view)
-            assert all(token in view for token in [*values, "今週のモデル", "推移"]), view
+            assert all(token in view for token in [*values, "Week by model", "Trend"]), view
             check_cells(view)
-        view = app.key("2", "日別")
-        assert ">" in view and "(3 件)" in view
+        view = app.key("2", "Daily")
+        assert ">" in view and "(3 events)" in view
         check_cells(view)
-        view = app.key("3", "今週のモデル")
+        view = app.key("3", "Week by model")
         check_cells(view)
-        view = app.key("b", "今週の提供元")
+        view = app.key("b", "Week by provider")
         assert "Claude" in view and "Codex" in view
         check_cells(view)
-        app.key("4", "タイムゾーン")
+        app.key("4", "Time zone")
         app.key("\x1b")
-        app.key("\x1b", "Enter 詳細")
+        app.key("\x1b", "Enter Details")
         app.close()
     finally:
         if app.child.isalive():

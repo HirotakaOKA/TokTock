@@ -2,6 +2,16 @@
 
 2026-12-19 時点。Codex Cloud の作業ツリーで Windows x64 向けの検証版を作った。初版の配布判定は保留している。Windows のクリーンな環境での試験、利用者の実機と実ログの確認、非公開リリースの登録が残る。
 
+## 0.1.2 release candidate
+
+Base `4f9fab0fbdffe241ab90d6a0bb7ac4a02c145e68`. The scope is the existing letters, their color over time, the opt-out, and English text. The previous release and its downloads stay separate.
+
+1. Use one elapsed duration for the two fixed masks. Only visible marks on capable terminals schedule frames. The event loop pauses on focus loss and keeps the existing data refresh and idle collapse independent.
+2. Add the default-on `ui.animate_logo` switch. Omit the key on normal saves when enabled. Explicit false requires 0.1.2. Document the old reader's strict configuration format in [the rollback steps](docs/UPDATES.md#restore-the-previous-version).
+3. Verify English across the TUI, CLI, MCP, update notices and portable guides. Preserve user paths and model names. Check both releases against the same settings and SQLite data.
+4. [Terminal, update and data checks](docs/ACCEPTANCE.md) passed in Linux and Wine within the recorded scope. [Idle measurements](docs/PERFORMANCE.md) include an initial Wine key delay above target. The portable x64 GNU build used `SOURCE_DATE_EPOCH=1797721200`. The eight-second GIF contains 64 pairs of frames captured from synthetic data.
+5. Both the GitHub integration and CLI returned HTTP 404 for the existing `HirotakaOKA/TokTock` lookup. Private visibility and write access could not be verified. This run neither created a repository nor wrote to one. Keep the deliverables private in Library. Native Windows Actions, release registration, Windows Terminal and user logs remain unverified.
+
 ## 0.1.1 で行った変更
 
 対象は `e6cb57b` からの画面変更。起動直後の見やすさを優先した。ソースの変更は `ba27875`。ログの解析、集計、保存、設定、キー入力、MCP、更新の仕様を変えていない。GitHub 側の状態を再確認したところ、既存の指定リポジトリは HTTP 404 で確認できなかった。今回の依頼では新規作成しない。旧版を残し、版番号を付けた ZIP、照合値、比較画像、GIF、ソース、Git bundle を分けて保管する。

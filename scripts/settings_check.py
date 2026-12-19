@@ -61,28 +61,28 @@ def exercise(exe, root):
 
     def applied(expected):
         screen = app.wait("Claude")
-        assert screen.index("今週") < screen.index("今日") < screen.index("今月")
+        assert screen.index("Week") < screen.index("Today") < screen.index("Month")
         assert all(str(value) in screen for value in expected)
         assert "Codex" in screen and "%" in screen
 
     app = Console(exe, home, env)
     try:
-        app.wait("Enter 詳細")
-        app.key("4", "タイムゾーン")
+        app.wait("Enter Details")
+        app.key("4", "Time zone")
         for name, folder in [("Codex", codex), ("Codex", extra), ("Claude", claude)]:
-            select(name + " 収集先", "+ 追加")
+            select(name + " folder", "+ Add")
             app.key("\r" + str(folder) + "\r")
-        app.key("s", "保存しました")
+        app.key("s", "Saved")
         app.wait("demo-large")
         assert config()["collectors"]["codex"]["paths"] == [str(codex), str(extra)]
         assert config()["collectors"]["claude_code"]["paths"] == [str(claude)]
         status(37, 0)
 
-        app.key("4", "タイムゾーン")
-        for label in ["今日", "構成比の分類", "表示単位", "テーマ"]:
+        app.key("4", "Time zone")
+        for label in ["Today", "Group by", "Units", "Theme"]:
             select(label)
             app.key("\033[C")
-        app.key("s", "保存しました")
+        app.key("s", "Saved")
         ui = config()["ui"]
         assert (ui["theme"], ui["units"], ui["share_by"]) == ("light", "exact", "provider")
         assert ui["show_metrics"][:2] == ["week", "today"]
@@ -93,14 +93,14 @@ def exercise(exe, root):
         applied(expected)
         print("PASS  three folders, Unicode paths, display order, provider shares, restart")
 
-        app.key("4", "タイムゾーン")
-        select("Codex 収集先")
+        app.key("4", "Time zone")
+        select("Codex folder")
         app.key("\t\r", "追加テスト")
         app.key("\033[H", str(extra)[:12])
         app.key("\033[F", "追加テスト")
         app.key("\025\r")
-        app.key("s", "保存しました")
-        app.key("d", "未検出の 1 ファイル")
+        app.key("s", "Saved")
+        app.key("d", "1 missing file")
         app.close()
     finally:
         if app.child.isalive():

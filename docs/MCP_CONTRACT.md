@@ -1,10 +1,18 @@
-# MCP から使用量を読む
+# Query TokTock through MCP
 
-TokTock の MCP サーバーは、最後に収集した値をローカルの SQLite から読みます。画面を閉じても使えます。値を更新するには、画面を起動しておくか、別途 `.\toktock.exe scan` を実行してください。
+TokTock 0.1.2 runs a read-only Model Context Protocol (MCP) server over standard input and output. It reads the last scan from local SQLite. You can close the dashboard and keep querying the data. To refresh it, run `.\toktock.exe scan` separately or leave the dashboard open.
 
-## Windows での登録
+## Decide what to share
 
-展開先で PowerShell を開き、まず DB を作ります。`$exe` には実行ファイルの絶対パスが入ります。
+Register TokTock only with clients you trust. A client can send results to an external model. Results can include token counts, timestamps, model names, and stable session keys. TokTock hashes the original session IDs. The same ID for a provider produces the same key, so queries can be linked.
+
+The server never returns project names, log paths, or conversation text. To keep internal model names private, press `4` and enable the option to hide model names in MCP. You can also set `hide_models = true` under `[mcp]` in `config/config.toml`. After you save, the next query returns an empty `by_model` list where applicable. Requests with a `model` filter fail. Provider totals remain available.
+
+The server offers five queries. Clients cannot read arbitrary files, start scans, change settings, install updates, or run commands through these tools. Each query opens SQLite for reading and gets its results in a single transaction. Standard output carries only [MCP JSON-RPC messages over stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports).
+
+## Connect a Windows client
+
+Open PowerShell in the extracted `TokTock-Windows-x64` folder. Store the absolute path in `$exe`, create the database, and check the scan.
 
 ```powershell
 $exe = (Resolve-Path .\toktock.exe).Path
@@ -12,82 +20,110 @@ $exe = (Resolve-Path .\toktock.exe).Path
 & $exe doctor
 ```
 
-使っているクライアントにだけ登録してください。すでに同名の登録がある場合は、その内容を先に確認します。
+If you use a custom home, pass it to each command. For example, run `& $exe --home "C:\TokTockData" scan` and `& $exe --home "C:\TokTockData" doctor`. In the registration commands below, use `$exe --home "C:\TokTockData" mcp` after `--`.
 
-**Codex CLI**
+Choose the client you use. Check any existing registration named `toktock` before adding one. If you move the application, update the registered executable path.
+
+### Codex CLI
+
+Run these commands in the same PowerShell session.
 
 ```powershell
 codex mcp add toktock -- $exe mcp
 codex mcp list
 ```
 
-**Claude Code**
+To remove the registration, run `codex mcp remove toktock`. See [Codex MCP settings](https://learn.chatgpt.com/docs/extend/mcp?surface=cli).
 
-利用するプロジェクトのフォルダーに移動し、同じ PowerShell で実行します。`--scope local` でこのプロジェクトの自分用の設定に登録します。
+### Claude Code
+
+In the same PowerShell session, switch to the project folder. The `local` scope limits this registration to your account in that project.
 
 ```powershell
 claude mcp add --transport stdio --scope local toktock -- $exe mcp
 claude mcp get toktock
 ```
 
-`--home` で保存先を変えた場合は、初回は `& $exe --home "C:\TokTockData" scan` で収集し、登録コマンドの `--` 以降は `$exe --home "C:\TokTockData" mcp` にします。登録後にフォルダーを移した場合は、クライアントの実行パスも更新してください。削除は `codex mcp remove toktock` または `claude mcp remove --scope local toktock` です。
+To remove the registration, run `claude mcp remove --scope local toktock` in that project. See [Claude Code MCP settings](https://code.claude.com/docs/en/mcp).
 
-[Codex の設定手順](https://learn.chatgpt.com/docs/extend/mcp?surface=cli) と [Claude Code の設定手順](https://code.claude.com/docs/en/mcp) を参照しました。Codex CLI 0.172.0-alpha.2 と Claude Code 2.1.353 で上記の登録と削除を試しました。Linux 版どうし、Wine 10 上の Windows 版どうしで5つのツールを実行し、集計結果を照合しました。
+## Tools and arguments
 
-Claude Code には外部通信を遮断した環境で、[ストリーミング仕様](https://platform.claude.com/docs/en/build-with-claude/streaming) に沿った合成応答を返しました。クライアントが実際に送った照会と、その結果を検査しています。Windows 実機と外部の AI モデルを使った試験は行っていません。
+Each tool accepts a JSON object. Unknown fields are invalid.
 
-## クライアントに渡す情報
-
-サーバーの標準出力は [stdio の JSON-RPC](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) 専用です。クライアントから使えるのは次の5つの照会だけです。サーバーは任意のファイルの読み取り、収集開始、設定変更、更新、コマンド実行を受け付けません。SQLite は読み取り専用で開き、1回の照会の結果を同じトランザクションで取得します。
-
-モデル名には社内の識別子が入ることがあります。隠す場合は画面の `4` で「MCP モデル名非表示」をオンにするか、設定の `[mcp]` で `hide_models = true` とします。保存後は次の照会から `by_model` が空になり、モデル名による絞り込みもできません。提供元別の集計は残ります。プロジェクト名、ログのパス、会話本文は返しません。
-
-MCP クライアントは結果を外部のモデルに送ることがあります。トークン数、時刻、セッションの識別子も共有してよいクライアントに限って登録してください。セッションキーは生の ID を変換した値で、同じ ID なら繰り返し同じ値になります。
-
-## 5つの照会
-
-|ツール|引数|主な結果|
+| Tool | Arguments | Result |
 |---|---|---|
-|`get_usage_summary`|`period` と共通の絞り込み条件|`totals`、`by_provider`、`by_model`。モデルの表示件数は設定の `ui.max_models` に従う|
-|`get_usage_by_model`|`period` と共通の絞り込み条件。`limit` は1～100、既定10|`totals`、`by_model`、`unknown_ratio`|
-|`get_usage_timeseries`|`from`、`to`、`granularity` が必須。共通の絞り込み条件も使える|`buckets` の各要素に `start`、`end`、`total`、`events`。`data_gaps` に空の区間数と収集時の欠損件数|
-|`get_session_usage`|`session_key` が必須。`provider` は任意|`session` に合計、品質、親子の区分、最初と最後の既知の時刻、時刻不明の件数と量|
-|`get_collection_status`|`{}`|`collection` に最終収集、前回の差分、読み取り失敗、破損、未対応、重複、時刻不明などの件数|
+| `get_usage_summary` | Optional `period` and filters | `totals`, `by_provider`, and `by_model`. The model limit comes from `ui.max_models`. |
+| `get_usage_by_model` | Optional `period`, filters, and integer `limit` from 1 to 100. The default is 10. | `totals`, `by_model`, and `unknown_ratio` |
+| `get_usage_timeseries` | Required `from`, `to`, and `granularity`. Filters are optional. | `granularity`, `buckets`, and `data_gaps` |
+| `get_session_usage` | Required `session_key` and optional `provider` | `session` with totals, data quality, parent and child details, known times, and undated usage |
+| `get_collection_status` | `{}` | `collection` with the latest scan, changes, read failures, malformed or unsupported records, duplicate counts, and undated usage |
 
-上の3つでは `timezone` に IANA の名前、`provider` に `codex` か `claude_code`、`model` に完全一致する名前を指定できます。省略すると設定のタイムゾーンで、全提供元と全モデルを対象にします。画面で一時的に選んだ絞り込みは引き継ぎません。
+### Filters and time ranges
 
-`period` は `today`（既定）、`week`（月曜始まり）、`month`（1日始まり）、`custom` のいずれかです。`custom` の場合に限り、`from` と `to` の両方を付けます。時刻には UTC の `Z` または時差を含む RFC 3339 を使います。開始を含み、終了を含みません。最大3,660日です。
+The first three tools accept `timezone`, `provider`, and `model`. Defaults include all providers and models in the configured time zone. Temporary dashboard filters have no effect.
 
-推移は `granularity` に `hour`、`day`、`week`、`month` のいずれかを指定します。指定タイムゾーンの区切りで分け、最初と最後は指定の範囲に収めます。上限は1,500区間です。応答がない区間の値は0ですが、ログが欠けている可能性もあります。
+- `timezone` takes an IANA name such as `Asia/Tokyo` or `America/New_York`.
+- `provider` accepts `codex` or `claude_code`.
+- `model` requires an exact name with 1 to 96 ASCII letters, digits, or characters in `._-+:`. TokTock rejects names with known credential prefixes.
+- `period` accepts `today` by default, `week` starting Monday, `month` starting on the first, or `custom`. For the two tools with `period`, supply both `from` and `to` only for `custom`.
+- `from` is inclusive and `to` is exclusive. Supply RFC 3339 timestamps with `Z` or a UTC offset. The end must follow the start by at most 3,660 days.
 
-セッションキーは `.\toktock.exe sessions --limit 20` で調べられます。半角の数字と小文字の a～f からなる32文字です。ID が不明な応答はセッション一覧にまとめず、期間集計には時刻があるものだけを含めます。
+The time series tool always requires explicit bounds. Set `granularity` to `hour`, `day`, `week`, or `month`. Buckets follow boundaries in the selected time zone. The first and last buckets stop at the requested bounds. The maximum is 1,500 buckets.
 
-## 呼び出し例
+Each bucket has `start`, `end`, `total`, and `events`. A zero can mean no activity or missing logs. Check `data_gaps.empty_buckets` for empty intervals and `data_gaps.collection_gaps` for gaps detected across the database.
 
-`tools/call` の `params` として、次の JSON を指定します。日本時間の5月1日から7日までを日ごとに集計する例です。
+### Session keys
+
+Run `.\toktock.exe sessions --limit 20` to list recent keys. Each `session_key` has 32 lowercase hexadecimal characters. Responses with no session ID stay out of the session list. They still count toward calendar totals when the time is known.
+
+The `session` object includes `provider`, `session_key`, `agent`, `parent_key`, `first_event_utc`, `last_event_utc`, `undated_events`, `undated_tokens`, and `totals`. The `agent` value is `root`, `child`, or `unknown`. Session totals include undated responses.
+
+## Example query
+
+Use this JSON object as the `params` of `tools/call`. It requests daily Codex totals for May 1 through May 7, 2026, in Japan. The exclusive end is midnight on May 8.
 
 ```json
 {
-  "name": "get_usage_timeseries",
-  "arguments": {
-    "from": "2026-05-01T00:00:00+09:00",
-    "to": "2026-05-08T00:00:00+09:00",
-    "timezone": "Asia/Tokyo",
-    "granularity": "day",
-    "provider": "codex"
-  }
+	"name": "get_usage_timeseries",
+	"arguments": {
+		"from": "2026-05-01T00:00:00+09:00",
+		"to": "2026-05-08T00:00:00+09:00",
+		"timezone": "Asia/Tokyo",
+		"granularity": "day",
+		"provider": "codex"
+	}
 }
 ```
 
-## 結果の読み方
+## Read the results
 
-`structuredContent` と `content[0].text` に同じ JSON を返します。後者は文字列です。各ツールには以下の共通項目があります。
+Each response contains the same JSON in `structuredContent` and as a string in `content[0].text`.
 
-- `as_of_utc` は照会時刻、`timezone` は集計に使ったタイムゾーンです。
-- `period_start_utc` と `period_end_utc` は集計した範囲です。収集状態ではどちらも `null` です。セッションでは最初の時刻から最後の時刻の1ミリ秒後までを表し、時刻が全件不明なら `null` です。セッションの合計には時刻不明の応答も含めます。
-- `last_scan_utc` は前回の収集時刻です。最後に成功してから更新間隔の2倍と5秒を超えた場合や、まだ成功していない場合、`stale` は `true` になります。既定の判定は35秒です。
-- `data_quality` は DB 全体の状態です。`undated_tokens` は時刻不明の量、`excluded_tokens` は累積の差から特定の応答に割り当てられなかった量、`unallocated_tokens` は重複の可能性があるため保留した量です。これらを期間の合計に足さないでください。`retained_files` は今回見つからず、前回の記録を残したファイル数です。`collection_warnings` には同じ応答に関する複数の注意が含まれ得ます。
-- `turn_model_events` は、Codex の応答にモデル名がなく、ターンの指定を参照した件数です。`data_quality` は全件、`totals` は照会した範囲での件数を示します。`unknown_model_events` は名前を確認できなかった件数です。
-- `totals` は該当範囲の入力、キャッシュの読み書き、出力、推論の内数、合計、応答数と品質別の件数です。`share` と `unknown_ratio` は0～1の比率です。残りをまとめた行は `is_other = true` で判別します。
+| Field | Meaning |
+|---|---|
+| `as_of_utc`, `timezone` | Query time and the time zone used for the calculation |
+| `period_start_utc`, `period_end_utc` | Inclusive start and exclusive end. Both are `null` for collection status. For a session, they span the first known event through one millisecond after the last. Both are `null` if all times are unknown. |
+| `last_scan_utc`, `stale` | Latest scan time and a freshness flag. The flag is `true` before the first successful scan or when the last success is older than twice the refresh interval plus 5 seconds. The default threshold is 35 seconds. |
+| `data_quality` | Counts across the entire database, even for a filtered query |
 
-[公式 Rust SDK](https://github.com/modelcontextprotocol/rust-sdk) の rmcp 3.16.0 を使用します。1行の入力は64 KiBまで、ツール結果は512 KiBまでです。大きな入力は SDK が破棄することがあり、応答が返るとは限りません。未定義のツールやメソッドは JSON-RPC エラーになります。引数違い、件数超過、DB 未作成などは `isError = true` と `message` を返します。DB 未作成の場合は `scan` 後に再試行してください。
+`totals` reports `input_uncached`, `cache_read`, `cache_write`, `output`, and their sum in `total`. The `output` count already includes `reasoning`. The response count is `events`, with quality counts in `confirmed`, `derived`, `partial`, and `unknown`.
+
+Each breakdown row has `name`, `total`, `share`, and `is_other`. Rows beyond the limit form one additional row with `is_other = true`. Both `share` and `unknown_ratio` are fractions between 0 and 1. The latter is the fraction of tokens with an unknown model.
+
+The following quality fields help explain differences between totals.
+
+- `turn_model_events` counts Codex responses whose model came from the turn settings. `unknown_model_events` counts responses without a known model. Under `totals`, these counts apply to the query. Under `data_quality`, they apply to all records.
+- `undated_tokens` counts usage with no timestamp. `excluded_tokens` counts cumulative differences that TokTock could not assign to a response. `unallocated_tokens` counts possible duplicates held back. Do not add these amounts to calendar totals.
+- `retained_files` counts files absent from the last scan whose previous records still contribute. Several warnings in `collection_warnings` can refer to one response.
+
+## Errors and limits
+
+TokTock uses [the official Rust SDK](https://github.com/modelcontextprotocol/rust-sdk), `rmcp` 3.16.0. Each input line can contain up to 64 KiB. The SDK can discard longer lines without replying. The maximum tool result is 512 KiB.
+
+Unknown tools and methods return JSON-RPC errors. Invalid arguments, exceeded limits, and an uninitialized database produce `isError = true` with a `message`. If the database is missing, run `.\toktock.exe scan` and retry. If the problem persists, run `.\toktock.exe doctor` with the same home as the client.
+
+## Earlier client tests
+
+[Earlier compatibility tests](ACCEPTANCE.md) covered registration and removal with Codex CLI 0.172.0-alpha.2 and Claude Code 2.1.353. The tests compared results for all five tools on Linux and with Windows binaries under Wine 10.
+
+The Claude Code test blocked external traffic and supplied synthetic responses using the [streaming protocol](https://platform.claude.com/docs/en/build-with-claude/streaming). It checked the client's actual requests and the tool results. Those tests did not use native Windows or a live external AI model.

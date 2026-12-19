@@ -183,9 +183,9 @@ def auto_download(home, folder, package, open_ui, run):
         return tomllib.loads(config)["update"]["auto_download"]
 
     def toggle(key):
-        key("4", "タイムゾーン")
-        key("\x1b[F", "更新の自動取得")
-        key(" s", "保存しました")
+        key("4", "Time zone")
+        key("\x1b[F", "Auto-download")
+        key(" s", "Saved")
 
     def wait_for(path):
         deadline = time.monotonic() + 12
@@ -194,7 +194,7 @@ def auto_download(home, folder, package, open_ui, run):
         require(path.is_file(), f"missing {path.name}")
 
     with open_ui() as key:
-        key("1", "概況")
+        key("1", "Overview")
         require(
             not enabled() and not metadata.exists() and not requested.exists() and not staged.exists(),
             "automatic update default",
@@ -205,7 +205,7 @@ def auto_download(home, folder, package, open_ui, run):
         require(
             metadata.exists() and requested.exists() and staged.read_bytes() == package, "bad staged file"
         )
-        key("?", "キー操作")
+        key("?", "Keyboard shortcuts")
     print("PASS automatic update default off, enabled in TUI, matching ZIP staged")
     metadata.unlink()
     requested.unlink()
@@ -215,12 +215,12 @@ def auto_download(home, folder, package, open_ui, run):
     require(not metadata.exists() and not requested.exists(), "noninteractive update check")
     with open_ui() as key:
         wait_for(metadata)
-        key("1", "概況")
+        key("1", "Overview")
         toggle(key)
     require(not enabled() and not requested.exists(), "repeated download or setting not disabled")
     metadata.unlink()
     with open_ui() as key:
-        key("1", "概況")
+        key("1", "Overview")
     require(not metadata.exists() and not requested.exists(), "unexpected request when disabled")
     print("PASS explicit opt-out, no duplicate download, noninteractive paths offline")
 
@@ -242,7 +242,7 @@ def check_ui(app, tools, bridge=False):
                 ui.send(seq)
                 ui.expect(text)
 
-            ui.expect("今月")
+            ui.expect("Month")
             yield key
             ui.quit()
 

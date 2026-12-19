@@ -59,7 +59,7 @@ pub struct App {
     pub watching: bool,
     pub update: Option<String>,
     pub area: Rect,
-    focused: bool,
+    pub(super) focused: bool,
     last_action: Instant,
     previous: Page,
     config_only: bool,
@@ -122,7 +122,7 @@ impl App {
             return Effect::Quit;
         }
         self.visit(self.previous);
-        self.notice = Some("保存しました".into());
+        self.notice = Some("Saved".into());
         self.data = None;
         Effect::Query
     }
@@ -338,7 +338,7 @@ impl App {
     }
     pub fn filter_name(&self) -> String {
         let provider = match self.selection.provider {
-            None => "すべて",
+            None => "All",
             Some(Provider::Codex) => "Codex",
             Some(Provider::ClaudeCode) => "Claude Code",
         };
@@ -349,9 +349,9 @@ impl App {
     }
     pub fn scope(&self) -> &'static str {
         match self.selection.period {
-            Period::Week => "今週",
-            Period::Today => "今日",
-            Period::Month => "今月",
+            Period::Week => "Week",
+            Period::Today => "Today",
+            Period::Month => "Month",
         }
     }
 }

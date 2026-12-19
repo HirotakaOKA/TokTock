@@ -183,7 +183,7 @@ def publish(run_id):
         for name, data in contents.items():
             (Path(directory) / name).write_bytes(data)
         notes = (
-            f"Windows x64。ZIP を書き込み可能なフォルダーに展開し、toktock.exe を起動してください。\n\n"
+            "Windows x64. Extract the ZIP to a writable folder and run `toktock.exe`.\n\n"
             f"GitHub Actions run {run_id} (attempt {attempt})  \nCommit {commit}  \nSHA-256 {sha(contents[ZIP])}"
         )
         gh(

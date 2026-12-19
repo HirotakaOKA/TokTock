@@ -87,6 +87,50 @@ fn scan_restarts_and_uses_env_defaults_then_is_consistent_with_the_reader() {
 }
 
 #[test]
+fn logo_animation_keeps_legacy_settings_compatible_by_default() {
+    let app = Portable::new();
+    let home = toktock::config::Home::at(app.dir.path().to_owned()).unwrap();
+    let path = home.config_path();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, "[ui]\nhover_expand = false\n").unwrap();
+    let legacy = home.read().unwrap();
+    assert!(legacy.ui.animate_logo);
+    let mut paused = legacy.clone();
+    paused.ui.animate_logo = false;
+    home.save(&paused, &legacy).unwrap();
+    assert_eq!(home.read().unwrap(), paused);
+    assert_eq!(
+        app.json(&["doctor", "--json"])["database"],
+        "not_initialized"
+    );
+    home.save(&legacy, &paused).unwrap();
+    assert_eq!(home.read().unwrap(), legacy);
+    assert!(!fs::read_to_string(&path).unwrap().contains("animate_logo"));
+    fs::write(&path, "[ui]\nanimate_logo = true\n").unwrap();
+    assert!(home.read().unwrap().ui.animate_logo);
+    for invalid in ["animate_logo = 'false'", "animate_logos = false"] {
+        fs::write(&path, format!("[ui]\n{invalid}\n")).unwrap();
+        assert!(home.read().is_err());
+    }
+}
+
+#[test]
+fn help_and_diagnostics_are_in_english() {
+    let app = Portable::new();
+    for (args, phrase) in [
+        (vec!["--help"], "token usage"),
+        (vec!["update", "--help"], "stable release"),
+        (vec!["scan"], "Tokens"),
+        (vec!["doctor"], "Last scan"),
+    ] {
+        let out = app.cmd().args(args).output().unwrap();
+        assert!(out.status.success());
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert!(text.contains(phrase), "{text}");
+    }
+}
+
+#[test]
 fn config_errors_are_diagnostic_and_do_not_echo_values() {
     let app = Portable::new();
     let dir = app.dir.path().join("config");
@@ -154,7 +198,7 @@ fn no_arguments_and_tui_once_render_a_plain_one_shot_when_piped() {
         assert!(result.status.success());
         let text = String::from_utf8(result.stdout).unwrap();
         assert!(
-            ["TokTock", "今日", "今週", "今月"]
+            ["TokTock", "Today", "Week", "Month"]
                 .into_iter()
                 .all(|v| text.contains(v))
         );

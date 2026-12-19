@@ -40,8 +40,8 @@ async def compare_totals(client, app, summary, tz):
     periods = ["today", "week", "month"]
     expected = [summary[p]["total"] for p in periods]
     screen = app.wait(str(expected[0])).splitlines()
-    at = next(i for i, row in enumerate(screen) if re.search("今日.*今週.*今月", row))
-    inline = re.search(r"今日\s+(\d+)\s+今週\s+(\d+)\s+今月\s+(\d+)", screen[at])
+    at = next(i for i, row in enumerate(screen) if re.search("Today.*Week.*Month", row))
+    inline = re.search(r"Today\s+(\d+)\s+Week\s+(\d+)\s+Month\s+(\d+)", screen[at])
     values = inline.groups() if inline else re.findall(r"[0-9]+", screen[at + 1])
     shown = list(map(int, values))
     assert shown == expected, (shown, expected)
@@ -125,13 +125,13 @@ async def check(exe, root):
                 and sum(x["total"] for x in times["buckets"]) == one["week"]["total"]
             )
             assert (await client.call_tool("get_usage_by_model", {"limit": 101})).isError
-            app.key("1", "概況")
-            app.key("4\r\x15UTC\rs", "保存しました")
+            app.key("1", "Overview")
+            app.key("4\r\x15UTC\rs", "Saved")
             assert "UTC" in app.wait("UTC")
             fresh = cli("summary")
             assert abs(fresh["today"]["total"] - one["today"]["total"]) == 101
             await compare_totals(client, app, fresh, "UTC")
-            app.key("4\033[F\033[A s", "保存しました")
+            app.key("4\033[F\033[A s", "Saved")
             hidden = await ask(client, "get_usage_by_model")
             assert hidden["by_model"] == [] and "demo-" not in json.dumps(hidden)
             assert (await client.call_tool("get_usage_summary", {"model": "demo-fast"})).isError
@@ -154,7 +154,7 @@ async def check(exe, root):
             await client.initialize()
             assert (await ask(client, "get_collection_status"))["collection"]["events"] == 38
             await compare_totals(client, app, cli("summary"), "UTC")
-        app.key("?", "キー操作")
+        app.key("?", "Keyboard shortcuts")
         print(
             "PASS  all 5 tools, CLI totals, timezone reload, privacy, live append, reconnect, responsive TUI"
         )

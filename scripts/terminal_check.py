@@ -121,13 +121,24 @@ class Console:
             for y in range(self.screen.lines)
         ).strip()
 
+    def receive(self, timeout):
+        text = self.child.read_nonblocking(size=65536, timeout=timeout)
+        self.events.append([round(time.monotonic() - self.began, 4), "o", text])
+        self.stream.feed(text)
+
+    def observe(self, seconds):
+        end = time.monotonic() + seconds
+        while (remaining := end - time.monotonic()) > 0:
+            try:
+                self.receive(remaining)
+            except pexpect.TIMEOUT:
+                break
+
     def wait(self, want=None, timeout=3, stable=0.055):
         end = time.monotonic() + timeout
         while time.monotonic() < end:
             try:
-                text = self.child.read_nonblocking(size=65536, timeout=stable)
-                self.stream.feed(text)
-                self.events.append([round(time.monotonic() - self.began, 4), "o", text])
+                self.receive(stable)
             except pexpect.TIMEOUT:
                 if want is None or want in self.contents():
                     return self.contents()
@@ -137,7 +148,7 @@ class Console:
 
     def key(self, key, want=None):
         if self.recording:
-            time.sleep(0.75)
+            self.observe(0.75)
         self.child.send(key)
         return self.wait(want)
 
@@ -161,11 +172,11 @@ def exercise(exe, root, record):
     app = Console(exe, root, env, recording=record)
     start = app.wait("demo-large")
     print(start)
-    assert all(s in start for s in ("今日", "今週", "今月", "Other", "Enter"))
-    assert "概況" not in app.key("\033[<35;5;10M")
-    print(app.key("\033[<35;5;2M", "概況"))
-    app.key(" ", "固定中")
-    print(app.key("2", "日別"))
+    assert all(s in start for s in ("Today", "Week", "Month", "Other", "Enter"))
+    assert "Overview" not in app.key("\033[<35;5;10M")
+    print(app.key("\033[<35;5;2M", "Overview"))
+    app.key(" ", "Pinned")
+    print(app.key("2", "Daily"))
 
     def trend_bars():
         for row in app.screen.buffer.values():
@@ -176,31 +187,31 @@ def exercise(exe, root, record):
         raise AssertionError("seven daily bars not found")
 
     bars, colors = trend_bars()
-    app.key("\033[A", "日別")
+    app.key("\033[A", "Daily")
     previous, selection = trend_bars()
     assert bars == previous and colors != selection
-    app.key("\033[B", "日別")
+    app.key("\033[B", "Daily")
     assert trend_bars() == (bars, colors)
-    app.key("[", "時間別")
-    app.key("]", "7日間")
-    app.key("3", "今週のモデル")
-    app.key("b", "今週の提供元")
-    app.key("b", "今週の親子別")
-    app.key("b", "今週のプロジェクト")
-    app.key("b", "今週のモデル")
+    app.key("[", "Hourly")
+    app.key("]", "7 days")
+    app.key("3", "Week by model")
+    app.key("b", "Week by provider")
+    app.key("b", "Week by agent")
+    app.key("b", "Week by project")
+    app.key("b", "Week by model")
     app.key("p", "Codex")
-    app.key("0", "すべて")
-    app.key("d", "収集状態")
-    app.key("?", "キー操作")
-    app.key("4", "タイムゾーン")
-    app.key("\033", "キー操作")
-    app.key("\033", "Enter 詳細")
+    app.key("0", "All")
+    app.key("d", "Collection status")
+    app.key("?", "Keyboard shortcuts")
+    app.key("4", "Time zone")
+    app.key("\033", "Keyboard shortcuts")
+    app.key("\033", "Enter Details")
     app.close()
     print("PASS  default start, hover, pin, history, group, filters, diagnostics, help, settings")
 
     app = Console(exe, root, env, args=["config"])
-    app.wait("タイムゾーン")
-    app.key("\r\x15Oops\r", "不明なタイムゾーン")
+    app.wait("Time zone")
+    app.key("\r\x15Oops\r", "Unknown time zone")
     app.key("\x15UTC\r", "UTC")
     app.key("\t" * 8 + "\r\x151\r")
     app.child.send("s")
@@ -212,40 +223,40 @@ def exercise(exe, root, record):
     app = Console(exe, root, env)
     app.wait("demo-large")
     app.key("\033[<35;3;2M", "UTC")
-    app.wait("Enter 詳細", timeout=2)
-    app.key(" ", "固定中")
+    app.wait("Enter Details", timeout=2)
+    app.key(" ", "Pinned")
     time.sleep(1.3)
-    assert "固定中" in app.wait()
-    app.key("\033", "Enter 詳細")
-    app.key("4\r", "Enter 確定")
+    assert "Pinned" in app.wait()
+    app.key("\033", "Enter Details")
+    app.key("4\r", "Enter Apply")
     time.sleep(1.3)
-    assert "タイムゾーン" in app.wait()
+    assert "Time zone" in app.wait()
     app.key("\033")
-    app.key("\033", "Enter 詳細")
-    app.key("\r", "概況")
+    app.key("\033", "Enter Details")
+    app.key("\r", "Overview")
     app.child.send("\033[O")
     time.sleep(1.3)
-    assert "概況" in app.wait(), "lost detail while switching window focus"
-    app.key("\033[I", "概況")
-    app.wait("Enter 詳細", timeout=2)
+    assert "Overview" in app.wait(), "lost detail while switching window focus"
+    app.key("\033[I", "Overview")
+    app.wait("Enter Details", timeout=2)
     app.resize(30, 8)
-    narrow = app.wait("今日")
+    narrow = app.wait("Today")
     print(narrow)
-    assert all(s in narrow for s in ("今日", "今週", "今月", "%"))
+    assert all(s in narrow for s in ("Today", "Week", "Month", "%"))
     app.resize(84, 24)
     app.wait("demo-large")
     app.key("c", "YYYY-MM-DD")
     app.key("2024-02-28..2024-03-01\r", "2024/02/28")
-    app.key("\033", "Enter 詳細")
-    app.key("4" + "\t" * 7 + "\r" + "s", "保存しました")
+    app.key("\033", "Enter Details")
+    app.key("4" + "\t" * 7 + "\r" + "s", "Saved")
     app.close()
     cfg = tomllib.loads((root / "config/config.toml").read_text(encoding="utf-8"))
     assert not cfg["ui"]["hover_expand"]
 
     app = Console(exe, root, dict(env, TERM="dumb", NO_COLOR="1"), args=["tui"])
     assert "+ TokTock " in app.wait("demo-large")
-    assert "概況" not in app.key("\033[<35;3;2M")
-    app.key("\r", "概況")
+    assert "Overview" not in app.key("\033[<35;3;2M")
+    app.key("\r", "Overview")
     app.key("r")
     app.key("R")
     app.close()
@@ -289,7 +300,7 @@ def resize_sweep(exe, root, theme):
             app.resize(width, height)
             screen = app.wait()
             if (width >= 24 and height >= 6) or (width >= 47 and height >= 5):
-                assert all(t in screen for t in ("今日", "今週", "今月", "%", *totals)), (
+                assert all(t in screen for t in ("Today", "Week", "Month", "%", *totals)), (
                     width,
                     height,
                     screen,

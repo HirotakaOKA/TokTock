@@ -20,10 +20,9 @@ use rmcp::{
 use serde_json::{Value, json};
 
 const MAX_RESULT_BYTES: usize = 512 * 1024;
-const INVALID: &str = "引数の名前・型・値を確認してください。";
-const RANGE: &str =
-    "from と to を時差付き RFC 3339 で指定してください。開始は終了より前、期間は3660日以内です。";
-const READ: &str = "使用量を読み取れません。toktock doctor で収集状態を確認してください。";
+const INVALID: &str = "Check the argument names, types and values.";
+const RANGE: &str = "Use RFC 3339 timestamps with UTC offsets for from and to. The start must precede the end by at most 3660 days.";
+const READ: &str = "Cannot read usage. Run toktock doctor to check log collection.";
 type Answer<T> = Result<T, &'static str>;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -39,7 +38,7 @@ const TOOLS: [(&str, Kind, &str); 5] = [
     (
         "get_usage_summary",
         Kind::Summary,
-        "Get token totals and model and provider shares. Calendar weeks start on Monday.",
+        "Get token totals and usage shares by model and provider. Weeks start on Monday.",
     ),
     (
         "get_usage_timeseries",
@@ -192,7 +191,9 @@ impl ServerHandler for Server {
             Err(message) => error(message),
         };
         if !serde_json::to_vec(&result).is_ok_and(|b| b.len() <= MAX_RESULT_BYTES) {
-            return Ok(error("応答が大きすぎます。期間や件数を減らしてください。").into());
+            return Ok(
+                error("Response too large. Choose a shorter period or a lower limit.").into(),
+            );
         }
         Ok(result.into())
     }
@@ -208,10 +209,10 @@ pub fn serve(home: Home) -> anyhow::Result<()> {
         let service = Server(home)
             .serve(transport)
             .await
-            .map_err(|_| anyhow::anyhow!("MCP の接続を開始できません。"))?;
+            .map_err(|_| anyhow::anyhow!("Cannot start the MCP connection."))?;
         match service.waiting().await {
             Ok(QuitReason::Closed | QuitReason::Cancelled) => Ok(()),
-            _ => anyhow::bail!("MCP の接続が中断されました。"),
+            _ => anyhow::bail!("The MCP connection was interrupted."),
         }
     })
 }
@@ -280,7 +281,7 @@ fn parse(kind: Kind, mut args: JsonObject, cfg: &Config, now: Timestamp) -> Answ
             }
             let model = text(&mut args, "model")?;
             if cfg.mcp.hide_models && model.is_some() {
-                return Err("モデルを非表示にしているため、モデル名で絞り込めません。");
+                return Err("Cannot filter by model while model names are hidden.");
             }
             if model.as_ref().is_some_and(|m| !valid_model(m)) {
                 return Err(INVALID);
@@ -330,13 +331,11 @@ fn parse(kind: Kind, mut args: JsonObject, cfg: &Config, now: Timestamp) -> Answ
 }
 
 fn execute(home: &Home, kind: Kind, args: JsonObject, now: Timestamp) -> Answer<Value> {
-    let cfg = home
-        .read()
-        .map_err(|_| "TokTock の設定を確認してください。")?;
+    let cfg = home.read().map_err(|_| "Check the TokTock settings.")?;
     let (query, tz) = parse(kind, args, &cfg, now)?;
     let path = home.database(&cfg).map_err(|_| READ)?;
-    let mut reader = db::reader(&path)
-        .map_err(|_| "DB を開けません。初回は toktock scan を実行してください。")?;
+    let mut reader =
+        db::reader(&path).map_err(|_| "Cannot open the database. Run toktock scan first.")?;
     let tx = reader.transaction().map_err(|_| READ)?;
     let status = scan::status(&tx).map_err(|_| READ)?;
     let mut result = json!({
@@ -360,7 +359,7 @@ fn execute(home: &Home, kind: Kind, args: JsonObject, now: Timestamp) -> Answer<
                 .map_err(|_| READ)?
                 .into_iter()
                 .next()
-                .ok_or("該当するセッションがありません。")?;
+                .ok_or("No matching session found.")?;
             if provider(&session.provider).is_err()
                 || !matches!(session.agent.as_str(), "root" | "child" | "unknown")
                 || session.parent_key.as_deref().is_some_and(|v| !valid_key(v))
@@ -377,7 +376,7 @@ fn execute(home: &Home, kind: Kind, args: JsonObject, now: Timestamp) -> Answer<
         }
         Query::Series(window, filter, granularity) => {
             let buckets = aggregate::timeseries(&tx, window, &tz, &filter, granularity).map_err(
-                |_| "推移を取得できません。期間を1500区間以内にして、収集状態を確認してください。",
+                |_| "Cannot load the time series. Use at most 1500 buckets and check log collection.",
             )?;
             result["period_start_utc"] = json!(window.start);
             result["period_end_utc"] = json!(window.end);

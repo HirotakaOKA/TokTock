@@ -602,7 +602,7 @@ pub fn rebuild(home: &Home, cfg: &Config) -> Result<Status> {
     let report = collect_into(&path, cfg, true)?;
     ensure!(
         report.stats.errors() == 0 && report.files > 0 && report.events > 0,
-        "再構築に必要な記録がないか、読み込みに失敗しました。以前の DB を維持します。"
+        "No usable records or a read error. TokTock kept the previous database."
     );
     db::integrity(&db::reader(&path)?)?;
     let mut changed = cfg.clone();

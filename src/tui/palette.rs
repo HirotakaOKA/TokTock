@@ -1,5 +1,13 @@
 use crate::config::Ui;
 use ratatui::style::{Color, Modifier, Style};
+use std::{f32::consts::TAU, time::Duration};
+
+#[derive(Clone, Copy)]
+struct Wave {
+    light: bool,
+    phase: f32,
+    glow: f32,
+}
 
 #[derive(Clone, Copy)]
 pub struct Palette {
@@ -13,10 +21,11 @@ pub struct Palette {
     pub selected: Style,
     pub key: Style,
     pub logo: [Style; 4],
-    pub shadow: Option<Style>,
+    shadow: Option<Style>,
     pub periods: [Style; 3],
     pub series: [Style; 4],
     pub ascii: bool,
+    wave: Option<Wave>,
 }
 
 impl Palette {
@@ -49,6 +58,7 @@ impl Palette {
                 periods: [accent; 3],
                 series: [accent; 4],
                 ascii,
+                wave: None,
             };
         }
         use Color::*;
@@ -152,6 +162,59 @@ impl Palette {
             periods: [lime, blue, violet].map(|color| base.fg(color).bg(panel)),
             series: [blue, violet, lime, cyan].map(|color| base.fg(color)),
             ascii,
+            wave: (!ascii && matches!(depth, "truecolor" | "256")).then_some(Wave {
+                light,
+                phase: 0.0,
+                glow: 0.0,
+            }),
         }
+    }
+
+    pub fn can_animate(&self) -> bool {
+        self.wave.is_some()
+    }
+
+    pub fn animate(&mut self, elapsed: Duration) {
+        if let Some(wave) = &mut self.wave {
+            wave.phase = (elapsed.as_secs_f64() % 8.0) as f32 * TAU / 8.0;
+            wave.glow = (2.0 * wave.phase).sin();
+        }
+    }
+
+    pub fn logo_shadow(&self) -> Option<Style> {
+        let shadow = self.shadow?;
+        let (Some(wave), Some(Color::Rgb(r, g, b))) = (self.wave, shadow.fg) else {
+            return Some(shadow);
+        };
+        let [r, g, b] = [r, g, b].map(|v| (v as f32 + 10.0 * wave.glow).round() as u8);
+        Some(shadow.fg(Color::Rgb(r, g, b)))
+    }
+
+    pub fn logo_at(&self, row: usize, column: f32) -> Style {
+        let style = self.logo[row.min(self.logo.len() - 1)];
+        let Some(wave) = self.wave else {
+            return style;
+        };
+        let hue = (column * 0.75 * TAU - wave.phase).cos();
+        let shade = 1.0 - row as f32 + wave.glow;
+        if let Some(Color::Indexed(_)) = style.fg {
+            let ramp = if wave.light {
+                [55, 61, 25, 24, 23]
+            } else {
+                [141, 105, 111, 117, 123]
+            };
+            let step = (2.0 - 2.0 * hue + 0.12 * shade).round().clamp(0.0, 4.0) as usize;
+            return style.fg(Color::Indexed(ramp[step]));
+        }
+        let [violet, blue, cyan] = if wave.light {
+            [[93., 53., 184.], [34., 74., 176.], [6., 95., 120.]]
+        } else {
+            [[193., 145., 255.], [119., 165., 255.], [91., 225., 253.]]
+        };
+        let end = if hue > 0.0 { violet } else { cyan };
+        let [r, g, b] = std::array::from_fn(|i| {
+            (blue[i] + (end[i] - blue[i]) * hue.abs() + 7.0 * shade).round() as u8
+        });
+        style.fg(Color::Rgb(r, g, b))
     }
 }

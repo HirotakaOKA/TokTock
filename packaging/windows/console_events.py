@@ -136,17 +136,17 @@ def console_helper(app, mode="--bridge"):
 def exercise(app):
     with ExitStack() as stack:
         ui = Interactive(console_helper(app, "--driver"), stack)
-        ui.expect("今月")
+        ui.expect("Month")
         try:
             send(app.cwd, "outside")
-            stays_hidden(ui, "[1概況]", 1)
+            stays_hidden(ui, "[1Overview]", 1)
             send(app.cwd, "inside")
-            ui.expect("[1概況]")
+            ui.expect("[1Overview]")
             print("PASS  Windows movement outside and inside the widget")
             send(app.cwd, "blur")
-            stays_hidden(ui, "Enter詳細", 9)
+            stays_hidden(ui, "Enter Details", 9)
             send(app.cwd, "focus")
-            ui.expect("Enter詳細", 12)
+            ui.expect("Enter Details", 12)
             print("PASS  Windows focus loss, return and idle collapse")
         finally:
             ui.quit()

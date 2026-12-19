@@ -18,7 +18,7 @@ pub const ASSET: &str = "TokTock-Windows-x64.zip";
 const REPO: &str = "HirotakaOKA/TokTock";
 const MAX_JSON: u64 = 2 * 1024 * 1024;
 const MAX_ZIP: u64 = 32 * 1024 * 1024;
-const INVALID: &str = "GitHub のリリース情報を確認できません。更新を中止しました。";
+const INVALID: &str = "Cannot verify GitHub release metadata. Update canceled.";
 
 #[derive(Debug, Clone)]
 pub struct Release {
@@ -105,7 +105,7 @@ fn latest_with(run: impl FnOnce(Request, u64) -> Result<Vec<u8>>) -> Result<Rele
         .as_deref()
         .and_then(|v| v.strip_prefix("sha256:"))
         .filter(|v| valid_digest(v))
-        .ok_or_else(|| anyhow!("GitHub の配布ファイルに有効な SHA-256 がありません。"))?;
+        .ok_or_else(|| anyhow!("GitHub did not provide a valid SHA-256 for the release file."))?;
     Ok(Release {
         version,
         asset_id: asset.id.get(),
@@ -136,7 +136,7 @@ fn download_with(
     let bytes = run(Request::Asset(release.asset_id), release.size)?;
     ensure!(
         bytes.len() as u64 == release.size && sha256(&bytes) == release.sha256,
-        "配布ファイルのサイズまたは SHA-256 が一致しません。更新を中止しました。"
+        "File size or SHA-256 mismatch. Update canceled."
     );
     Ok(bytes)
 }
@@ -202,11 +202,9 @@ pub fn download(release: &Release) -> Result<Vec<u8>> {
 }
 
 const GH_EXE: &str = if cfg!(windows) { "gh.exe" } else { "gh" };
-const MISSING: &str =
-    "GitHub CLI を起動できません。gh のインストール先と PATH を確認してください。";
-const FAILED: &str =
-    "GitHub から取得できません。gh のログイン状態とリポジトリの閲覧権限を確認してください。";
-const TIMEOUT: &str = "GitHub からの取得がタイムアウトしました。";
+const MISSING: &str = "Cannot start GitHub CLI. Check that gh is installed and on PATH.";
+const FAILED: &str = "GitHub request failed. Check your gh login and repository access.";
+const TIMEOUT: &str = "The GitHub request timed out.";
 
 fn resolve_gh(path: &OsStr, cwd: &Path) -> Option<PathBuf> {
     let cwd = cwd.canonicalize().ok()?;
@@ -283,7 +281,7 @@ fn bounded_output(mut cmd: Command, limit: u64, timeout: Duration) -> Result<Vec
         };
         ensure!(
             bytes.len() as u64 <= limit,
-            "GitHub の応答がサイズの上限を超えています。"
+            "The GitHub response exceeds the size limit."
         );
         loop {
             ensure!(Instant::now() < deadline, TIMEOUT);

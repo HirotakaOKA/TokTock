@@ -1,52 +1,91 @@
-# 起動、収集、待機時の負荷
+# Startup, collection, and idle resource use
 
-2026年12月19日（UTC）に Codex Cloud で計測した。Windows 用の実行ファイルは Wine 10 で検査した。**実際の Windows 11 での速度は未確認。** 既存 DB の起動は2秒、キー操作は100ミリ秒以内を目安とした。100セッションを監視している間の目標は RSS 50 MiB 以下、CPU 平均1%未満だ。
+## Version 0.1.2 with animation enabled
 
-## 0.1.1 の結果
+We measured the compact TT logo in a truecolor terminal on 2026-12-19 UTC. The Linux host in Codex Cloud ran kernel 6.18.64 with five logical CPUs and a four-core quota. Other build and verification jobs used the same host. The Windows x64 GNU build ran under Wine 10. These results describe this particular test environment.
 
-画面を変更した `ba27875` の実行ファイルを使用した。Linux 6.18.64、Intel Xeon Platinum 8573C、論理 CPU 5個、利用上限は4コア相当。共有環境で Linux と Wine の測定時間が重なり、待機中に別の回帰試験も実行した。旧版と条件が異なるため、測定値の差から高速化の有無は判断できない。
+The database held 100 synthetic sessions, 1,000 responses and 100,000 tokens. The tests launched TokTock 11 times and sent `1`, `2`, `d` and `?` after each launch. They measured elapsed time until the requested screen's text arrived. These times exclude the terminal's font rendering. The Wine startup figure includes a console helper. The CPU and memory figures cover only the TokTock process.
 
-- Linux x64 版の SHA-256 は `b8149fdd7c08efd6eca8e816692ccfde73ab0727256476437d3a3cc6415ec8fe`。
-- Windows x64 GNU 版の SHA-256 は `fa0809937c15d8b97818933c7f446f7bef779dbc285974e930b086d1562fbae2`。
+| Measurement | Linux x64 | Windows x64 under Wine 10 |
+|---|---:|---:|
+| Median startup, range in ms | 36.44, 22.17 to 38.47 | 496.88, 442.35 to 651.87 |
+| Median screen change, range in ms | 0.78, 0.51 to 3.98 | 8.33, 2.76 to 268.90 |
+| Over 100 ms | 0 of 44 | 1 of 44 |
+| CPU during 120 seconds idle, one core | 0.350% | 0.267% |
+| First and highest samples in KiB | 8,620 and 8,692 RSS | 23,576 and 24,016 working set |
 
-### 起動と画面の切り替え
+The first `1` key press under Wine took 268.90 ms. The other 43 key presses took at most 17.31 ms. This run did not establish the cause. Both processes stayed below the 1% CPU and 50 MiB memory targets. The idle test ran once per platform with ten-second samples, the normal scan interval and no new events. The Linux result included eight scan timestamps. The Wine test verified that scans continued and checked a single new event after the idle interval.
 
-合成ログ100セッション、1,000応答、計10万トークンを取り込んだ後、11回起動した。各回 `1`、`2`、`d`、`?` を順に押した。Linux は84列×24行の疑似端末で最初のモデル名と描画後のカーソル制御を検出した。Wine は92列×26行の疑似コンソールで、Windows 版 Python の補助プロセス起動からモデル名が届くまでを測った。キー操作も、それぞれの画面の文字が端末に届くまでを測った。ディスプレイやフォントの描画時間は含まない。
+### Output while idle
 
-|環境と区間|回数|最小|中央値|最大|
+We also observed one Linux process in an 84-column, 24-row terminal. To isolate the animation, we raised the scan interval to 3,600 seconds and sampled five successive nine-second windows before the ordinary one-minute refresh. The TT logo produced 64,499 bytes and the pinned TOKTOCK logo produced 487,428 bytes. Each used about 0.03 seconds of process CPU in its window. The unfocused view, **Trend**, and the disabled logo each produced zero bytes. Each used at most 0.01 seconds of CPU, near the counter resolution. Status updates can still occur during longer pauses. The counts include terminal control sequences.
+
+In a separate Linux first-import check, we opened **Help** and **Settings**, then quit after 13 of 1,000 files. Restart skipped the completed files and finished with 10,000 responses and 1,000,000 tokens.
+
+### Reproduce the measurements
+
+Use the release build and the [test setup](ACCEPTANCE.md). The Windows script sets `COLORTERM=truecolor` for the measured process. Omit `--console-bridge` on Windows.
+
+```sh
+python scripts/measure.py target/release/toktock interactive --repeats 11
+python scripts/measure.py target/release/toktock soak --seconds 120 --interval 10 --append 0
+python scripts/measure.py target/release/toktock busy --repeats 1
+python scripts/motion_check.py target/release/toktock
+python packaging/windows/performance.py --console-bridge --repeats 11 --seconds 120 --interval 10
+```
+
+| Tested release executable | SHA-256 |
+|---|---|
+| Linux x64 | `8f5a5970afdc32ad91d7b149cc68fe050a241721e034b3ede3e9a2d06961f556` |
+| Windows x64 GNU | `abb24eac82e1b1ea430f712f792475633f6d66e498019cf18580d299defacf2d` |
+
+## Historical results for 0.1.1
+
+We tested the executables built from the interface change at `ba27875`. The host ran Linux 6.18.64 on an Intel Xeon Platinum 8573C. It exposed five logical CPUs with a quota equivalent to four cores. The Linux and Wine measurements overlapped on a shared host. Other regression tests ran during the idle measurements. Conditions differed between releases, so these results cannot establish a speed improvement.
+
+| 0.1.1 executable | SHA-256 |
+|---|---|
+| Linux x64 | `b8149fdd7c08efd6eca8e816692ccfde73ab0727256476437d3a3cc6415ec8fe` |
+| Windows x64 GNU | `fa0809937c15d8b97818933c7f446f7bef779dbc285974e930b086d1562fbae2` |
+
+### Startup and screen changes
+
+We imported 100 synthetic sessions with 1,000 responses and 100,000 tokens. We launched the program 11 times and pressed `1`, `2`, `d`, and `?` in order on each run. Linux used an 84 × 24 pseudoterminal. The test detected the first model name and the cursor control sequence after the draw. Wine used a 92 × 26 pseudoconsole. Its startup timer ran from the launch of a Windows Python helper until the model name arrived. For key presses, both timers stopped when the terminal received text specific to the new screen. The timings exclude font and display rendering.
+
+| Environment and action | Samples | Minimum | Median | Maximum |
 |---|---:|---:|---:|---:|
-|Linux で起動|11|36.33 ms|36.96 ms|159.51 ms|
-|Linux でキー入力|44|0.65 ms|0.83 ms|4.56 ms|
-|Wine で起動|11|479.76 ms|536.08 ms|654.36 ms|
-|Wine でキー入力|44|2.76 ms|7.34 ms|232.23 ms|
+| Linux startup | 11 | 36.33 ms | 36.96 ms | 159.51 ms |
+| Linux key press | 44 | 0.65 ms | 0.83 ms | 4.56 ms |
+| Wine startup | 11 | 479.76 ms | 536.08 ms | 654.36 ms |
+| Wine key press | 44 | 2.76 ms | 7.34 ms | 232.23 ms |
 
-Wine で最初の起動直後に `1` を押したときだけ100ミリ秒を超えた。ほかの43回は最大40.03ミリ秒。同じ疑似コンソールで TokTock を起動せず、入力したキーをそのまま表示する試験を6回行った。こちらも初回のキーに199.97ミリ秒かかった。測定環境だけでも遅れが生じるため、Windows 実機での応答時間はこの値から判断できない。
+Only the first `1` after the first Wine launch exceeded 100 ms. The other 43 presses took at most 40.03 ms. We ran six key echo tests in the same pseudoconsole without TokTock. The first key took 199.97 ms there too. The environment introduced latency on its own, so these numbers cannot predict native Windows response times.
 
-### 10分間の待機
+### Ten minutes idle
 
-100セッションをコンパクト表示で監視した。追記せずに10秒間隔で測定。CPU はアプリ本体の処理時間を経過時間で割った1コア換算の値で、Wine の補助プロセスを含まない。
+We watched 100 sessions in compact view, sampled every 10 seconds, and appended nothing. CPU use is the app's CPU time divided by elapsed time, with one core equal to 100%. It excludes Wine helpers.
 
-|環境|CPU 平均|メモリの区分|開始時|最大|終了時|
+| Environment | Mean CPU | Memory metric | Start | Peak | End |
 |---|---:|---|---:|---:|---:|
-|Linux|0.140%|RSS|8,696 KiB|8,816 KiB|8,724 KiB|
-|Wine|0.027%|ワーキングセット|23,744 KiB|24,408 KiB|24,408 KiB|
+| Linux | 0.140% | RSS | 8,696 KiB | 8,816 KiB | 8,724 KiB |
+| Wine | 0.027% | Working set | 23,744 KiB | 24,408 KiB | 24,408 KiB |
 
-Linux で収集時刻の更新を40回確認した。Wine では待機後の収集時刻と10万トークンの合計を確認した。最後に1件追記すると、99ファイルは未変更で、合計は100,100トークンになった。
+On Linux, the collection timestamp advanced 40 times. Under Wine, we checked the timestamp and the 100,000-token total after the idle period. After one final append, 99 files remained unchanged and the total reached 100,100 tokens.
 
-### 初回取り込みと追記
+### Initial import and append
 
-Linux で各条件を5回ずつ測った。1,000ファイル、合計10,000応答で、各ファイルに含める集計対象外のデータ量を変えた。各回、新しい DB への取り込み、変更のない状態での再収集、1ファイルに348バイト追記した後の再収集の順に試した。
+On Linux, we ran each condition five times with 1,000 files and 10,000 responses. We varied the amount of data excluded from aggregation in each file. Each run imported into a fresh database, rescanned unchanged files, then rescanned after appending 348 bytes to one file.
 
-|合成ログの合計|初回の中央値（最小～最大）|変更なしの中央値|1件追記の中央値|
+| Synthetic log size | Initial median and range | Unchanged median | One append median |
 |---|---:|---:|---:|
-|19,901,700バイト|2.61秒（2.57～2.81秒）|31.73 ms|25.76 ms|
-|331,216,700バイト|3.24秒（3.09～3.51秒）|24.71 ms|24.50 ms|
+| 19,901,700 bytes | 2.61 s (2.57 to 2.81 s) | 31.73 ms | 25.76 ms |
+| 331,216,700 bytes | 3.24 s (3.09 to 3.51 s) | 24.71 ms | 24.50 ms |
 
-大きい方のデータで、初回の収集中にヘルプと設定を開いてから終了する試験も3回実施した。読み込み案内まで8.06～8.77ミリ秒、6回の画面切り替えは0.73～1.33ミリ秒。終了時点で取り込んだ13ファイルは再起動時に読み飛ばし、いずれも100万トークンが集計された。
+We also opened help and settings and quit during the first scan of the larger dataset. Across three Linux runs, the loading message arrived in 8.06 to 8.77 ms. The six screen changes took 0.73 to 1.33 ms. After restart, the collector skipped the 13 files already imported and reached 1,000,000 tokens each time.
 
-Wine でも1回、同じ量のデータで取り込みを中断し、再開した。案内まで604.62ミリ秒、最初の `?` が271.55ミリ秒、次の `4` が7.55ミリ秒。処理済み65ファイルを読み飛ばし、合計が100万トークンになった。
+One Wine run interrupted and resumed an import of the same size. The loading message arrived in 604.62 ms. The first `?` took 271.55 ms, and the next `4` took 7.55 ms. On restart, the collector skipped 65 processed files and reached 1,000,000 tokens.
 
-### 0.1.1 の測定コマンド
+### Measurement commands for 0.1.1
 
 ```sh
 python scripts/measure.py target/release/toktock interactive --repeats 11
@@ -55,115 +94,115 @@ python scripts/measure.py target/release/toktock busy --repeats 3
 python scripts/measure.py target/release/toktock soak --seconds 600 --interval 10 --append 0
 ```
 
-Wine では Windows 版 Python で `python packaging/windows/performance.py --console-bridge --repeats 11 --seconds 600 --interval 10` を実行した。実際の Windows では `--console-bridge` を外す。
+Under Wine, we used Windows Python to run `python packaging/windows/performance.py --console-bridge --repeats 11 --seconds 600 --interval 10`. On native Windows, omit `--console-bridge`.
 
-## 0.1.0 と開発中の版の測定記録
+## Historical results for 0.1.0 and development builds
 
-ここからは旧版の結果を記す。2時間以上の測定は旧版で実施した。0.1.1 での測定時間は上記のとおり。
+Only the earlier builds below ran for two hours or more. The 0.1.1 idle run lasted ten minutes.
 
-### 測定条件
+### Test conditions
 
-- Linux 6.18.64、Intel Xeon Platinum 8573C。プロセスに割り当てられた論理 CPU は5個、利用上限は4コア相当、メモリ上限は16 GiB。Cloud の共有環境で、専用機の測定ではない。
-- TokTock 0.1.0 のソース `d1eb365` を Rust 1.100.1 と `cargo build --release --locked` でビルドした。Linux 用実行ファイルの SHA-256 は `9bf05cc7c0cfa0914c22048a5577c5c2810ef9abd42213e574ed04bbd7757ec1`。測定に使った別の版は各項目に記した。Windows ZIP のハッシュは配布する `.sha256` ファイルで確認する。
-- `scripts/bench_data.py` で合成した Claude Code の履歴を使用。1ファイルに1セッション、10応答。各応答は通常入力57、キャッシュ読み取り23、書き込み10、出力10の計100トークン。変更のないファイルのほかに、1件を追記した場合も試した。
-- 通常の収集間隔は15秒。SQL の書き込みは SQLite 3.55.0 の WAL と `synchronous=FULL` を使用した。作成直後のデータを読み、OS のページキャッシュは消していない。記憶装置の種類や実機のウイルス対策ソフトの影響は分からない。
+- The shared cloud host ran Linux 6.18.64 on an Intel Xeon Platinum 8573C. The process had five logical CPUs, a quota equivalent to four cores, and a 16 GiB memory limit.
+- We built TokTock 0.1.0 at `d1eb365` with Rust 1.100.1 and `cargo build --release --locked`. The Linux executable had SHA-256 `9bf05cc7c0cfa0914c22048a5577c5c2810ef9abd42213e574ed04bbd7757ec1`. Individual tests identify other builds. The distributed `.sha256` file gives the Windows ZIP checksum.
+- The `scripts/bench_data.py` script generated Claude Code histories with one session and 10 responses per file. Each response totaled 100 tokens, with 57 ordinary input tokens, 23 cache reads, 10 writes, and 10 output tokens. We tested unchanged files and a single append.
+- The normal scan interval was 15 seconds. Writes used SQLite 3.55.0 with WAL and `synchronous=FULL`. We read newly generated data without clearing the OS page cache. The storage device type and the impact of antivirus software on a user's machine remain unknown.
 
-### 画面の反応
+### Interface latency
 
-100セッション、1,000応答、計10万トークンをあらかじめ収集した。84列×24行の疑似端末で、起動ごとに `1`、`2`、`d`、`?` の順に切り替えた。
+We preloaded 100 sessions with 1,000 responses and 100,000 tokens. On each launch in an 84 × 24 pseudoterminal, we pressed `1`, `2`, `d`, and `?` in order.
 
-|区間|回数|最小|中央値|最大|
+| Interval | Samples | Minimum | Median | Maximum |
 |---|---:|---:|---:|---:|
-|起動から最初の集計表示まで|11|35.962 ms|37.450 ms|75.871 ms|
-|キー入力から表示切り替えまで|44|0.496 ms|0.672 ms|3.413 ms|
+| Launch to first totals | 11 | 35.962 ms | 37.450 ms | 75.871 ms |
+| Key press to new screen | 44 | 0.496 ms | 0.672 ms | 3.413 ms |
 
-疑似端末の出力を計測した。起動時は子プロセスを生成する直前から、合計とモデル名が届き、その後に続くカーソルを隠す制御列を受信するまでを測った。キー操作は、キーを送る直前から次の画面固有の文字と同じ制御列が届くまでとした。ディスプレイへの描画時間は含まない。
+The startup timer began just before child process creation. It stopped when the pseudoterminal received the total, model name, and subsequent hide-cursor sequence. For screen changes, timing began just before sending the key and ended after the new screen's identifying text and the same sequence. Display rendering was outside the measurement.
 
-### 1,000ファイルの取り込み
+### Importing 1,000 files
 
-各条件を7回、入力サイズの順番を入れ替えて測った。1万応答を保ったまま、使用量を含まない行を増やしてファイルサイズの影響を比較した。各試行で新しい DB を作り、初回、変更なし、先頭ファイルへの1応答の追記を順に実行した。
+We alternated the order of the input sizes across seven runs per condition. To vary file size while holding the response count at 10,000, we added lines without usage. Each run created a new database, imported the files, rescanned them unchanged, then appended one response to the first file and rescanned.
 
-|入力サイズ|処理|経過時間の中央値|最小〜最大|CPU 時間の中央値|最大 RSS|
+| Input | Operation | Median elapsed | Range | Median CPU time | Peak RSS |
 |---|---|---:|---:|---:|---:|
-|18.98 MiB|初回|2,829.28 ms|2,716〜2,984 ms|2.322秒|12,568 KiB|
-|18.98 MiB|変更なし|30.06 ms|24.1〜47.7 ms|0.028秒|10,580 KiB|
-|18.98 MiB|1件追記|28.00 ms|23.1〜35.0 ms|0.025秒|10,940 KiB|
-|315.87 MiB|初回|3,252.00 ms|2,974〜3,418 ms|2.704秒|12,568 KiB|
-|315.87 MiB|変更なし|27.29 ms|21.5〜37.5 ms|0.025秒|10,692 KiB|
-|315.87 MiB|1件追記|25.86 ms|24.7〜28.4 ms|0.024秒|10,960 KiB|
+| 18.98 MiB | Initial | 2,829.28 ms | 2,716 to 2,984 ms | 2.322 s | 12,568 KiB |
+| 18.98 MiB | Unchanged | 30.06 ms | 24.1 to 47.7 ms | 0.028 s | 10,580 KiB |
+| 18.98 MiB | One append | 28.00 ms | 23.1 to 35.0 ms | 0.025 s | 10,940 KiB |
+| 315.87 MiB | Initial | 3,252.00 ms | 2,974 to 3,418 ms | 2.704 s | 12,568 KiB |
+| 315.87 MiB | Unchanged | 27.29 ms | 21.5 to 37.5 ms | 0.025 s | 10,692 KiB |
+| 315.87 MiB | One append | 25.86 ms | 24.7 to 28.4 ms | 0.024 s | 10,960 KiB |
 
-実行開始から終了までを計測した。CPU は子プロセスのユーザー時間とシステム時間の合計。RSS は実行中に約3ミリ秒間隔で `/proc/<PID>/status` の `VmHWM` を読み、観測した最大値を載せた。起動直後や終了直前のごく短い変化は見落とすことがある。
+Elapsed time covered the full process lifetime. CPU time combined the child process's user and system time. We sampled `VmHWM` in `/proc/<PID>/status` about every 3 ms and reported the highest observed value. Brief changes near startup or exit may escape sampling.
 
-入力が19,901,700バイトから331,216,700バイトに増えても、初回の最大 RSS はどちらも約12.3 MiB だった。応答数や1行の長さが増えた場合にも同じ値になるとは限らない。
+Peak RSS during import was about 12.3 MiB for both 19,901,700 and 331,216,700 bytes of input. More responses or longer individual lines could change that result.
 
-変更がなければ、新たに解析したのは0バイトだった。1件追記すると、999ファイルは未変更で、解析したのは348バイト。315.87 MiB の試験では、変更のあったファイルの既読部分331,160バイトも照合した。長い単一ファイルの末尾に追記する場合は、既読部分を読む時間もかかる。
+An unchanged scan parsed 0 new bytes. After one append, 999 files remained unchanged and the parser read 348 new bytes. For the 315.87 MiB case, the collector also checked 331,160 previously read bytes in the changed file. An append to one long file incurs the cost of checking its processed prefix.
 
-別の試行で `strace -fc` を使った。初回は `pwrite64` が157,011回でシステム呼び出し時間の50.42%を占め、`fsync` が1,170回だった。変更なしでは `fcntl` が37.08%、`statx` が22.39%だった。障害から復旧できるよう、応答と読み取り位置はファイルごとにまとめて確定している。表の時間は追跡を無効にした試行で測った。
+We ran `strace -fc` separately. During import, 157,011 calls to `pwrite64` accounted for 50.42% of system call time. There were 1,170 calls to `fsync`. During an unchanged scan, `fcntl` accounted for 37.08% and `statx` for 22.39%. To support recovery, TokTock commits responses and read offsets together per file. The timed runs in the table had tracing disabled.
 
-### 初回収集の途中で操作した場合
+### Interaction during the first scan
 
-315.87 MiB、1,000ファイルの初回収集中に、画面の切り替え、終了、再起動を試した。引数なしで起動し、「読込中」と表示され、10ファイル以上の処理が DB に反映された時点で `?`、`4`、`q` の順に押した。各環境で7回測定した。
+We switched screens, quit, and restarted during the initial import of 1,000 files totaling 315.87 MiB. We launched TokTock without arguments. Once the loading message appeared and the database held at least 10 processed files, we pressed `?`, `4`, and `q` in order. We ran seven trials per environment.
 
-|環境|「読込中」までの中央値|ヘルプの中央値|設定の中央値|2つのキーの最大|終了までに処理したファイル数|
+| Environment | Median to loading message | Median to help | Median to settings | Maximum for either key | Files processed before exit |
 |---|---:|---:|---:|---:|---:|
-|Linux|7.665 ms|1.184 ms|0.841 ms|3.172 ms|13〜17|
-|Windows x64 版を Wine 10 で実行|534.871 ms|16.280 ms|7.365 ms|381.502 ms|13〜56|
+| Linux | 7.665 ms | 1.184 ms | 0.841 ms | 3.172 ms | 13 to 17 |
+| Windows x64 under Wine 10 | 534.871 ms | 16.280 ms | 7.365 ms | 381.502 ms | 13 to 56 |
 
-起動直後の表示はプロセスを作成する前から、キーの反応は送信直前から、対応する文字列を受信するまでを測った。Wine の起動時間には入出力を接続する補助プロセスも含む。100ミリ秒を超えたのは Wine で初回にヘルプを開いたときだった。
+The timer started just before process creation or key delivery and stopped when the matching text arrived. Wine startup included the helper that connected input and output. Only the first opening of help under Wine exceeded 100 ms.
 
-再起動後はすべての試行で、前回処理済みのファイルだけを読み飛ばし、1万応答、100万トークンに達した。処理を中断した時点では、収集完了の時刻もまだ記録されていなかった。
+At interruption, no completed scan time had been recorded. On restart, every trial skipped exactly the previously processed files and reached 10,000 responses and 1,000,000 tokens.
 
-### Codex の長いセッションでの照合
+### Matching records in long Codex sessions
 
-使用量がすべて同じで、同一応答について旧形式の累積と、累積位置を持たない新形式が両方存在するケースを作った。各応答は1秒間隔で100トークン。実ログでの発生頻度は分からない。
+The synthetic input paired a legacy cumulative record with a new record lacking a cumulative position for each response. All responses had identical usage, 100 tokens at one-second intervals. The frequency of this pattern in user logs is unknown.
 
-修正前は同じ量の候補を毎回すべて調べていた。修正後は時刻の索引を使う。旧形式の時刻が分かるときは、同一時刻に記録された応答、前後5秒以内の応答、時刻不明の応答の順に探す。修正前の `854ea2e` と時差データやモデルの取得処理も更新した `d1eb365` は、実行順を毎回入れ替えて比較した。
+The earlier implementation checked every candidate with the same usage each time. The revised implementation uses a timestamp index. For a dated legacy record, it searches for exact time matches, then responses within 5 seconds on either side, then undated responses. We alternated the order of builds `854ea2e` and `d1eb365`. The latter also changed time zone data and model lookup.
 
-|開始時の応答数|各版の試行数|初回の中央値、修正前 → 修正後|1応答追記の中央値、修正前 → 修正後|修正後の追記の最小〜最大|
+| Starting responses | Runs per build | Initial median before and after | One append median before and after | Append range after |
 |---|---:|---:|---:|---:|
-|5,000|9|1,070.6 → 292.7 ms|871.0 → 78.1 ms|72.2〜123.4 ms|
-|10,000|5|3,673.8 → 704.5 ms|3,079.2 → 160.4 ms|145.7〜255.2 ms|
+| 5,000 | 9 | 1,070.6 to 292.7 ms | 871.0 to 78.1 ms | 72.2 to 123.4 ms |
+| 10,000 | 5 | 3,673.8 to 704.5 ms | 3,079.2 to 160.4 ms | 145.7 to 255.2 ms |
 
-各試行で総数と保留件数を検査した。たとえば5,000応答に1件追加したときは、両版とも500,100トークン、5,001応答、重複の疑いで保留した旧形式の記録が5,001件だった。ここで測ったのは `scan` の時間で、キーの反応時間とは別である。
+We checked totals and withheld counts on every run. After adding one response to 5,000, both builds reported 500,100 tokens, 5,001 responses, and 5,001 legacy records withheld as possible duplicates. These timings cover `scan`. Key latency has a separate test.
 
-### 待機時の CPU とメモリ
+### Idle CPU and memory on Linux
 
-100セッションで最初の画面が出てから、15秒ごとにプロセスの RSS を取得し、別の `doctor --json` で応答数、トークン数と最終成功時刻を検査した。CPU 使用率はアプリの CPU 時間の増分を経過時間で割り、1コアを100%として表示する。検査用の別プロセスと端末アプリは含めない。
+After the first screen appeared with 100 sessions, we sampled process RSS every 15 seconds. A separate `doctor --json` process checked the response count, token count, and last successful scan time. CPU use is the change in app CPU time divided by elapsed time. One full core equals 100%. The measurement excludes the terminal and the separate verification process.
 
-異なる版を並行して測った。試行ごとに起動フォルダー、設定、ログと DB を分けている。同時に別の試験やビルドも動いていた。
+Runs for different versions overlapped. Each used separate launch directories, settings, logs, and databases. Other tests and builds ran concurrently.
 
-|ソース|試行|平均 CPU|開始時 RSS|最大 RSS|終了時 RSS|最終応答数|
+| Source | Trial | Mean CPU | Initial RSS | Peak RSS | Final RSS | Final responses |
 |---|---|---:|---:|---:|---:|---:|
-|`d1eb365`|2時間、追記なし|0.089%|8,952 KiB|9,192 KiB|9,088 KiB|1,000|
-|`d1eb365`|2時間、1分ごとに追記|0.087%|8,964 KiB|9,876 KiB|9,336 KiB|1,119|
-|`8a8287c`|3時間、5分ごとに追記|0.115%|10,332 KiB|11,000 KiB|10,636 KiB|1,035|
+| `d1eb365` | 2 hours, no appends | 0.089% | 8,952 KiB | 9,192 KiB | 9,088 KiB | 1,000 |
+| `d1eb365` | 2 hours, append every minute | 0.087% | 8,964 KiB | 9,876 KiB | 9,336 KiB | 1,119 |
+| `8a8287c` | 3 hours, append every 5 minutes | 0.115% | 10,332 KiB | 11,000 KiB | 10,636 KiB | 1,035 |
 
-2時間の試験は、追記なしと追記ありでそれぞれ480回観測した。追記なしは10万トークンを維持し、追記ありは119回の追記後に111,900トークンに達した。最後の収集成功からの経過時間は最長でそれぞれ15.029秒と15.033秒だった。どちらもスレッドは4本、開いているファイル記述子は9〜12個。各回で応答数とトークン数が期待値と一致した。CPU 使用率の差は0.002ポイントで、各条件1回の測定からは追記による差を判断できない。
+Each two-hour run yielded 480 observations. Without appends, the total stayed at 100,000 tokens. With 119 appends, the total reached 111,900. The maximum ages of the last successful scan were 15.029 and 15.033 seconds, respectively. Both runs used four threads and 9 to 12 open file descriptors. Every observation matched the expected response and token counts. One run per condition cannot establish whether appends caused the 0.002 percentage point difference in CPU use.
 
-3時間の試験で35回追記し、計103,500トークンを確認した。720回の観測で最後の収集成功からの経過時間は最長15.005秒、スレッドは4本、開いているファイル記述子は9〜12個だった。
+The three-hour run added 35 responses and reached 103,500 tokens. Across 720 observations, the last successful scan was at most 15.005 seconds old. The process used four threads and 9 to 12 open file descriptors.
 
-### Windows 用実行ファイルの比較試験
+### Windows executable under Wine
 
-`d1eb365` からビルドした Windows x64 版を ZIP から展開し、Wine 10 の疑似コンソール（92列×26行）で動かした。実行ファイルの SHA-256 は `18d287730be2ac2d959a0b2de47326da6d789f3d9ed168c915ff63da97dd8e4f`。合成した100セッション、計1,000応答の収集後に起動した。
+We extracted the Windows x64 executable built from `d1eb365` and ran it in a 92 × 26 Wine 10 pseudoconsole. Its SHA-256 was `18d287730be2ac2d959a0b2de47326da6d789f3d9ed168c915ff63da97dd8e4f`. We preloaded 100 synthetic sessions with 1,000 responses.
 
-|区間|回数|最小|中央値|最大|
+| Interval | Samples | Minimum | Median | Maximum |
 |---|---:|---:|---:|---:|
-|補助プロセスの起動からモデル名の表示まで|11|457.17 ms|607.30 ms|677.41 ms|
-|キー入力から表示の切り替えを示す文字列まで|44|0.57 ms|7.34 ms|234.95 ms|
+| Helper launch to model name | 11 | 457.17 ms | 607.30 ms | 677.41 ms |
+| Key press to text identifying the new screen | 44 | 0.57 ms | 7.34 ms | 234.95 ms |
 
-Wine では Windows 版 Python 3.14.11 の補助プロセスが端末と入出力を接続するため、起動時間にはその分も含む。キー操作のうち、最初の起動後に `1` を押したときだけ100ミリ秒を超えた。残り43回の最大は25.83ミリ秒だった。
+The startup timer included the Windows Python 3.14.11 helper that connected terminal input and output. Only the first `1` after the first launch took more than 100 ms. The remaining 43 key presses took at most 25.83 ms.
 
-最後の試行では小型表示に戻して2時間待機した。アプリ本体の CPU 使用率は1コア換算で平均0.008%。開始時と以後15秒ごとに計481回測ったワーキングセットは、開始時23,768 KiB、最大24,088 KiB、終了時18,300 KiB だった。待機の前後で収集時刻は更新され、1,000応答、10万トークンを維持した。最後に1件追記して `scan` を実行すると、99ファイルは未変更のまま、合計は100,100トークンになった。
+On the last run, we returned to compact view and waited two hours. The app averaged 0.008% of one CPU core. We sampled the working set at startup and every 15 seconds for 481 observations. It began at 23,768 KiB, peaked at 24,088 KiB, and ended at 18,300 KiB. The scan timestamp advanced while totals held at 1,000 responses and 100,000 tokens. After one final append and `scan`, 99 files remained unchanged and the total reached 100,100 tokens.
 
-#### 最初のキーの遅れ
+#### Delay on the first key press
 
-Wine 10 の疑似コンソールで、最初のキーだけ反応に100ミリ秒を超えることがあった。入力のタイミングによる違いを調べるため、開発中の `ffbce92` を使って19回ずつ起動した。モデル名の表示直後に入力すると、最初の起動で262.4ミリ秒、ほかの18回は10.9〜22.1ミリ秒だった。入力を250ミリ秒遅らせると、それぞれ257.1ミリ秒、11.9〜18.7ミリ秒だった。
+In the Wine 10 pseudoconsole, the first key sometimes took over 100 ms. To test whether input timing affected the delay, we launched development build `ffbce92` 19 times per condition. When we pressed the key as soon as the model name appeared, the first launch took 262.4 ms and the other 18 took 10.9 to 22.1 ms. With a 250 ms wait before the key press, the corresponding values were 257.1 ms and 11.9 to 18.7 ms.
 
-そこで、TokTock を起動せずにキーボード入力をそのまま返す `packaging/windows/console_baseline.py` を同じ環境で実行した。6回起動する試験を2組行い、各組の最初のキーは241.6ミリ秒と239.6ミリ秒、以降の起動では19.2ミリ秒以内だった。疑似端末を含む測定環境だけでも最初の遅れが生じたため、TokTock にかかった時間を単独では判断できない。Windows 上の試験では最初のキーも含めて測る。
+We then used `packaging/windows/console_baseline.py` to echo keyboard input in the same environment without TokTock. We ran two groups of six launches. The first key in each group took 241.6 ms and 239.6 ms, respectively. Later launches took at most 19.2 ms. The test environment alone reproduced the initial delay. The measurements cannot isolate TokTock's contribution. Include the first key press in native Windows measurements.
 
-## 再実行
+## Reproduce the earlier measurements
 
-Linux の測定用に Python 3.12.14、pexpect 4.9.0、psutil 7.2.2 を使った。`profile` だけは `strace` が必要。ソースのルートで実行すると、一時フォルダーに入力と DB を作り、測定結果を標準出力に JSON Lines で出す。別の版と交互に測るには `mixed` に `--baseline` と比較する実行ファイルのパスを追加する。
+The Linux tests used Python 3.12.14, pexpect 4.9.0, and psutil 7.2.2. Only `profile` requires `strace`. Run the commands from the matching source root. They create inputs and a database in a temporary folder and write JSON Lines to stdout. To alternate builds, add `--baseline` and the path to the other executable to the `mixed` command.
 
 ```sh
 cargo build --release --locked
@@ -179,13 +218,13 @@ python scripts/measure.py target/release/toktock soak --seconds 7200 --interval 
 python scripts/measure.py target/release/toktock soak --seconds 10800 --interval 15 --append 300
 ```
 
-Windows 11 では、[ソースから ZIP を作成](ACCEPTANCE.md) した後、次のコマンドで展開後の実行ファイルを計測する。`GetProcessTimes` で CPU 時間、`K32GetProcessMemoryInfo` でワーキングセットを取得する。ConPTY を介してキーを送り、画面を識別できる文字の受信までを測る。Linux の RSS とは定義が異なるので、数値は別々に扱う。
+On Windows 11, [build the ZIP from source](ACCEPTANCE.md) and run the commands below to measure the extracted executable. The script reads CPU time with `GetProcessTimes` and working set size with `K32GetProcessMemoryInfo`. It sends keys through ConPTY and waits for text that identifies the new screen. Windows working set and Linux RSS use different definitions. Report them separately.
 
 ```powershell
 python packaging/windows/performance.py --repeats 11 --seconds 7200 --interval 15
 python packaging/windows/performance.py --busy --repeats 7
 ```
 
-Wine では上のコマンドに `--console-bridge` を付ける。入力を遅らせる比較ではさらに `--settle-ms 250` を加える。キーの折り返しだけを測るには同じ Windows 用 Python で `python packaging/windows/console_baseline.py` を実行する。
+Under Wine, add `--console-bridge` to the commands above. For the delayed input comparison, also add `--settle-ms 250`. To measure key echo alone, run `python packaging/windows/console_baseline.py` with the same Windows Python interpreter.
 
-Windows 用の自動試験では起動5回、待機60秒、2秒間隔で測る設定にした。GitHub Actions の Windows ランナーと Windows 11 実機からの測定結果はまだない。
+The Windows automation was configured for five launches and a 60-second idle period sampled every 2 seconds. No results from a GitHub Actions Windows runner or a native Windows 11 machine were available for these builds.

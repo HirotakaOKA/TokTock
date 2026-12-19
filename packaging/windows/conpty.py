@@ -167,7 +167,7 @@ class Interactive:
                 break
             data.extend(chunk)
             plain = re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", data.replace(b"\r", b"").replace(b"\n", b""))
-            if token.encode() in b"".join(plain.split()):
+            if b"".join(token.encode().split()) in b"".join(plain.split()):
                 return
         raise TimeoutError(f"did not observe {token!r} in {len(data)} console bytes")
 
@@ -184,25 +184,25 @@ class Interactive:
 def exercise(app, check_resize=True):
     with ExitStack() as cleanup:
         ui = Interactive(app, cleanup)
-        ui.expect("今月")
+        ui.expect("Month")
         ui.send("2")
-        ui.expect("日別")
+        ui.expect("Daily")
         ui.send("4")
-        ui.expect("タイムゾーン")
+        ui.expect("Time zone")
         if check_resize:
             console_result(resize(ui.console, Coord(50, 12)))
         ui.send("\x1b")
-        ui.expect("推移")
+        ui.expect("Trend")
         if check_resize:
             console_result(resize(ui.console, Coord(92, 26)))
             print("PASS  ConPTY resize calls")
         ui.send("d")
-        ui.expect("収集状態")
+        ui.expect("Collection status")
         ui.send("\x1b")
-        ui.expect("Enter詳細")
+        ui.expect("Enter Details")
         ui.send("\x1b[<35;5;2M")
         try:
-            ui.expect("[1概況]", 2)
+            ui.expect("[1Overview]", 2)
             print("PASS  ConPTY delivered the simulated SGR movement")
         except TimeoutError:
             print("INFO  no ConPTY hover observed. Keyboard fallback tested.")

@@ -1,161 +1,210 @@
-# TokTock 操作ガイド
+# TokTock user guide
 
-TokTock は、Codex CLI と Claude Code がこの PC に記録したトークン数を集計し、ターミナルに表示します。画面を開いている間は自動で読み取りを続けます。終了後に増えた分は次の起動時に取り込みます。
+TokTock 0.1.2 is a portable preview for Windows x64. It reads usage from local Codex CLI and Claude Code session logs. Normal scans work offline. The dashboard collects changes while it runs and catches up on the next launch.
 
-0.1.1 は Windows x64 向けの検証版です。動作を確認した環境と未確認の項目は [動作確認の記録](docs/ACCEPTANCE.md) をご覧ください。通常の集計では外部に通信しません。
+## Start and exit
 
-## 起動と終了
+Follow the [first launch instructions](README.md#start-on-windows) or [keep your existing settings and database](docs/UPDATES.md#upgrade-from-an-offline-zip). Open PowerShell in the extracted folder and run `.\toktock.exe`. You can use Windows Terminal with a standard user account. Allow time for the first scan if you have many logs.
 
-Windows x64 版を自分だけが書き込めるローカルフォルダーに展開します。そこで Windows Terminal の PowerShell を開き、`.\toktock.exe` を実行してください。終了は `q` です。管理者権限は不要です。初回に既存ログを読み込むため、件数が多いと表示まで時間がかかります。
+Press `q` to exit. If you are typing in a field, press `Esc` first.
 
-## 画面の見方
+## Read usage
 
-小さな枠に今日、今週、今月の総トークン数が並びます。既定では今週の上位2モデルと残りの割合を表示します。右上の時刻は前回の収集時刻です。`!` が出たら `d` で診断を開いてください。
+The compact view shows token totals for three overlapping periods. The default time zone is `Asia/Tokyo`. **Today** starts at midnight, **Week** at midnight on Monday, and **Month** at midnight on the first. Each period ends just before the next one starts. Adding the three totals would count some usage more than once.
 
-- 既定のタイムゾーンは日本時間です。今日の始まりは午前0時、今週は月曜日の午前0時、今月は1日の午前0時です。次の期間の開始時刻は集計に含めません。
-- 総数は通常入力、キャッシュ読み取り、キャッシュ書き込み、出力の合計です。Codex の入力にはキャッシュが含まれるので、内訳を取り出してから数えます。推論は出力の内数です。Claude Code では通常入力とキャッシュ作成、読み取りをそれぞれ加えます。
-- 構成比は絞り込み後の期間合計に占める割合です。モデル不明の応答も分母に含めます。表示は丸めるので合計が100%から少しずれる場合があります。`K` は千、`M` は百万です。料金や契約の残り枠は表しません。
-- 時刻がない応答は期間別の値に含めません。ファイルの更新時刻からの推定もしません。`d` に除外件数と量を表示します。
+The time in the upper right is the latest scan time. If you see `!`, press `d` to check **Diagnostics**.
 
-### 色とグラフ
+### How TokTock counts tokens
 
-ダークテーマでは、今日を黄緑、今週を青、今月を紫で示します。期間を並べ替えても色はそのままです。モデル名の横の数字は今週の割合です。小さな帯は左から順にその割合を示します。表示幅に合わせてマス数を丸めるので、小さな割合は帯に表れないことがあります。長い名前は途中を `~` で省略します。
+The total is uncached input plus cache reads, cache writes, and output. Codex includes cached tokens in input, so TokTock separates them before it adds the counts. Claude Code reports regular input, cache creation, and cache reads separately. Output already includes reasoning tokens.
 
-`Enter` で概況を開きます。`2` を押すと棒グラフが大きくなります。上下キーで区間を選ぶと、棒に下線が付き、下の `>` の行で日付や時刻、トークン数、応答数を確認できます。期間が長いと、いくつかの区間を足した値が1本の棒にまとまります。数値の行では1区間ずつ読めます。
+TokTock reconciles Codex cumulative and incremental counts and checks for repeated Claude Code responses. Records without timestamps stay out of calendar totals. TokTock never substitutes a file's modification time. **Diagnostics** shows the number of undated responses and their token count.
 
-## キー操作
+`K` means thousand, `M` means million, and `B` means billion. These figures describe recorded usage. They cannot determine charges or how much quota remains.
 
-|目的|操作|
+### Model shares and charts
+
+By default, the compact view shows this week's top two models and groups the rest under **Other**. Each percentage uses the filtered period total, including usage with unknown models. Rounded percentages can add up to slightly more or less than 100%.
+
+The bar segments follow the order of the names. A small share can round down to zero cells, so check the percentage beside the name. A `~` marks a shortened name. On the dark theme, **Today** uses lime, **Week** blue, and **Month** violet. These colors follow the periods when you reorder them.
+
+Press `Enter` for **Overview** or `2` for a larger **Trend** chart. Select an interval with `Up` or `Down`. Look for the underline and the `>` row with the date or time, tokens, and response count. A bar can combine several intervals when space is tight. You can still read each interval separately in the list.
+
+## Keyboard and mouse controls
+
+These shortcuts apply outside **Settings** and text fields.
+
+| Task | Controls |
 |---|---|
-|詳細を開く|`Enter`。マウス移動に対応した端末では枠の中にポインターを移動しても開く|
-|開いたままにする|`Space`。詳細画面では `Enter` でも固定と解除を切り替えられる|
-|画面を選ぶ|`1` 概況、`2` 推移、`3` 内訳、`4` 設定、`d` 診断、`?` ヘルプ|
-|画面を順に移る|`Tab`、逆方向は `Shift+Tab`|
-|期間を変える|`←` `→` または `[` `]`。内訳では今日・今週・今月を切り替える|
-|推移の細かさを変える|`g` で自動・時間・日・週・月を順に選ぶ|
-|日付を指定する|`c` で `2026-05-01..2026-05-07` のように入力し `Enter`。両端の日を含む|
-|区間を選ぶ・スクロールする|`↑` `↓`、`k` `j`、`PageUp` `PageDown`、`Home` `End`|
-|内訳の分類を変える|`b` でモデル・提供元・親子・プロジェクトを切り替える|
-|対象を絞る|`p` で提供元、`m` でモデルを切り替える。`0` で全対象に戻し、期間や分類も初期設定に戻す|
-|手動で収集する|`r` で差分、`R` で読み取り済みの行を含む全件を検査する|
-|閉じる|`Esc` で編集中の入力を取り消すか、小さな表示に戻す。文字入力中以外は `q` で終了|
+| Open **Overview** | `Enter` in the compact view, or `1` |
+| Pin or unpin | `Space` opens and pins **Overview** from the compact view. In a detail view, `Space` or `Enter` toggles the pin. |
+| Choose a view | `1` **Overview**, `2` **Trend**, `3` **Breakdown**, `4` **Settings**, `d` **Diagnostics**, `?` or `F1` **Help** |
+| Cycle views | `Tab` and `Shift+Tab` cycle through **Overview**, **Trend**, **Breakdown**, and **Diagnostics**. |
+| Change range | `Left` and `Right`, or `[` and `]`, change the trend range. In **Breakdown**, they switch between **Today**, **Week**, and **Month**. |
+| Change interval | `g` cycles through automatic, hourly, daily, weekly, and monthly intervals. |
+| Enter dates | Press `c`, enter a range such as `2026-05-01..2026-05-07`, then press `Enter`. Both dates count. |
+| Select an interval or scroll | `Up` and `Down`, `k` and `j`, `PageUp` and `PageDown`, or `Home` and `End` |
+| Change grouping | `b` cycles through model, provider, agent, and project. Agent groups distinguish parent and child activity. |
+| Filter | `p` changes the provider and clears the model filter. `m` cycles through up to 100 recent models. |
+| Clear filters | `0` shows all providers and models and resets the range, interval, period, and grouping. |
+| Refresh | `r` checks for changes. `R` rereads the files, including previously scanned lines. |
+| Return or quit | `Esc` returns to the compact view. `q` exits. |
 
-既定では8秒操作しないと小さな表示に戻ります。固定中、設定画面、日付入力中は開いたままです。フォーカスの移動を通知する端末では、別のウィンドウに移っている間はタイマーを止め、戻った時点から数え直します。
+Unpinned details collapse after 8 idle seconds by default. **Settings** and date entry stay open. If the terminal reports focus changes, the timer pauses while you use another window and starts over when you return.
 
-端末がマウス移動を通知しない場合もキーだけで操作できます。マウスで文字を選びたいときは設定で「ホバーで展開」をオフにしてください。ウィンドウの外枠、透過、最前面表示は端末側の機能です。
+On terminals that report mouse movement, move the pointer inside the compact frame to open **Overview**. You can also click inside the frame or use the wheel to scroll through details. Turn off hover expansion in **Settings** if you want to select terminal text. The terminal controls its own window frame, transparency, and always-on-top behavior.
 
-推移の「24時間」は今の時間帯を含めて24時間分を表示します。時差が正時以外で変わる地域では、その前後で区切るため、区間が増えることがあります。「7日間」「30日間」「12週間」「12か月」は、それぞれ今日、今週、今月を含みます。日付指定の上限は3,660日です。期間が長すぎて時間別や日別では表示しきれない場合は、間隔を自動調整します。モデルの切り替え候補は直近に使った最大100種類です。
+### Trend ranges
 
-## 設定を変える
+The 24-hour range includes the current hour. In zones where the UTC offset changes between hour boundaries, the chart can show an extra interval. The 7-day and 30-day ranges include today. The 12-week and 12-month ranges include the current week and month respectively.
 
-`4` で設定を開き、`Tab` または上下キーで移動します。選択肢は左右キー、スイッチは `Space` で変えます。文字は `Enter` で編集し、`Ctrl+U` で全消去、`Enter` で確定します。項目を編集し終えたら `s` で保存します。未保存の変更を捨てるには、編集を終えてから `Esc` を押します。
+Custom ranges can span up to 3,660 days. For long ranges, TokTock can switch to larger intervals if hourly or daily values would produce too many rows.
 
-「今日」「今週」「今月」「構成比」は `Space` で表示を切り替え、左右キーで並べ替えます。期間は最低1つ表示します。モデル表示件数は1～50件、収集間隔は2～3,600秒、折り畳みは1～3,600秒です。タイムゾーンは `Asia/Tokyo`、`America/New_York`、`UTC` などの名前を指定します。保存すると期間境界を計算し直します。
+## Change settings
 
-「テーマ」ではダーク、ライト、モノクロを選べます。「色数」の初期値は自動です。端末でフルカラーが使えるのに色が少ないときは、ここを「フルカラー」に変えて保存します。
+Press `4` for **Settings**. Use `Tab`, `Shift+Tab`, `Up`, or `Down` to move between rows. Use `Left` and `Right` to choose a value or `Space` to toggle a switch.
 
-### 収集先
+Press `Enter` to edit text. Use `Ctrl+U` to clear the field, `Enter` to accept the value, or `Esc` to cancel the edit. Outside a field, press `s` to save or `Esc` to discard unsaved changes.
 
-最初は次の場所とそのサブフォルダーを探します。
+| Setting | Values |
+|---|---|
+| Time zone | An IANA name such as `Asia/Tokyo`, `America/New_York`, or `UTC`. Saving recalculates calendar boundaries. |
+| Refresh interval | 2 to 3,600 seconds. The default is 15. |
+| Collapse delay | 1 to 3,600 seconds. The default is 8. |
+| Visible metrics | Use `Space` to show or hide a period or the share row. Reorder visible items with `Left` and `Right`. Keep at least one period visible. |
+| Model limit | 1 to 50. The default is 5. |
 
-|提供元|Windows の既定の場所|環境変数を設定している場合|
+You can also choose the starting view, grouping, provider, trend range, interval, and display units. Saving restores the configured defaults for the view's filters and range.
+
+### Adjust the logo, colors, and layout
+
+**Animate logo** follows **Color depth** in **Settings**. Press `Space` to switch motion off, then `s` to save. If you edit `config/config.toml` directly, set `animate_logo = false` in the existing `[ui]` section.
+
+Animation is on by default. TokTock omits the key when it saves the default. If you go back to an older version, [remove this key first](docs/UPDATES.md#restore-the-previous-version).
+
+In truecolor or 256-color mode, a blue-violet to cyan gradient drifts across the compact TT logo and the large TOKTOCK logo in **Overview**. Only the color and shading change. The artwork, values, charts, cursor, and mouse targets stay in place. Animation pauses when the logo is out of view or the terminal reports a loss of focus.
+
+- Choose the dark, light, or monochrome theme for your terminal. **Color depth** defaults to automatic detection. If your terminal supports truecolor and shows too few colors, select truecolor explicitly.
+- Use ASCII borders if lines or bars look uneven. This also switches the logo and bars to plain symbols. Use a font that covers the characters in your paths.
+- Set `NO_COLOR` or select monochrome to suppress colors. The logo stays still in monochrome, ASCII, and 16-color modes, and on limited terminals.
+- Try 76 columns by 5 rows for the compact view, or 70 columns by 23 rows for the full logo in **Overview**. In tight spaces, try 19 columns by 8 rows or 35 columns by 4 rows to see three totals.
+- Narrow views shorten labels and can omit artwork or bars. TokTock can abbreviate numbers that exceed the selected units. If the totals still do not fit, enlarge the terminal or run `.\toktock.exe tui --once`.
+
+See the [display guide](docs/DESIGN_SYSTEM.md) for more on layout and color.
+
+## Choose log folders
+
+TokTock searches the following folders and their subfolders by default.
+
+| Provider | Windows default | Environment override |
 |---|---|---|
-|Codex CLI|`%USERPROFILE%\.codex\sessions` と、存在すれば同階層の `archived_sessions`|`CODEX_HOME` 配下の同じフォルダー|
-|Claude Code|`%USERPROFILE%\.claude\projects`|`CLAUDE_CONFIG_DIR` 配下の `projects`|
+| Codex CLI | `%USERPROFILE%\.codex\sessions` and its sibling `archived_sessions` if present | The same folders under `CODEX_HOME` |
+| Claude Code | `%USERPROFILE%\.claude\projects` | `projects` under `CLAUDE_CONFIG_DIR` |
 
-記録が見つからない場合は「Codex 収集先」か「Claude 収集先」で「+ 追加」を選び、ログが入ったフォルダーの絶対パスを入力します。提供元ごとに最大32か所です。手動で1か所でも指定すると、その提供元では自動検出を使いません。登録済みの項目を空にして確定すると削除でき、全件削除すると自動検出に戻ります。
+If logs are missing, press `4`. Select the option to add a folder for Codex or Claude Code. Enter the absolute path of the folder that holds the logs. You can add up to 32 folders per provider. Adding the first folder replaces automatic discovery for that provider.
 
-長いパスは一覧で末尾が省略されます。`Enter` で編集を開くと末尾が見えます。`Home` で先頭、`End` で末尾に移動し、確認だけなら `Esc` で戻ります。
+To remove a path, open it with `Enter`, clear it with `Ctrl+U`, then press `Enter`. Remove all paths for a provider to restore automatic discovery. Press `s` to save. If a long path is cut off, press `Enter` to see the end. Use `Home` and `End` to inspect both ends, then `Esc` to leave it unchanged.
 
-自分のローカルログだけを指定してください。Windows では UNC パスとネットワークドライブを受け付けません。リンクやジャンクションを経由する場所、ほかの人が書き込める場所は避けてください。
+Use only your own local logs. Windows rejects UNC paths and network drives. Avoid links, junctions, and folders other people can write to. TokTock checks ownership before it reads a file. It skips files with another owner or an unverifiable owner. Check permission and read errors for logs owned by a group or administrator, or on a file system without ownership information.
 
-ログの読み取り前にファイルの所有者を照合します。所有者が自分と違う場合や確認できない場合は、そのファイルを読みません。管理者やグループが所有するログ、所有者を記録できないファイルシステムでは「権限不足」や「読取失敗」を確認してください。
+### What a scan includes
 
-対象は改行で終わる JSONL の行です。Codex は `.jsonl.zst` も読みます。8 MiB を超える行は集計から除き、診断に件数を示します。圧縮ログの展開は1ファイル4 GiBまでです。末尾の書きかけの行は次回以降に読みます。通常は変更通知と15秒間隔の検査を併用し、通知が届かない環境でも定期的に調べます。
+TokTock reads newline-terminated records in `.jsonl` files. For Codex it also reads `.jsonl.zst` files. It waits for the final newline before it reads an unfinished record. It skips lines over 8 MiB and reports their count in **Diagnostics**. The decompression limit is 4 GiB per file.
 
-収集を停止したり、対象フォルダーを一覧から外したりしても、過去の値は残ります。前回の記録を集計しているファイル数は `d` または `doctor --json` の `retained_files` で確認できます。対象フォルダーを正常に読み取れたときは、その中から削除されたファイルを集計対象から外します。別のファイルにも同じ応答があれば、その応答は残ります。現在の対象だけで集計し直す場合は、下記の `rebuild` を使います。
+The dashboard listens for file changes and checks every 15 seconds by default. Periodic checks continue if the terminal's environment cannot deliver file notifications.
 
-### 保存先とプライバシー
+Disabling a collector or removing a folder preserves earlier totals. Check **Diagnostics** or `collection.stats.retained_files` in `doctor --json` for files whose previous records still count. After a successful scan of a folder, TokTock drops records from deleted files. A response still counts if another file contains it. To count only current sources, see [rebuild the database](#rebuild-the-database).
 
-既定の保存先は実行ファイルと同じフォルダーです。別の場所からコマンドを実行しても変わりません。
+## Storage and privacy
 
-|場所|内容|
+The default home is the folder containing `toktock.exe`, regardless of the working directory.
+
+| Path relative to the home | Contents |
 |---|---|
-|`config/config.toml`|初回起動時に作る UTF-8 の設定。手動で指定したフォルダー名を含む|
-|`data/usage.sqlite3`|使用量、時刻、モデル名、識別子を変換した値、読み取り位置と判定に必要な情報|
-|`logs/diagnostics.json`|「診断ログ」をオンにしたときだけ書く、直近の収集状態|
-|`updates/`|取得した ZIP と復元用の実行ファイルなど。通常の集計には不要|
+| `config/config.toml` | UTF-8 settings created at first launch, including any log paths you enter |
+| `data/usage.sqlite3` | Usage, timestamps, model names, hashed identifiers, scan positions, and metadata for reconciliation |
+| `logs/diagnostics.json` | Last scan status if diagnostic logging is enabled. Turning it off leaves the existing file in place. |
+| `updates/` | Staged ZIP and executable backups for optional updates |
 
-入力文、回答本文、ツールの出力、API キーを記録する欄はありません。DB は暗号化していません。モデル名や手動設定したパスが分かるため、フォルダーごとの共有は避けてください。診断ログをオフにしても既存ファイルは残ります。
+The database is unencrypted. TokTock has no fields for prompts, conversation text, tool output, or API keys. Names, paths, and usage patterns can still be sensitive. Keep the folder and backups private.
 
-別の場所に保存する場合は `.\toktock.exe --home "C:\TokTockData"` のように指定します。以後は CLI と MCP でも同じ `--home` を使ってください。設定の「DB 保存先」に指定するのは、その中の相対パスです。例は `data/second.sqlite3` です。場所を変えても既存 DB は移動しません。
+To select another home, run `.\toktock.exe --home "C:\TokTockData"`. Use that same `--home` with CLI queries, scans, and MCP. The database setting is a relative path inside the home, such as `data/second.sqlite3`. Changing the path leaves the original database in place. Use a `.sqlite3` filename outside `config`, `logs`, and `updates`.
 
-## コマンドで使う
+## PowerShell commands
 
-|コマンド|動作|
+Run these commands from the extracted application folder.
+
+| Command | Result |
 |---|---|
-|`.\toktock.exe` または `.\toktock.exe tui`|対話画面を開き、起動中は収集を続ける|
-|`.\toktock.exe tui --once`|1回収集し、テキストで表示。標準入出力が端末でない場合もこの動作になる|
-|`.\toktock.exe config`|設定画面から起動。保存またはキャンセルで終了|
-|`.\toktock.exe scan --json`|差分を収集して状態を JSON で出力。`--verify` で全件再検査|
-|`.\toktock.exe doctor --json`|設定、検出フォルダー数、DB の整合性、前回の収集結果を検査。DB は新規作成しない|
-|`.\toktock.exe summary`|DB から今日、今週、今月、今週の内訳と品質を JSON で出力。収集はしない|
-|`.\toktock.exe sessions --limit 20`|セッションキーと合計を JSON で表示。件数は1～100件|
-|`.\toktock.exe mcp`|標準入出力で [MCP の読み取り専用の照会](docs/MCP_CONTRACT.md) を受け付ける|
-|`.\toktock.exe update --help`|[更新と復元](docs/UPDATES.md) の操作を表示|
-|`.\toktock.exe rebuild`|新しい DB にログを再収集し、検査後に設定を切り替える|
+| `.\toktock.exe` or `.\toktock.exe tui` | Open the dashboard and collect changes while it runs. |
+| `.\toktock.exe tui --once` | Scan once and print a text snapshot. The dashboard also does this when standard input or output is redirected. |
+| `.\toktock.exe config` | Open **Settings** and exit on save or cancel. This requires an interactive terminal. |
+| `.\toktock.exe scan --json` | Scan changes and print JSON status. Add `--verify` to reread all records. |
+| `.\toktock.exe doctor --json` | Check settings, detected folder counts, database integrity, and the last scan. A missing database stays uninitialized. |
+| `.\toktock.exe summary` | Read stored totals for today, this week, and this month, weekly shares, and quality as JSON. No scan runs. |
+| `.\toktock.exe sessions --limit 20` | List session keys and totals as JSON. The limit is 1 to 100. An optional `--provider` filters the list. |
+| `.\toktock.exe mcp` | Start the [read-only MCP server](docs/MCP_CONTRACT.md) over standard input and output. |
+| `.\toktock.exe update --help` | Show [update and rollback commands](docs/UPDATES.md). |
+| `.\toktock.exe rebuild` | Scan into a new database, verify it, and switch the configured path on success. |
 
-次の例では、日本時間の2026年5月1日、その日を含む週、5月全体の値を表示します。正午を基準に指定しても、同じ日の午後の記録も含めます。
+The following query selects May 1, 2026, its calendar week, and the whole month of May in Japan. The noon timestamp selects periods. It includes records later that afternoon.
 
 ```powershell
 .\toktock.exe summary --provider codex --at "2026-05-01T12:00:00+09:00" --timezone Asia/Tokyo
 ```
 
-`summary` は `--model` と `--session-key` による絞り込みにも対応します。`--provider` には `codex` または `claude_code` を指定します。画面の一時的な絞り込みは CLI に引き継ぎません。
+Use `codex` or `claude_code` for `--provider`. The `summary` command also accepts `--model` and `--session-key`. Temporary dashboard filters do not carry over to CLI commands.
 
-## 数が合わないとき
+## Investigate missing or unexpected totals
 
-1. `d` で最終収集時刻、未検出のフォルダー、読み取り失敗、改行待ち、破損、未対応形式の件数を見ます。収集元やタイムゾーンを直してから `r` で再収集します。
-2. `3` で品質を確認します。「確定」`confirmed` は記録の合計と内訳が一致した応答です。「算出」`derived` は累積の差や内訳から求めた応答、またはモデル名にターンの指定を使った応答です。「一部」`partial` は時刻や内訳などが一部不明な応答、「不明」`unknown` は判定できない状態です。
-3. `doctor --json` の `collection` を確認します。`issues.excluded_tokens` は累積値の差から応答を特定できなかった量です。`unallocated_tokens` は重複の疑いで保留した量です。これらは合計に加えません。[形式別の計算方法と制約](docs/LOG_FORMAT_RESEARCH.md) を参照してください。
-4. 同じ大きさ・更新時刻・ファイル識別情報のまま上書きすると、通常の差分検査で検出できない場合があります。`R` または `scan --verify` で全件を読み直してください。
+1. Press `d` and check the last scan time, missing folders, read failures, unfinished lines, malformed records, and unsupported formats. Correct the folders or time zone in **Settings**, then press `r`.
+2. Press `3` and review the quality counts in **Breakdown**. The table below explains the categories.
+3. Run `.\toktock.exe doctor --json`. Under `collection`, `issues.excluded_tokens` counts cumulative differences with no identifiable response. `unallocated_tokens` counts usage held back as potential duplicates. Leave both amounts out of the total.
+4. If a file was overwritten with the same size, modification time, and identity, an incremental scan can miss the change. Press `R` or run `.\toktock.exe scan --verify` to reread it.
 
-Codex の応答にモデル名がない場合は、そのターンで指定された名前を参照します。`3` と診断には、指定を使った件数を表示します。サービス側で別のモデルに切り替わったかどうかは判別できません。名前を特定できない応答も、時刻が分かれば「不明」として期間の合計に含めます。
-
-## バックアップと障害時の復旧
-
-1. 画面、MCP、収集コマンドをすべて終了し、保存フォルダー全体をコピーします。SQLite が使っている `-wal`、`-shm` は個別に消したり移したりしないでください。
-2. 設定のエラーなら `config/config.toml` の該当行を修正します。直せない場合は設定ファイルを別名に退避し、`scan` で既定設定を作り直します。手動の収集先と DB 保存先を再設定してください。
-3. 強制終了後は `doctor`、`scan` の順に実行します。ファイルごとに読み取り位置と集計対象を同時に確定するため、途中の分は次の収集で読み直します。
-4. DB が破損した場合や現在のフォルダーだけで集計する場合は、元のログを確認してから `rebuild` を実行します。新しい DB を `data/rebuild-…/usage.sqlite3` に作ります。読み取りエラーがある場合や集計できる応答がない場合は切り替えません。未検出のフォルダーや破損行があると、新しい DB に含まれない履歴が生じます。元の DB は残るので、必要なら以前の保存先に設定を戻せます。
-5. 古い TokTock の DB を移行する場合は `scan` を実行します。対応する旧スキーマでは同じフォルダーに `toktock-v….bak` を作って検査した後、移行します。別製品や新しい形式の DB は書き換えません。復元する場合は元のバックアップを保管し、そのコピーを新しい `.sqlite3` ファイルとして指定します。
-
-### 旧版で移行前の DB を使う
-
-`update rollback` で実行ファイルを戻したあと、DB の版が一致しないというエラーが出た場合の手順です。
-
-1. 画面、MCP、収集コマンドを終了します。現在のフォルダーと移行済みの DB はそのまま残します。
-2. 移行の際に作られた `toktock-v….bak` を見つけ、たとえば `data/recovered.sqlite3` という未使用の名前でコピーします。元のバックアップと同じ場所にある `-wal` や `-shm` は移動しません。
-3. `config/config.toml` の `[storage]` にある `path` を `"data/recovered.sqlite3"` に変更します。以前の設定を使う場合は、更新前に控えた設定のコピーに同じ変更を加えます。
-4. `.\toktock.exe scan --verify`、`.\toktock.exe doctor` の順で実行し、件数と合計を確認します。移行後に追加された応答を復元するには、元のログが残っている必要があります。
-
-### 端末の表示を直す
-
-幅が狭いと、ロゴや棒を省き、期間名を「日」「週」「月」に縮めます。3期間を一度に読むには、19列×8行か35列×4行を目安にしてください。指定した単位で桁が収まらないと、表示単位を自動で選び直します。「枠を広げて」と出たら端末を広げるか、`.\toktock.exe tui --once` を試してください。
-
-罫線が崩れる場合は「枠線」を「ASCII」にします。ロゴや棒も記号に変わります。日本語の表示には対応フォントが必要です。色を使わない場合は「色数」を「モノクロ」にするか、環境変数 `NO_COLOR` を設定します。
-
-## ソースから確認する場合
-
-開発環境で使った Rust は 1.100.1 です。ソースのルートで `cargo test --locked` を実行すると、収集、集計、画面、MCP、更新の自動テストを実行できます。Linux では `cargo build --release --locked` で作った `target/release/toktock` を検証に使いました。Windows 用のビルド手順は [動作確認の記録](docs/ACCEPTANCE.md) にあります。
-
-|調べたいこと|ソース内の場所|
+| Quality | Meaning |
 |---|---|
-|起動と設定| `src/main.rs`、`src/config.rs`、`config/config.example.toml` |
-|JSONL の読み取り、重複と欠損の判定| `src/collectors/`、`src/scan/`、`src/domain.rs` |
-|保存形式と移行| `src/schema.sql`、`src/db.rs` |
-|期間と内訳の集計| `src/aggregate.rs`、`src/report.rs`、`src/dashboard.rs` |
-|画面、キー操作、収集のタイミング| `src/tui/` |
-|MCP の引数と応答| `src/mcp.rs` |
-|Windows 固有の検査、更新の取得と適用| `src/windows.rs`、`src/update/` |
-|合成例と再現テスト、Windows 用の配布手順| `tests/`、`scripts/`、`packaging/windows/` |
+| `confirmed` | The recorded total agrees with its components. |
+| `derived` | TokTock calculated usage from counters or components, or used the model specified for the turn. |
+| `partial` | Some details are missing, such as the time or a token component. |
+| `unknown` | TokTock could not classify the record. |
+
+When a Codex response lacks a model name, TokTock checks the turn settings. **Breakdown** and **Diagnostics** show how often it used that fallback. The logs may omit a model change made by the service. Dated usage with no identifiable model still counts under the unknown model. See the [log format notes](docs/LOG_FORMAT_RESEARCH.md) for provider rules and limitations.
+
+## Back up and recover
+
+Close the dashboard, MCP clients, and scan commands before copying the entire home folder. Keep any SQLite `-wal` and `-shm` files with their database. Never move or delete them individually.
+
+- For a configuration error, fix the indicated line in `config/config.toml`. If necessary, rename the file to keep a copy. Run `.\toktock.exe scan` to create defaults, then restore your custom log folders and database path.
+- After an unexpected exit, run `.\toktock.exe doctor` followed by `.\toktock.exe scan`. TokTock commits scan positions and usage together for each file. It rereads unfinished work on the next scan.
+- To migrate a supported older database, run `.\toktock.exe scan`. TokTock creates and checks a `toktock-v*.bak` backup beside the database before migration. It refuses to rewrite another application's database or a newer schema.
+
+### Rebuild the database
+
+If the database is damaged or you want to count only the current log folders, check that the source logs are available first. Missing folders and malformed lines can leave gaps in the rebuilt history.
+
+Run `.\toktock.exe rebuild`. TokTock creates `data/rebuild-*/usage.sqlite3` and checks its integrity. Read errors or a lack of usable responses prevent the switch. The old database stays in place. You can restore its previous path in **Settings**.
+
+### Restore a database after a migration
+
+If an older version rejects a migrated database after `update rollback`, use the following steps.
+
+1. Close the dashboard, MCP clients, and scan commands. Keep the current folder and migrated database intact.
+2. Copy the migration backup named `toktock-v*.bak` to an unused path such as `data/recovered.sqlite3`. Leave the original backup and any nearby `-wal` and `-shm` files in place.
+3. In `config/config.toml`, set `path = "data/recovered.sqlite3"` under `[storage]`. If you restored an older configuration, make the change in that copy. Check the [rollback instructions](docs/UPDATES.md#restore-the-previous-version) for incompatible settings.
+4. Run `.\toktock.exe scan --verify` and then `.\toktock.exe doctor`. Check the counts and totals. Recovery of responses added after migration requires the original logs.
+
+## Check the source
+
+Earlier development builds used Rust 1.100.1. Run `cargo test --locked` in the source root for collection, aggregation, dashboard, MCP, and update tests. On Linux, `cargo build --release --locked` produces `target/release/toktock` for local checks. See the [Windows build and test record](docs/ACCEPTANCE.md) for platform coverage. Tests under Wine are separate from native Windows tests.
+
+| Area | Source paths |
+|---|---|
+| Startup and settings | `src/main.rs`, `src/config.rs`, `config/config.example.toml` |
+| JSONL parsing, duplicates, and gaps | `src/collectors/`, `src/scan/`, `src/domain.rs` |
+| Database schema and migration | `src/schema.sql`, `src/db.rs` |
+| Periods and breakdowns | `src/aggregate.rs`, `src/report.rs`, `src/dashboard.rs` |
+| Dashboard, keys, and scan timing | `src/tui/` |
+| MCP arguments and results | `src/mcp.rs` |
+| Windows checks and updates | `src/windows.rs`, `src/update/` |
+| Synthetic examples, tests, and packaging | `tests/`, `scripts/`, `packaging/windows/` |

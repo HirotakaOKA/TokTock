@@ -21,9 +21,9 @@
 |AT-07|確認|`tests/periods.rs` で年初、月初、月曜が重なる日本時間の元日、閏日、夏時間、暦から1日を省いた地域を検査。Python の時差データとの照合結果は後述|
 |AT-08|確認|画面で日本時間から UTC に変更。画面に描かれた3期間の数値、CLI、MCP が変更前後と追記後に一致|
 |AT-09|確認|モデル不明、内訳欠落、時刻不明、未対応形式を検査。時刻不明の量は診断に残し、期間別の合計から除外|
-|AT-10|確認|Linux の疑似端末で84列×24行から30列×8行に縮めて復元。ホバーを無効にし、キーだけで詳細を開いた。推移の選択を動かし、棒の高さが変わらないことを確認|
+|AT-10|確認|Linux の疑似端末でダーク、ライト、単色の3テーマを試した。それぞれ35通りの画面サイズで操作し、84列×24行に戻して3期間の数値を照合。ホバーを無効にしてキーで展開し、推移の棒の高さが選択によって変わらないことも確認|
 |AT-11|確認|枠内でのマウス移動、無操作、固定、設定と日付の編集、フォーカスの移動と復帰を検査。端末別の差は次の表を参照|
-|AT-12|確認|不正な値、同時編集、書き込み失敗の後も元の設定は同じ。Windows 版ではファイルの置換を禁止した状態で失敗させ、解除後に再試行できた|
+|AT-12|確認|不正な値、同時編集、書き込み失敗の後も元の設定は同じ。長い日本語のパスの編集、収集先の追加と削除、再構築も検査。Windows 版ではファイルの置換を禁止した状態で失敗させ、解除後に再試行できた|
 |AT-13|確認|TUI を動かしたまま接続、30トークンの追記、切断、再接続を実施。Windows 版では別に3接続を同時に試し、書き込み途中の未確定の値が返らないことを確認|
 |AT-14|確認|Python MCP SDK、Codex CLI、Claude Code のそれぞれから5つのツールを実行。標準出力の各行を JSON として検査|
 |AT-15|一部|Wine で日本語と空白を含む新しいフォルダーに ZIP を展開し、別の作業場所から起動。Windows の標準ユーザー環境では未実施|
@@ -42,6 +42,8 @@
 |Windows Terminal 上の PowerShell、VS Code 統合ターミナル|未検証。PowerShell はシェルで、マウス移動の通知は端末に依存する|移動で開かなければ `Enter`。設定でホバーを無効にできる|
 |従来の Windows コンソール、表示が乱れる環境|カラー、罫線、マウス入力は保証しない|単色、ASCII 罫線、`tui --once` を試す。日本語を表示できるフォントが必要|
 
+画面サイズの試験では、1列×1行から130列×48行までを選び、サイズを変えるたびに概況、推移、内訳、診断、ヘルプ、設定へ移動した。24列×8行と47列×5行では、小型表示で3期間の数値と構成比を同時に確認できた。極端に小さい場合は、サイズを戻すと元の表示に復帰することを確かめた。
+
 `packaging/windows/console_events.py` は、ZIP を展開した後、試験用の疑似コンソールで [WriteConsoleInputW](https://learn.microsoft.com/en-us/windows/console/writeconsoleinput) を使う。枠外の移動では表示が変わらず、枠内で展開した。フォーカスを外して9秒待っても縮まず、戻すと無操作で小型表示に戻った。この試験だけでは、実際の端末がポインターの動きを通知するかは分からない。
 
 ## 数値の照合
@@ -49,6 +51,7 @@
 - `scripts/native_logs.py` で実際の Linux 版と Wine 上の Windows 版の CLI に合成応答を書き出させた。Codex CLI は新旧2形式を残し、Claude Code は同じ応答を2行に分けた。両方のログを両方の TokTock で検査した。再起動と全件検査を経ても110と2,650の計2,760トークン。モデル名は1件がターンでの指定、1件が応答の記録で、不明は0件だった。
 - `4f12382` で作成した DB 形式3を読み取り専用で開くと、新版は変更せずに移行を促した。`scan` で形式4に移行すると、元の DB のバックアップが読めた。旧版で書き込みを試しても移行後の DB は変わらなかった。
 - 配布テストでは Codex と Claude Code の2ファイルに3応答を用意した。総数は2,727、キャッシュ読み取り2,041、書き込み560、推論5。時刻を固定した CLI の3期間、MCP のモデル別と24区間の合計が一致した。
+- `scripts/settings_check.py` で、画面から日本語と空白を含む3か所を指定した。表示順、テーマ、提供元別の割合を変えて再起動し、数値を CLI と照合した。1か所を外すと37応答を保ったまま、診断に前回分の1ファイルが表示された。`rebuild` 後は36応答になり、3期間とも差は110トークン。元の DB の内容は変わらなかった。
 - `scripts/replay_check.py` は提供元ごとに8セッション、各30応答を作り、重複や訂正を入れる前の数値を正解とする。Linux で32通り、Windows 版を Wine で4通り試した。各480応答について、書きかけ、追記、再起動、複製、元ファイル削除、完全な再検査の各段階で内訳と合計が一致した。
 - `scripts/mcp_client.py` は日付が変わる時刻の違いを利用し、一方の「今日」だけに入る101トークンを用意する。試験時の日本時間の今日、今週、今月は19,739、237,310、293,226。UTC に変えると19,840、197,915、293,226。30トークンを追記した後は19,870、197,945、293,256だった。実行する日によって週と月が変わる。
 - `scripts/calendar_check.py` は [Python の zoneinfo](https://docs.python.org/ja/3/library/zoneinfo.html) と `tzdata` 2026.6 を使い、IANA 2026f の598地域で日・週・月の境界を計算した。2026年の前後を含む期間に1,462応答を用意し、MCP が返した計258,934区間の開始・終了、件数、合計が一致した。旧版 `3efe1b6` はカサブランカの2026年9月21日の始まりを UTC で1時間早く返した。
@@ -63,6 +66,8 @@ Windows の ZIP を展開し、Python MCP SDK から同時に3つのサーバー
 ## 更新と配布の試験
 
 Linux では `strace` 6.13 で通常起動、`tui --once`、`scan`、`doctor`、`summary`、`sessions`、`mcp` の7通りを調べた。既定の状態では外部コマンドの起動も、IPv4、IPv6、パケット用のソケットの作成もなかった。通常起動では最初の集計表示から32秒間待った。比較のために Python で接続先のないソケットを作ると記録された。`update check` を明示すると、試験用の `gh` に届き、模擬した失敗が利用者に伝わった。
+
+Wine 10 では `strace -ff -e trace=socket,connect,execve,execveat` で、展開した ZIP のコマンドと疑似コンソールでの通常起動を追跡した。比較のために `cmd.exe` で `echo` だけを実行した場合も、Wine の起動1回につき IPv4 の UDP ソケットが7個、`wineboot.exe` によるポート0への `connect` が2回あった。どの試験でも、ほかの IP ポートへの接続は記録されなかった。Windows 上での通信は未検査。
 
 GitHub CLI の応答をローカルで再現した。Linux 版と、Wine 上の Windows 版の両方で設定画面を開き、更新の自動取得を切り替えた。初期状態では通信を始めず、有効にして保存すると検証済みの ZIP を取得し、適用前に止まった。同じ配布物を再取得せず、無効にした後は起動しても確認を始めなかった。`scan`、`doctor`、`tui --once` も更新を確認しなかった。
 
@@ -83,6 +88,8 @@ cargo test --locked
 cargo build --release --locked
 python scripts/replay_check.py target/release/toktock --seeds 32
 python scripts/terminal_check.py target/release/toktock
+python scripts/terminal_check.py target/release/toktock --sizes
+python scripts/settings_check.py target/release/toktock
 python scripts/offline_check.py target/release/toktock
 python scripts/mcp_client.py target/release/toktock
 python scripts/calendar_check.py target/release/toktock

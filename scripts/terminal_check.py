@@ -5,6 +5,7 @@ import datetime as dt
 import json
 import os
 import pathlib
+import re
 import tempfile
 import time
 import tomllib
@@ -251,10 +252,71 @@ def exercise(exe, root, record):
     print("PASS  save, restart, timezone, idle, edit, focus, resize, dates, keyboard-only, ASCII")
 
 
+def resize_sweep(exe, root, theme):
+    env = fixture(root)
+    (root / "config").mkdir()
+    (root / "config/config.toml").write_text(f'[ui]\nunits = "exact"\ntheme = "{theme}"\n', encoding="utf-8")
+    sizes = [
+        (1, 1),
+        (4, 2),
+        (11, 3),
+        (12, 3),
+        (13, 4),
+        (14, 5),
+        (20, 7),
+        (21, 6),
+        *((w, 8) for w in (24, 28, 29, 30, 31, 33, 34, 39, 40, 41, 44, 45, 46)),
+        (47, 5),
+        (48, 5),
+        (50, 5),
+        (54, 8),
+        (56, 8),
+        (60, 8),
+        (69, 15),
+        (72, 20),
+        (76, 6),
+        (77, 24),
+        (87, 32),
+        (96, 26),
+        (97, 27),
+        (130, 48),
+    ]
+    app = Console(exe, root, env)
+    try:
+        totals = re.findall(r"[0-9]{3,}", app.wait("demo-large"))
+        assert len(totals) == 3
+        for width, height in sizes:
+            app.resize(width, height)
+            screen = app.wait()
+            if (width >= 24 and height >= 6) or (width >= 47 and height >= 5):
+                assert all(t in screen for t in ("今日", "今週", "今月", "%", *totals)), (
+                    width,
+                    height,
+                    screen,
+                )
+            for key in "123d?4\033\033":
+                app.key(key)
+            app.resize(84, 24)
+            restored = app.wait("demo-large")
+            assert all(t in restored for t in totals), (width, height, restored)
+        app.close()
+    finally:
+        if app.child.isalive():
+            app.child.close(force=True)
+    print("PASS", theme, len(sizes), "sizes, six pages, restored totals", *totals)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("exe", type=pathlib.Path)
-    parser.add_argument("--record", type=pathlib.Path)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--record", type=pathlib.Path)
+    mode.add_argument("--sizes", action="store_true", help="Exercise three themes at 35 sizes each")
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory() as tmp:
-        exercise(args.exe.resolve(), pathlib.Path(tmp), args.record)
+    if args.sizes:
+        for theme in ("dark", "light", "mono"):
+            with tempfile.TemporaryDirectory() as tmp:
+                resize_sweep(args.exe.resolve(), pathlib.Path(tmp), theme)
+    else:
+        with tempfile.TemporaryDirectory() as tmp:
+            exercise(args.exe.resolve(), pathlib.Path(tmp), args.record)

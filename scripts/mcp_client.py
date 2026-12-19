@@ -5,6 +5,7 @@ import datetime as dt
 from importlib.metadata import version
 import json
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import pexpect
@@ -13,6 +14,33 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 from terminal_check import Console, fixture
+
+
+def day_boundary(root):
+    now = dt.datetime.now(dt.timezone.utc)
+    jst = dt.timezone(dt.timedelta(hours=9))
+    utc_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    japan_start = now.astimezone(jst).replace(hour=0, minute=0, second=0, microsecond=0)
+    between = utc_start + (japan_start - utc_start) / 2
+    row = dict(type='assistant', timestamp=between.isoformat(), sessionId='bravo', isSidechain=False,
+               message=dict(id='boundary', model='demo-fast', usage=dict(input_tokens=100, output_tokens=1)))
+    path = root / 'cc/projects/demo/boundary.jsonl'
+    path.write_text(json.dumps(row) + '\n', encoding='utf-8')
+    (root / 'config').mkdir()
+    (root / 'config/config.toml').write_text('[ui]\nunits = "exact"\n', encoding='utf-8')
+
+
+async def compare_totals(client, app, summary, tz):
+    periods = ['today', 'week', 'month']
+    expected = [summary[p]['total'] for p in periods]
+    screen = app.wait(str(expected[0])).splitlines()
+    at = next(i for i, s in enumerate(screen) if all(name in s for name in ('今日', '今週', '今月')))
+    shown = list(map(int, re.findall(r'[0-9]+', screen[at+1])))
+    assert shown == expected, (shown, expected)
+    for period in periods:
+        result = await ask(client, 'get_usage_summary', period=period)
+        assert result['totals'] == summary[period] and result['timezone'] == tz
+    print('PASS TUI, CLI and MCP agree', tz, *shown)
 
 
 async def ask(client, name, **arguments):
@@ -27,6 +55,7 @@ async def ask(client, name, **arguments):
 
 async def check(exe, root):
     env = fixture(root)
+    day_boundary(root)
     app = Console(exe, root, env)
     def cli(name):
         return json.loads(subprocess.check_output([exe, '--home', root, name], env=env, timeout=10))
@@ -44,11 +73,9 @@ async def check(exe, root):
                 'get_usage_timeseries', 'get_session_usage', 'get_collection_status'}
             assert all(x.annotations.readOnlyHint and not x.annotations.destructiveHint for x in listing.tools)
             one = cli('summary')
-            for period in ['today', 'week', 'month']:
-                result = await ask(client, 'get_usage_summary', period=period)
-                assert result['totals'] == one[period] and result['timezone'] == 'Asia/Tokyo'
+            await compare_totals(client, app, one, 'Asia/Tokyo')
             status = await ask(client, 'get_collection_status')
-            assert status['collection']['events'] == 36 and not status['stale']
+            assert status['collection']['events'] == 37 and not status['stale']
             key = cli('sessions')[0]
             session = await ask(client, 'get_session_usage', session_key=key['session_key'])
             assert session['session'] == key
@@ -61,9 +88,10 @@ async def check(exe, root):
             assert (await client.call_tool('get_usage_by_model', {'limit':101})).isError
             app.key('1', '概況')
             app.key('4\r\x15UTC\rs', '保存しました')
-            fresh = await ask(client, 'get_usage_summary')
-            assert fresh['timezone'] == 'UTC' and fresh['totals'] == cli('summary')['today']
             assert 'UTC' in app.wait('UTC')
+            fresh = cli('summary')
+            assert abs(fresh['today']['total'] - one['today']['total']) == 101
+            await compare_totals(client, app, fresh, 'UTC')
             app.key('4\033[F\033[A s', '保存しました')
             hidden = await ask(client, 'get_usage_by_model')
             assert hidden['by_model'] == [] and 'demo-' not in json.dumps(hidden)
@@ -74,14 +102,15 @@ async def check(exe, root):
             path.write_text(json.dumps(row) + '\n', encoding='utf-8')
             for _ in range(60):
                 report = await ask(client, 'get_collection_status')
-                if report['collection']['events'] == 37:
+                if report['collection']['events'] == 38:
                     break
                 await asyncio.sleep(0.1)
-            assert report['collection']['events'] == 37
+            assert report['collection']['events'] == 38
             assert report['collection']['total_tokens'] == status['collection']['total_tokens'] + 30
         async with stdio_client(params) as pipes, ClientSession(*pipes) as client:
             await client.initialize()
-            assert (await ask(client, 'get_collection_status'))['collection']['events'] == 37
+            assert (await ask(client, 'get_collection_status'))['collection']['events'] == 38
+            await compare_totals(client, app, cli('summary'), 'UTC')
         app.key('?', 'キー操作')
         print("PASS  all 5 tools, CLI totals, timezone reload, privacy, live append, reconnect, responsive TUI")
     finally:

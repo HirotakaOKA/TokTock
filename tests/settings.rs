@@ -71,6 +71,41 @@ fn blocked_config_does_not_recreate_or_destroy_any_file() {
 }
 
 #[test]
+fn a_failed_save_keeps_the_previous_settings_and_can_be_retried() {
+    let dir = tempdir().unwrap();
+    let home = Home::at(dir.path().to_owned()).unwrap();
+    let original = home.init().unwrap();
+    let before = fs::read(home.config_path()).unwrap();
+    let mut changed = original.clone();
+    changed.general.timezone = chrono_tz::UTC;
+
+    #[cfg(windows)]
+    let reader = {
+        use std::os::windows::fs::OpenOptionsExt;
+        fs::OpenOptions::new()
+            .read(true)
+            .share_mode(windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ)
+            .open(home.config_path())
+            .unwrap()
+    };
+    #[cfg(not(windows))]
+    let blocker = dir.path().join("config/write.lock");
+    #[cfg(not(windows))]
+    fs::create_dir(&blocker).unwrap();
+
+    let problem = home.save(&changed, &original).unwrap_err();
+    assert_eq!(problem.to_string(), toktock::config::WRITABLE);
+    assert_eq!(fs::read(home.config_path()).unwrap(), before);
+    assert_eq!(home.read().unwrap(), original);
+    #[cfg(windows)]
+    drop(reader);
+    #[cfg(not(windows))]
+    fs::remove_dir(&blocker).unwrap();
+    home.save(&changed, &original).unwrap();
+    assert_eq!(home.read().unwrap(), changed);
+}
+
+#[test]
 fn reject_network_roots_before_checking_for_files() {
     let mut cfg = Config::default();
     for dir in [

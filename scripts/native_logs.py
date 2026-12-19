@@ -1,4 +1,4 @@
-"""Run the actual Linux CLIs against synthetic SSE fixtures with bubblewrap and no external network."""
+"""Run actual CLIs against synthetic SSE fixtures on Linux with no external network."""
 
 import argparse
 import json
@@ -118,8 +118,8 @@ def check_shapes(folder, name):
 
 
 def run(root, server):
-    cx, cc, app = root / "cx", root / "cc", root / "app"
-    for path in (cx, cc, app):
+    cx, cc = root / "cx", root / "cc"
+    for path in (cx, cc):
         path.mkdir()
     base = f"http://127.0.0.1:{server.server_port}"
     env = dict(
@@ -139,6 +139,22 @@ def run(root, server):
     (cx / "config.toml").write_text(
         "check_for_update_on_startup=false\n[analytics]\nenabled=false\n", encoding="utf8"
     )
+    if os.environ.get("WINE_TEST_USR"):
+        from wine_test_runtime import prepare, win
+
+        wine = prepare(cx)
+        windows = dict(env)
+        windows.update(wine, CODEX_HOME=win(cx), CLAUDE_CONFIG_DIR=win(cc))
+
+    def invoke(command):
+        exe = Path(command[0] + ".exe")
+        if exe.is_file():
+            args = [win(a) if isinstance(a, Path) else a for a in command[1:]]
+            return subprocess.run(
+                [wine["WINELOADER"], win(exe), *args], env=windows, cwd=root, capture_output=True, timeout=60
+            )
+        return subprocess.run(command, env=env, cwd=root, capture_output=True, timeout=45)
+
     provider = f'model_providers.fixture={{name="Test",base_url="{base}/v1",wire_api="responses",supports_websockets=false}}'
     for command, folder in [
         (
@@ -176,18 +192,26 @@ def run(root, server):
     ]:
         server.seen.clear()
         name = Path(command[0]).name
-        raw = subprocess.run(
-            [command[0], "--version"], env=env, cwd=root, capture_output=True, timeout=15, check=True
-        )
+        raw = invoke([command[0], "--version"])
+        assert raw.returncode == 0, name
         print(name, re.search(rb"\d+\.\d+\.\d+(?:-[a-z]+\.\d+)?", raw.stdout).group().decode())
-        result = subprocess.run(command, env=env, cwd=root, capture_output=True, timeout=45)
+        result = invoke(command)
         assert result.returncode == 0 and server.seen == [name], (name, result.returncode, server.seen)
         check_shapes(folder, name)
 
+    programs = sorted(Path("/tools").glob("toktock*"))
+    assert programs
+    for program in programs:
+        check_app(root, program, invoke, env["ANTHROPIC_AUTH_TOKEN"])
+
+
+def check_app(root, program, invoke, test_value):
+    app = root / program.stem
+    app.mkdir()
+    print("Checking", program.name)
+
     def cli(*args):
-        res = subprocess.run(
-            ["/tools/toktock", "--home", app, *args], env=env, cwd=root, capture_output=True, timeout=25
-        )
+        res = invoke([str(program.with_suffix("")), "--home", app, *args])
         assert res.returncode == 0, args
         return json.loads(res.stdout)
 
@@ -212,18 +236,20 @@ def run(root, server):
     assert tuple(totals["claude_code"][k] for k in fields) == (100, 2000, 500, 50, 0, 2650, 0)
     for path in [p for p in app.rglob("*") if p.is_file()]:
         content = path.read_bytes()
-        for text in [IN_TEXT, OUT_TEXT, str(root), env["ANTHROPIC_AUTH_TOKEN"]]:
-            assert text.encode() not in content
+        for text in [IN_TEXT, OUT_TEXT, str(root), str(root).replace("/", "\\"), test_value]:
+            assert all(text.encode(enc) not in content for enc in ("utf-8", "utf-16-le"))
     print(
         "PASS 110 + 2650 = 2760 tokens, model provenance, cache breakdown, restart, verification and privacy"
     )
 
 
-def launch():
+def launch(temp):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("toktock", type=Path)
     parser.add_argument("--codex", default="codex")
     parser.add_argument("--claude", default="claude")
+    parser.add_argument("--also", type=Path, help="Check the same logs with another TokTock executable")
+    parser.add_argument("--wine-usr", type=Path, help="Debian Wine 10 usr tree, used only for .exe files")
     args = parser.parse_args()
     cmd = [
         "bwrap",
@@ -252,11 +278,21 @@ def launch():
         "--dir",
         "/tools",
     ]
-    for name in ("codex", "claude", "toktock"):
-        path = shutil.which(str(getattr(args, name)))
-        if not path:
+    tools = dict(codex=args.codex, claude=args.claude, toktock=args.toktock)
+    if args.also:
+        tools["toktock-other"] = args.also
+    if args.wine_usr:
+        from wine_test_runtime import mounts
+
+        cmd.extend(mounts(args.wine_usr, temp))
+    for name, raw in tools.items():
+        windows = Path(raw).suffix.lower() == ".exe"
+        if windows and not args.wine_usr:
+            parser.error("Windows binaries need --wine-usr")
+        path = raw if windows else shutil.which(str(raw))
+        if not path or not Path(path).is_file():
             parser.error(f"Missing executable for {name}")
-        cmd.extend(["--ro-bind", str(Path(path).resolve()), f"/tools/{name}"])
+        cmd.extend(["--ro-bind", str(Path(path).resolve()), f"/tools/{name}" + (".exe" if windows else "")])
     cmd.extend(
         [
             "--ro-bind",
@@ -279,12 +315,13 @@ def launch():
             "/test.py",
         ]
     )
-    return subprocess.run(cmd, timeout=160).returncode
+    return subprocess.run(cmd, timeout=300).returncode
 
 
 if __name__ == "__main__":
     if Path(__file__).resolve() != Path("/test.py") or os.environ.get("HOME") != "/tmp":
-        raise SystemExit(launch())
+        with tempfile.TemporaryDirectory() as scratch:
+            raise SystemExit(launch(Path(scratch)))
     with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as server:
         server.seen = []
         threading.Thread(target=server.serve_forever, daemon=True).start()

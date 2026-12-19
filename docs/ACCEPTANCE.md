@@ -26,7 +26,7 @@
 |AT-12|確認|不正な値、同時編集、書き込み失敗の後も元の設定は同じ。長い日本語のパスの編集、収集先の追加と削除、再構築も検査。Windows 版ではファイルの置換を禁止した状態で失敗させ、解除後に再試行できた|
 |AT-13|確認|TUI を動かしたまま接続、30トークンの追記、切断、再接続を実施。Windows 版では別に3接続を同時に試し、書き込み途中の未確定の値が返らないことを確認|
 |AT-14|確認|Python MCP SDK、Codex CLI、Claude Code のそれぞれから5つのツールを実行。標準出力の各行を JSON として検査|
-|AT-15|一部|Wine で日本語と空白を含む新しいフォルダーに ZIP を展開し、別の作業場所から起動。Windows の標準ユーザー環境では未実施|
+|AT-15|一部|Wine で日本語と空白を含む新しいフォルダーに ZIP を展開し、別の作業場所から起動。Wine 上の [IsUserAnAdmin](https://learn.microsoft.com/en-us/windows/win32/api/shlobj_core/nf-shlobj_core-isuseranadmin) は真を返した。Windows の標準ユーザーでは未検証|
 |AT-16|確認|Linux で1,000ファイルのサイズを約19 MiB から約316 MiB に増やして比較。[測定方法と数値](PERFORMANCE.md) を参照|
 |AT-17|確認|親子、複数セッション、同じ応答の引き継ぎを検査。帰属の根拠がない応答を親や子に振り分けなかった|
 |AT-18|確認|WAL への書き込みを検知してプロセスを強制終了。再起動と再収集で重複なし。DB への書き込み失敗時は読み取り位置も戻った。初回収集中にキーで終了し、再起動して残りを取り込む操作も検査|
@@ -46,6 +46,8 @@
 
 `packaging/windows/console_events.py` は、ZIP を展開した後、試験用の疑似コンソールで [WriteConsoleInputW](https://learn.microsoft.com/en-us/windows/console/writeconsoleinput) を使う。枠外の移動では表示が変わらず、枠内で展開した。フォーカスを外して9秒待っても縮まず、戻すと無操作で小型表示に戻った。この試験だけでは、実際の端末がポインターの動きを通知するかは分からない。
 
+Wine 10 の疑似コンソールで、[制御シーケンスの処理](https://learn.microsoft.com/en-us/windows/console/setconsolemode) を有効にしても、画面のバッファーに制御文字が残った。出力の途中に改行が入ったり、空白が消去命令に置き換わったりしたため、改行だけを除くと差分描画の桁がずれた。そこで、日付変更と連続追記の試験では [ReadConsoleOutputCharacterW](https://learn.microsoft.com/en-us/windows/console/readconsoleoutputcharacter) で試験用コンソールのバッファーを直接読み、`pyte` で描画を再現した。Windows Terminal での文字幅や配置は判定していない。
+
 ## 数値の照合
 
 - `scripts/native_logs.py` で実際の Linux 版と Wine 上の Windows 版の CLI に合成応答を書き出させた。Codex CLI は新旧2形式を残し、Claude Code は同じ応答を2行に分けた。両方のログを両方の TokTock で検査した。再起動と全件検査を経ても110と2,650の計2,760トークン。モデル名は1件がターンでの指定、1件が応答の記録で、不明は0件だった。
@@ -54,7 +56,9 @@
 - `scripts/settings_check.py` で、画面から日本語と空白を含む3か所を指定した。表示順、テーマ、提供元別の割合を変えて再起動し、数値を CLI と照合した。1か所を外すと37応答を保ったまま、診断に前回分の1ファイルが表示された。`rebuild` 後は36応答になり、3期間とも差は110トークン。元の DB の内容は変わらなかった。
 - `scripts/replay_check.py` は提供元ごとに8セッション、各30応答を作り、重複や訂正を入れる前の数値を正解とする。Linux で32通り、Windows 版を Wine で4通り試した。各480応答について、書きかけ、追記、再起動、複製、元ファイル削除、完全な再検査の各段階で内訳と合計が一致した。
 - `scripts/mcp_client.py` は日付が変わる時刻の違いを利用し、一方の「今日」だけに入る101トークンを用意する。試験時の日本時間の今日、今週、今月は19,739、237,310、293,226。UTC に変えると19,840、197,915、293,226。30トークンを追記した後は19,870、197,945、293,256だった。実行する日によって週と月が変わる。
-- `scripts/calendar_check.py` は [Python の zoneinfo](https://docs.python.org/ja/3/library/zoneinfo.html) と `tzdata` 2026.6 を使い、IANA 2026f の598地域で日・週・月の境界を計算した。2026年の前後を含む期間に1,462応答を用意し、MCP が返した計258,934区間の開始・終了、件数、合計が一致した。旧版 `3efe1b6` はカサブランカの2026年9月21日の始まりを UTC で1時間早く返した。
+- `scripts/calendar_check.py` は [Python の zoneinfo](https://docs.python.org/ja/3/library/zoneinfo.html) と `tzdata` 2026.6 を使い、IANA 2026f の598地域で日・週・月の境界を計算した。1,472応答を取り込み、2026年とその前後を含む検索範囲に入った1,462応答を照合した。MCP が返した計258,934区間の開始・終了、件数、合計が一致した。旧版 `3efe1b6` はカサブランカの2026年9月21日の始まりを UTC で1時間早く返した。
+- 端末と MCP を開いたまま、2026年12月19日から20日への切り替わりを確認した。ホストの時刻は変えていない。Linux 版を `Asia/Kabul` に設定し、記録を変更せずに待つと、今日が12,345から0に変わった。今週は12,655、今月は12,768のまま。67,890トークンを追記すると、画面、CLI、MCP のいずれも67,890、80,545、80,658になった。
+- 連続追記の試験では、Linux 版と Wine で動かした Windows 版のタイムゾーンを `Asia/Tokyo` に設定した。最初の状態と97回の追記後に、端末の表示、CLI、接続中の MCP を照合した。98回とも3期間の合計が入力から求めた値と一致した。最後の値は今日195,042、今週207,697、今月207,810。
 - Python MCP SDK 1.29.0、Codex CLI 0.172.0-alpha.2、Claude Code 2.1.353 から5つのツールを実行した。接続手順と公開する情報は [MCP の仕様](MCP_CONTRACT.md) に記した。
 
 外部通信を遮断して、Linux 版どうしと Wine 上の Windows 版どうしでクライアント登録から削除まで試した。日本語と空白を含むフォルダーに実行ファイルを置き、合成応答から読み取った2,760トークンを照合した。Codex は `app-server` 経由で、Claude Code はローカルの模擬サーバーが返した `tool_use` の指示で照会した。週の総数、提供元・モデル別の内訳、日別7区間の合計、セッション、収集状態が CLI と一致した。実行ファイル、設定、DB のハッシュは変わらなかった。外部の AI モデルは使っていない。
@@ -90,12 +94,15 @@ python scripts/replay_check.py target/release/toktock --seeds 32
 python scripts/terminal_check.py target/release/toktock
 python scripts/terminal_check.py target/release/toktock --sizes
 python scripts/settings_check.py target/release/toktock
+python scripts/midnight_check.py target/release/toktock --timezone Asia/Tokyo --updates-only 97
 python scripts/offline_check.py target/release/toktock
 python scripts/mcp_client.py target/release/toktock
 python scripts/calendar_check.py target/release/toktock
 python scripts/client_check.py target/release/toktock
 python scripts/native_logs.py target/release/toktock
 ```
+
+日付が変わる場面も試す場合は、指定した地域の午前0時の5分ほど前に `--updates-only 97` を外して実行する。Windows では実行ファイルの代わりに `dist/TokTock-Windows-x64.zip` を渡す。この試験には `pyte` と `tzdata` が必要。Wine 10 のときだけ `--console-bridge` を付ける。
 
 `native_logs.py` は Linux x64 用で、`bwrap`（bubblewrap）、Python 3、Codex CLI 0.172.0-alpha.2、Claude Code 2.1.353 を使った。`--codex` と `--claude` に各 CLI 本体のパスを指定できる。起動用のスクリプトは使わず、単体で動くバイナリを指定する。外部通信を遮断できなければ終了する。両 CLI と同じ OS 向けの TokTock があれば、合成ログの検査後に MCP の登録、照会、削除も試す。
 

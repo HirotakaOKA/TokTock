@@ -231,7 +231,7 @@ def check_ui(app, tools, bridge=False):
 
     folder, _, data = setup_release(app, tools)
     initial = sha(app.exe.read_bytes())
-    runner = console_helper(app, False) if bridge else app
+    runner = console_helper(app) if bridge else app
 
     @contextmanager
     def open_ui():

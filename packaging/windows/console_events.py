@@ -11,7 +11,7 @@ import tempfile
 import time
 
 from build import ARCHIVE, ROOT
-from conpty import Interactive, api, check, close
+from conpty import Coord, Interactive, api, check, close
 from smoke import Portable, require
 
 
@@ -33,7 +33,40 @@ class Record(c.Structure):
     _fields_ = [("kind", w.WORD), ("data", Payload)]
 
 
-def exercise_child(exe, with_events):
+def relay_wine_output(child, open_file):
+    # Wine 10 keeps the VT commands in the screen buffer, but its output pipe can
+    # insert line breaks inside a command and replace spaces with an erase command.
+    read = api("ReadConsoleOutputCharacterW", w.BOOL, w.HANDLE, w.LPWSTR, w.DWORD, Coord, w.LPDWORD)
+    handle = open_file("CONOUT$", 0x80000000, 3, None, 3, 0, None)
+    check(handle != w.HANDLE(-1).value)
+    width, height = 92, 26
+    cells = c.create_unicode_buffer(width * height)
+    count = w.DWORD()
+    previous = ""
+    try:
+        with Path("synthetic.vt").open("xb", buffering=0) as stream:
+            while child.poll() is None:
+                check(read(handle, cells, len(cells), Coord(), c.byref(count)))
+                require(count.value == len(cells), "unexpected Wine console size")
+                current = cells[:].rstrip(" ")
+                if current != previous:
+                    # Scrolling drops whole rows. Emit only the part not seen by the parser.
+                    offset = 0
+                    while not current.startswith(previous[offset:]):
+                        offset += width
+                        require(offset < len(previous), "lost data while reading the Wine console")
+                    stream.write(current[len(previous) - offset :].encode("utf-8"))
+                    previous = current
+                try:
+                    return child.wait(timeout=0.1)
+                except subprocess.TimeoutExpired:
+                    pass
+        return child.returncode
+    finally:
+        close(handle)
+
+
+def exercise_child(exe, mode):
     # This helper and the extracted TUI share only the pseudo-console created by the test.
     open_input = api(
         "CreateFileW", w.HANDLE, w.LPCWSTR, w.DWORD, w.DWORD, w.LPVOID, w.DWORD, w.DWORD, w.HANDLE
@@ -51,7 +84,9 @@ def exercise_child(exe, with_events):
         try:
             with subprocess.Popen([exe], stdin=reader, stdout=writer, stderr=writer) as child:
                 try:
-                    if not with_events:
+                    if mode == "--relay":
+                        return relay_wine_output(child, open_input)
+                    if mode == "--bridge":
                         Path("tui.pid").write_text(str(child.pid), encoding="ascii")
                         return child.wait()
                     for name, event in records:
@@ -89,8 +124,7 @@ def stays_hidden(ui, token, seconds):
     raise RuntimeError(f"unexpected transition to {token!r}")
 
 
-def console_helper(app, with_events):
-    mode = "--driver" if with_events else "--bridge"
+def console_helper(app, mode="--bridge"):
     return SimpleNamespace(
         exe=sys.executable,
         cmd=[sys.executable, "-X", "utf8", str(Path(__file__).resolve()), mode, str(app.exe)],
@@ -101,7 +135,7 @@ def console_helper(app, with_events):
 
 def exercise(app):
     with ExitStack() as stack:
-        ui = Interactive(console_helper(app, True), stack)
+        ui = Interactive(console_helper(app, "--driver"), stack)
         ui.expect("今月")
         try:
             send(app.cwd, "outside")
@@ -119,7 +153,7 @@ def exercise(app):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 3 and sys.argv[1] in ("--driver", "--bridge"):
-        raise SystemExit(exercise_child(sys.argv[2], sys.argv[1] == "--driver"))
+    if len(sys.argv) == 3 and sys.argv[1] in ("--driver", "--bridge", "--relay"):
+        raise SystemExit(exercise_child(sys.argv[2], sys.argv[1]))
     with tempfile.TemporaryDirectory() as temp:
         exercise(Portable(Path(temp), ROOT / "dist" / (ARCHIVE + ".zip")))

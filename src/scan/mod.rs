@@ -277,6 +277,10 @@ fn open_log(path: &Path) -> io::Result<File> {
     if !meta.is_file() || is_link(&meta) {
         return Err(ErrorKind::InvalidInput.into());
     }
+    #[cfg(windows)]
+    if !crate::windows::is_current_user(&file)? {
+        return Err(ErrorKind::PermissionDenied.into());
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;

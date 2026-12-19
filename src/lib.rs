@@ -9,3 +9,5 @@ pub mod report;
 pub mod scan;
 pub mod tui;
 pub mod update;
+#[cfg(windows)]
+mod windows;

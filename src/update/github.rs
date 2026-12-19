@@ -218,11 +218,8 @@ fn resolve_gh(path: &OsStr, cwd: &Path) -> Option<PathBuf> {
             return None;
         }
         #[cfg(windows)]
-        {
-            use std::path::{Component, Prefix};
-            if !matches!(dir.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))) {
-                return None;
-            }
+        if !crate::windows::local_drive(&dir) {
+            return None;
         }
         let dir = dir.canonicalize().ok()?;
         if in_cwd(&dir) {
@@ -233,7 +230,9 @@ fn resolve_gh(path: &OsStr, cwd: &Path) -> Option<PathBuf> {
             return None;
         }
         #[cfg(windows)]
-        if !exe.extension()?.eq_ignore_ascii_case(OsStr::new("exe")) {
+        if !crate::windows::local_drive(&exe)
+            || !exe.extension()?.eq_ignore_ascii_case(OsStr::new("exe"))
+        {
             return None;
         }
         #[cfg(unix)]

@@ -141,6 +141,13 @@ impl Ui {
     pub const COLORS: &'static [&'static str] = &["auto", "truecolor", "256", "16", "mono"];
 }
 
+fn local_source(path: &Path) -> bool {
+    let valid = path.is_absolute() && valid_path_text(path);
+    #[cfg(windows)]
+    let valid = valid && crate::windows::local_drive(path);
+    valid
+}
+
 fn valid_path_text(path: &Path) -> bool {
     path.to_str().is_some_and(|s| {
         !s.is_empty()
@@ -197,8 +204,7 @@ impl Config {
             ensure!(src.paths.len() <= 32, "収集元は各32か所までです。");
             for path in &src.paths {
                 ensure!(
-                    valid_path_text(path)
-                        && path.is_absolute()
+                    local_source(path)
                         && path.parent().is_some()
                         && !path.components().any(|c| matches!(c, Component::ParentDir))
                         && !path.is_file(),
@@ -242,9 +248,7 @@ impl Home {
         let absolute = std::path::absolute(path)?;
         #[cfg(windows)]
         ensure!(
-            matches!(absolute.components().next(),
-                Some(Component::Prefix(p)) if matches!(p.kind(),
-                std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_))),
+            crate::windows::local_drive(&absolute),
             "保存先にはローカルドライブのフォルダーを使ってください。"
         );
         Ok(Self(absolute))
@@ -396,7 +400,7 @@ pub fn roots(cfg: &Config) -> Vec<(Provider, PathBuf)> {
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from)
                 .or_else(|| home.as_ref().map(|p| p.join(default)));
-            if let Some(base) = dir.filter(|base| base.is_absolute() && valid_path_text(base)) {
+            if let Some(base) = dir.filter(|base| local_source(base)) {
                 result.push((p, base.join(folder)));
                 let archive = base.join("archived_sessions");
                 if p == Provider::Codex && archive.is_dir() {

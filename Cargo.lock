@@ -1669,6 +1669,7 @@ dependencies = [
  "toml",
  "unicode-width",
  "walkdir",
+ "windows-sys 0.61.2",
  "zip",
  "zstd",
 ]

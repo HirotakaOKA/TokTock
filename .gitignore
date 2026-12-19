@@ -1,6 +1,7 @@
 /target/
 /dist/
 /config/config.toml
+/config/write.lock
 /data/
 /logs/
 /updates/
@@ -16,5 +17,8 @@
 *.zip
 *.pdb
 *.tmp
+*.bak
+.venv/
+.ruff_cache/
 __pycache__/
 .env*

@@ -10,6 +10,16 @@ Rust and [rusqlite](https://docs.rs/rusqlite/) with the `bundled` feature let th
 
 Tests in a Linux pseudoterminal covered mouse movement, focus loss and recovery, resizing, and the quit key with Crossterm 0.29.0. The build included SQLite 3.55.0. Hover behavior in Windows Terminal requires a separate check.
 
+## Logo motion in 0.2.1
+
+The ordinary Ratatui layout draws the resting logo and decides whether the whole mark fits. `src/tui/render/wordmark.rs` shares the existing masks, horizontal palette and half-block encoder between the static and moving paths. Each T has a six-column slot. Each letter in the long mark has nine columns. Guard columns belong to one letter each. The largest temporary coverage layer holds 9 × 10 half-cell dots.
+
+For each letter, subtract its delay from the monotonic elapsed time and divide by its duration. Inside that interval, the depth is `sin(2πq) × sin²(πq) × 8/(3√3)`. The factor normalizes the peak to one. Outside the interval the depth is zero. Scale the source rectangles around the midpoint of the original letter. The shadow uses the same mask with 70% of the scale change and a bottom-right anchor. The center of each source dot stays inside the allowed height at the default settings. The rasterizer clips fractional coverage at the slot boundary. Composing partial edge coverage over the shadow makes small size changes visible even on the four-dot Ts. Full dots retain the original palette. There is no rotation.
+
+`src/tui/render/motion.rs` saves the live resting cells and reuses two patch buffers, 12 × 3 or 63 × 5 cells each. Every tick starts from the resting patch. Ratatui computes which cells changed and the existing backend writes those cells. During normal dashboard updates the full renderer skips this patch. Interruptions force a repair of its visible cells. At completion the saved cells replace the last moving patch and the buffers are released.
+
+The event loop adds the next deadline only while a run is active. A late wake uses elapsed time directly and skips missed frames. The default runs last 790 and 1,290 ms. Focus loss, an overlay, a layout change or a hidden logo can cancel a run. The normal data refresh, countdown and idle timeout remain independent. No extra worker, font, media decoder, network request or database access is needed.
+
 ## Codex limits in 0.2.0
 
 The [protocol research](LOG_FORMAT_RESEARCH.md#codex-account-limits-investigated-for-020) documents the installed version and the matching upstream source. The opt-in collector lives in `src/quota/`. It shares no counters, scans, filters or calendar boundaries with the token index. The UI receives a single replaceable value and sends refresh requests. It never waits on RPC or SQLite on the drawing thread.

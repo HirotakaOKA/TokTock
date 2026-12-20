@@ -1,6 +1,6 @@
 use crate::config::Ui;
 use ratatui::style::{Color, Modifier, Style};
-use std::{f32::consts::TAU, time::Duration};
+use std::f32::consts::TAU;
 
 #[derive(Clone, Copy)]
 struct Wave {
@@ -174,20 +174,32 @@ impl Palette {
         self.wave.is_some()
     }
 
-    pub fn animate(&mut self, elapsed: Duration) {
+    pub fn at_depth(mut self, z: f32) -> Self {
         if let Some(wave) = &mut self.wave {
-            wave.phase = (elapsed.as_secs_f64() % 8.0) as f32 * TAU / 8.0;
-            wave.glow = (2.0 * wave.phase).sin();
+            // Keep the violet and cyan ends in place. Only a small highlight travels.
+            wave.phase = z * 0.16;
+            wave.glow = z;
         }
+        self
     }
 
     pub fn logo_shadow(&self) -> Option<Style> {
         let shadow = self.shadow?;
-        let (Some(wave), Some(Color::Rgb(r, g, b))) = (self.wave, shadow.fg) else {
+        let Some(wave) = self.wave else {
             return Some(shadow);
         };
-        let [r, g, b] = [r, g, b].map(|v| (v as f32 + 10.0 * wave.glow).round() as u8);
-        Some(shadow.fg(Color::Rgb(r, g, b)))
+        let color = match shadow.fg? {
+            Color::Rgb(r, g, b) => {
+                let strength = if wave.light { -10.0 } else { 10.0 } * wave.glow;
+                let [r, g, b] = [r, g, b].map(|v| (v as f32 + strength).round() as u8);
+                Color::Rgb(r, g, b)
+            }
+            Color::Indexed(_) if wave.glow >= 0.55 => {
+                Color::Indexed(if wave.light { 146 } else { 61 })
+            }
+            c => c,
+        };
+        Some(shadow.fg(color))
     }
 
     pub fn logo_at(&self, row: usize, column: f32) -> Style {
@@ -216,5 +228,59 @@ impl Palette {
             (blue[i] + (end[i] - blue[i]) * hue.abs() + 7.0 * shade).round() as u8
         });
         style.fg(Color::Rgb(r, g, b))
+    }
+}
+
+// Mix fractional edge coverage only. Solid dots keep the exact palette entry.
+pub(super) fn tint(base: Style, under: Option<Style>, over: Style, amount: f32) -> Option<Style> {
+    if amount <= 0.025 {
+        return under;
+    }
+    if amount >= 0.975 {
+        return Some(over);
+    }
+    let bg = under.and_then(|s| s.fg).or(base.bg)?;
+    let fg = over.fg?;
+    let (a, b) = (rgb(bg), rgb(fg));
+    let [r, g, b] =
+        [0, 1, 2].map(|i| (a[i] as f32 + (b[i] as f32 - a[i] as f32) * amount).round() as u8);
+    let color = if matches!(fg, Color::Indexed(_)) {
+        // Restrict interpolation to the logo's cool ramp. Rounding each channel
+        // separately can introduce black, green and purple speckles on dark edges.
+        let ramp: &[u8] = if base.bg == Some(Color::Indexed(255)) {
+            &[
+                255, 189, 188, 153, 152, 147, 146, 145, 110, 109, 104, 103, 67, 66, 60, 61, 55, 25,
+                24, 23,
+            ]
+        } else {
+            &[
+                234, 236, 238, 240, 60, 61, 62, 67, 68, 73, 74, 80, 104, 105, 110, 111, 116, 117,
+                123, 141,
+            ]
+        };
+        let distance = |index: &&u8| {
+            let c = rgb(Color::Indexed(**index));
+            [r, g, b]
+                .into_iter()
+                .zip(c)
+                .map(|(a, b)| (i32::from(a) - i32::from(b)).pow(2))
+                .sum::<i32>()
+        };
+        Color::Indexed(*ramp.iter().min_by_key(distance).unwrap())
+    } else {
+        Color::Rgb(r, g, b)
+    };
+    (Some(color) != base.bg).then(|| base.fg(color))
+}
+
+fn rgb(color: Color) -> [u8; 3] {
+    match color {
+        Color::Rgb(r, g, b) => [r, g, b],
+        Color::Indexed(v @ 232..) => [8 + (v - 232) * 10; 3],
+        Color::Indexed(v @ 16..) => {
+            let i = v - 16;
+            [i / 36, i / 6 % 6, i % 6].map(|n| if n == 0 { 0 } else { 55 + 40 * n })
+        }
+        _ => unreachable!("logo motion needs truecolor or an indexed palette"),
     }
 }

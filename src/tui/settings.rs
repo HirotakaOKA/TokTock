@@ -180,7 +180,22 @@ fn rows(cfg: &Config) -> Vec<Row> {
         switch!(
             "Animate logo",
             ui.animate_logo,
-            "Animate the TT and TOKTOCK logos"
+            "Play a pulse when entering a logo view"
+        ),
+        switch!(
+            "Reduce motion",
+            ui.logo_animation.reduced_motion,
+            "Keep both logos still, even when looping"
+        ),
+        switch!(
+            "Play on startup",
+            ui.logo_animation.on_start,
+            "Play on the first screen as well as on entry"
+        ),
+        switch!(
+            "Loop logo",
+            ui.logo_animation.r#loop,
+            "Repeat the pulse while this view has focus"
         ),
         Row(
             "Database path",
@@ -771,6 +786,9 @@ mod tests {
             "Border",
             "Color depth",
             "Animate logo",
+            "Reduce motion",
+            "Play on startup",
+            "Loop logo",
             "Diagnostic log",
             "Hide models in MCP",
         ] {
@@ -802,6 +820,12 @@ mod tests {
                 border: "plain".into(),
                 color: "truecolor".into(),
                 animate_logo: false,
+                logo_animation: crate::config::LogoAnimation {
+                    reduced_motion: true,
+                    on_start: false,
+                    r#loop: true,
+                    ..Default::default()
+                },
                 ..Ui::default()
             }
         );

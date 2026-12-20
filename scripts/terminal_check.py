@@ -222,8 +222,25 @@ def exercise(exe, root, record):
     assert cfg["general"]["timezone"] == "UTC" and cfg["ui"]["compact_after_seconds"] == 1
     app = Console(exe, root, env)
     app.wait("demo-large")
-    app.key("\033[<35;3;2M", "UTC")
-    app.wait("Enter Details", timeout=2)
+
+    def enter_overview(key, marker):
+        # With a one-second idle timeout the view should collapse before its
+        # 1.29-second wave ends. Wait for visible text instead of a quiet PTY.
+        started = time.monotonic()
+        app.child.send(key)
+        while time.monotonic() - started < 1.0:
+            app.observe(0.015)
+            body = app.contents()
+            if "Overview" in body and marker in body:
+                return started
+        raise AssertionError(f"missing {marker} on entry\n{app.contents()}")
+
+    opened = enter_overview("\033[<35;3;2M", "UTC")
+    while "Enter Details" not in app.contents() and time.monotonic() - opened < 2:
+        app.observe(0.015)
+    elapsed = time.monotonic() - opened
+    assert "Enter Details" in app.contents() and 0.95 <= elapsed < 2, elapsed
+    print(f"PASS  one-second collapse during wave in {elapsed:.3f}s")
     app.key(" ", "Pinned")
     time.sleep(1.3)
     assert "Pinned" in app.wait()
@@ -233,7 +250,7 @@ def exercise(exe, root, record):
     assert "Time zone" in app.wait()
     app.key("\033")
     app.key("\033", "Enter Details")
-    app.key("\r", "Overview")
+    enter_overview("\r", "UTC")
     app.child.send("\033[O")
     time.sleep(1.3)
     assert "Overview" in app.wait(), "lost detail while switching window focus"

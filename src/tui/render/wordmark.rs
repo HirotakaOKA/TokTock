@@ -1,4 +1,7 @@
 use super::{Palette, Span, Text};
+use crate::{config::LogoAnimation, tui::palette::tint};
+use ratatui::{buffer::Buffer, layout::Rect, style::Style};
+use std::time::Duration;
 
 const FACE: [&str; 8] = [
     "#######   #####   ##   ##  #######   #####    #####   ##   ##",
@@ -39,21 +42,25 @@ fn pixels(mask: &[&str], row: usize, p: Palette) -> Text {
         }
     };
     (0..=mask[0].len())
-        .map(|x| match (pixel(x, row * 2), pixel(x, row * 2 + 1)) {
-            (Some(top), Some(bottom)) if top == bottom => {
-                let mut fill = top;
-                fill.bg = top.fg;
-                Span::styled("█", fill)
-            }
-            (Some(mut top), Some(bottom)) => {
-                top.bg = bottom.fg;
-                Span::styled("▀", top)
-            }
-            (Some(top), None) => Span::styled("▀", top),
-            (None, Some(bottom)) => Span::styled("▄", bottom),
-            (None, None) => Span::raw(" "),
+        .map(|x| {
+            let (symbol, style) = block(pixel(x, row * 2), pixel(x, row * 2 + 1));
+            Span::styled(symbol, style)
         })
         .collect()
+}
+
+// The static and moving paths share both the source masks and half-block encoding.
+fn block(top: Option<Style>, bottom: Option<Style>) -> (&'static str, Style) {
+    match (top, bottom) {
+        (Some(mut top), Some(bottom)) => {
+            let symbol = if top == bottom { "█" } else { "▀" };
+            top.bg = bottom.fg;
+            (symbol, top)
+        }
+        (Some(top), None) => ("▀", top),
+        (None, Some(bottom)) => ("▄", bottom),
+        (None, None) => (" ", Style::default()),
+    }
 }
 
 pub(super) fn mini(p: Palette) -> [Text; 3] {
@@ -79,49 +86,189 @@ pub(super) fn full(p: Palette) -> [Text; HEIGHT] {
     })
 }
 
+/// A letter owns its original width and one guard column on either side.
+/// Neighbouring guards never share a cell, even at opposite depth extremes.
+#[derive(Clone, Copy)]
+pub(in crate::tui) struct Mark {
+    pub area: Rect,
+    mask: &'static [&'static str],
+    stride: usize,
+    palette: Palette,
+    delay: Duration,
+    duration: Duration,
+    amplitude: f32,
+    vertical: f32,
+    shadow: bool,
+}
+
+impl Mark {
+    pub fn new(
+        area: Rect,
+        compact: bool,
+        palette: Palette,
+        settings: LogoAnimation,
+    ) -> Option<Self> {
+        let (mask, count, rows, pulse) = if compact {
+            (INITIALS.as_slice(), 2, 3, settings.compact)
+        } else {
+            (FACE.as_slice(), 7, HEIGHT, settings.expanded)
+        };
+        let amplitude = pulse.scale_amplitude;
+        let required = if compact { MINI_WIDTH } else { WIDTH + 4 };
+        if !palette.can_animate()
+            || amplitude == 0.0
+            || area.height < rows as u16
+            || area.width < required as u16
+        {
+            return None;
+        }
+        let stride = (mask[0].len() + 2) / count;
+        let width = (stride * count) as u16;
+        // Compact already reserves a pad on the left inside the frame. Overview
+        // centers the existing 62 columns, including the right-hand shadow.
+        let origin = if compact {
+            area.x
+        } else {
+            area.x + area.width.checked_sub(width - 1)? / 2
+        };
+        let area = Rect::new(origin.checked_sub(1)?, area.y, width, rows as u16);
+        Some(Self {
+            area,
+            mask,
+            stride,
+            palette,
+            delay: Duration::from_millis(pulse.character_delay_ms.into()),
+            duration: Duration::from_millis(pulse.character_duration_ms.into()),
+            amplitude,
+            vertical: pulse.vertical_amplitude * 2.0,
+            shadow: pulse.shadow_enabled,
+        })
+    }
+
+    fn count(self) -> usize {
+        self.area.width as usize / self.stride
+    }
+
+    pub fn length(self) -> Duration {
+        self.duration + self.delay * (self.count() - 1) as u32
+    }
+
+    fn depth(self, t: Duration, letter: usize) -> f32 {
+        let local = t.saturating_sub(self.delay * letter as u32);
+        if local.is_zero() || local >= self.duration {
+            return 0.0;
+        }
+        // The peak of sin(2x) sin²(x) is 3√3/8. Normalize so the configured
+        // amplitude is the actual peak and a four-dot T still visibly changes.
+        let x = std::f32::consts::PI * local.div_duration_f32(self.duration);
+        (2.0 * x).sin() * x.sin().powi(2) * (8.0 / (3.0 * 3.0_f32.sqrt()))
+    }
+
+    pub fn paint(self, target: &mut Buffer, t: Duration) {
+        for i in 0..self.count() {
+            let z = self.depth(t, i);
+            if z.abs() < 0.0001 {
+                continue;
+            }
+            let glyph = Glyph {
+                mark: self,
+                start: i * self.stride,
+            };
+            glyph.paint(target, z);
+        }
+    }
+}
+
+struct Glyph {
+    mark: Mark,
+    start: usize,
+}
+
+// The largest slot is 9 columns by 10 half rows. Deposit the transformed
+// source rectangles into it. A nearest-dot lookup would round away both pulses.
+type Coverage = [[f32; 9]; 10];
+
+impl Glyph {
+    fn raster(&self, scale: f32, offset: [f32; 2]) -> Coverage {
+        let mut layer = [[0.0; 9]; 10];
+        let m = self.mark;
+        let width = m.stride - 2;
+        let height = m.mask.len();
+        let ox = 1.0 + offset[0] + width as f32 * 0.5 * (1.0 - scale);
+        let oy = offset[1] + height as f32 * 0.5 * (1.0 - scale);
+        for (y, row) in m.mask.iter().enumerate() {
+            let top = oy + y as f32 * scale;
+            for x in 0..width {
+                if row.as_bytes()[self.start + x] != b'#' {
+                    continue;
+                }
+                let left = ox + x as f32 * scale;
+                let bottom = top + scale;
+                let right = left + scale;
+                let y_end = (bottom.ceil() as usize).min(m.area.height as usize * 2);
+                let x_end = (right.ceil() as usize).min(m.stride);
+                for (dy, row) in layer[..y_end].iter_mut().enumerate().skip(top as usize) {
+                    let h = bottom.min(dy as f32 + 1.0) - top.max(dy as f32);
+                    for (dx, dot) in row[..x_end].iter_mut().enumerate().skip(left as usize) {
+                        let w = right.min(dx as f32 + 1.0) - left.max(dx as f32);
+                        *dot += w * h;
+                    }
+                }
+            }
+        }
+        layer
+    }
+
+    fn paint(&self, target: &mut Buffer, z: f32) {
+        let m = self.mark;
+        let p = m.palette.at_depth(z);
+        let delta = m.amplitude * z;
+        let height = m.mask.len() as f32;
+        // Keep the first and last dot centers inside the vertical envelope.
+        let shift = (m.vertical * z).clamp(
+            (height - 1.0) * delta * 0.5 - 0.49,
+            m.area.height as f32 * 2.0 - height + 0.49 - (height - 1.0) * delta * 0.5,
+        );
+        let face = self.raster(1.0 + delta, [0.0, shift]);
+        // The shadow grows more slowly, with its far edge anchored to the slot.
+        let ds = if m.shadow { delta * 0.7 } else { 0.0 };
+        let offset = |n: usize| 1.0 - ds * n as f32 * 0.5;
+        let shadow = self.raster(1.0 + ds, [offset(m.stride - 2), offset(m.mask.len())]);
+        let shade = if m.shadow { p } else { m.palette }.logo_shadow();
+        let last = m.mask[0].len() - 1;
+        for row in 0..m.area.height as usize {
+            for col in 0..m.stride {
+                let x = self.start + col;
+                let u = x.saturating_sub(1).min(last) as f32 / last as f32;
+                let ink = p.logo_at(row, u);
+                let dot = |y: usize| {
+                    let under = shade.and_then(|s| tint(p.base, None, s, shadow[y][col]));
+                    // Accentuate partial outer dots in the direction of travel.
+                    // Endpoints retain their exact 0 and 1 coverage.
+                    let a = face[y][col];
+                    tint(p.base, under, ink, a + z * 0.75 * a * (1.0 - a))
+                };
+                let (symbol, style) = block(dot(row * 2), dot(row * 2 + 1));
+                let cell = &mut target[(m.area.x + x as u16, m.area.y + row as u16)];
+                cell.reset();
+                cell.set_style(p.base).set_symbol(symbol).set_style(style);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::config::Ui;
-    use ratatui::{
-        buffer::Buffer,
-        layout::Rect,
-        widgets::{Paragraph, Widget},
-    };
-    use std::time::Duration;
+    use ratatui::widgets::{Paragraph, Widget};
 
-    fn draw<const N: usize>(lines: [Text; N], width: usize) -> Buffer {
-        let area = Rect::new(0, 0, width as u16, N as u16);
-        let mut buffer = Buffer::empty(area);
-        Paragraph::new(Vec::from(lines)).render(area, &mut buffer);
-        buffer
-    }
-
-    fn frames(mut p: Palette, millis: u64) -> [Buffer; 2] {
-        p.animate(Duration::from_millis(millis));
-        [draw(mini(p), MINI_WIDTH), draw(full(p), WIDTH)]
-    }
-
-    fn check_frame(before: &Buffer, after: &Buffer) {
-        assert_eq!(before.area, after.area);
-        assert_ne!(before[(0, 0)].fg, after[(0, 0)].fg);
-        assert!((1..after.area.width).any(|x| {
-            let cell = &after[(x, 0)];
-            cell.symbol() == "█" && cell.fg != after[(0, 0)].fg
-        }));
-        for (a, b) in before.content().iter().zip(after.content()) {
-            assert_eq!(a.symbol(), b.symbol());
-            assert_eq!(a.modifier, b.modifier);
-            if a.symbol() == " " {
-                assert_eq!(a, b);
-            }
-        }
+    fn shape(compact: bool, p: Palette) -> Mark {
+        Mark::new(Rect::new(2, 1, 80, 5), compact, p, LogoAnimation::default()).unwrap()
     }
 
     #[test]
-    fn both_wordmarks_flow_without_moving_a_single_cell() {
-        let restricted = std::env::var_os("NO_COLOR").is_some()
-            || std::env::var("TERM").is_ok_and(|s| s == "dumb");
+    fn identity_raster_matches_original_cells_and_shadow() {
         for theme in ["dark", "light"] {
             for color in ["truecolor", "256"] {
                 let p = Palette::new(&Ui {
@@ -129,17 +276,32 @@ mod tests {
                     color: color.into(),
                     ..Ui::default()
                 });
-                assert_eq!(p.can_animate(), !restricted);
-                let start = frames(p, 0);
-                assert_eq!(start, frames(p, 8000));
-                for time in [1200, 2600, 4000, 6300] {
-                    let next = frames(p, time);
-                    if restricted {
-                        assert_eq!(start, next);
+                if !p.can_animate() {
+                    continue;
+                }
+                for compact in [true, false] {
+                    let m = shape(compact, p);
+                    let rect = Rect::new(0, 0, 84, 8);
+                    let mut expected = Buffer::empty(rect);
+                    expected.set_style(rect, p.base);
+                    let mut actual = expected.clone();
+                    let lines = if compact {
+                        mini(p).to_vec()
                     } else {
-                        for (before, after) in start.iter().zip(next.iter()) {
-                            check_frame(before, after);
+                        full(p).to_vec()
+                    };
+                    Paragraph::new(lines).render(Rect::new(2, 1, 80, 5), &mut expected);
+                    for i in 0..m.count() {
+                        Glyph {
+                            mark: m,
+                            start: i * m.stride,
                         }
+                        .paint(&mut actual, 0.0);
+                    }
+                    assert_eq!(actual, expected, "{theme} {color} compact={compact}");
+                    for t in [Duration::ZERO, m.length(), Duration::from_secs(3600)] {
+                        m.paint(&mut actual, t);
+                        assert_eq!(actual, expected);
                     }
                 }
             }
@@ -147,7 +309,63 @@ mod tests {
     }
 
     #[test]
-    fn fallback_wordmarks_are_static() {
+    fn all_glyphs_grow_and_recede_about_their_own_center() {
+        let p = Palette::new(&Ui {
+            color: "truecolor".into(),
+            ..Ui::default()
+        });
+        if !p.can_animate() {
+            return;
+        }
+        for compact in [true, false] {
+            let m = shape(compact, p);
+            assert_eq!(m.count(), if compact { 2 } else { 7 });
+            assert_eq!(m.length().as_millis(), if compact { 790 } else { 1290 });
+            for i in 0..m.count() {
+                let offset = m.delay * i as u32;
+                let peak = offset + m.duration / 3;
+                assert_eq!(m.depth(offset, i), 0.0);
+                assert_eq!(m.depth(offset + m.duration, i), 0.0);
+                assert!((1.0 - m.depth(peak, i)).abs() < 1e-5);
+                assert!((1.0 + m.depth(peak + m.duration / 3, i)).abs() < 1e-5);
+                for j in 0..m.count() {
+                    if j != i {
+                        assert!(m.depth(peak, j) < 0.95);
+                    }
+                }
+                let glyph = Glyph {
+                    mark: m,
+                    start: i * m.stride,
+                };
+                let mass = |scale| {
+                    let pixels = glyph.raster(scale, [0., 0.]);
+                    for row in &pixels {
+                        for v in &row[..m.stride] {
+                            assert!((0.0..=1.00001).contains(v));
+                        }
+                        if m.mask[0].as_bytes()[glyph.start..glyph.start + m.stride - 2]
+                            .iter()
+                            .all(|&c| c == b'#')
+                        {
+                            for x in 0..m.stride / 2 {
+                                assert!(
+                                    (row[x] - row[m.stride - x - 1]).abs() < 1e-5,
+                                    "T must stay symmetric"
+                                );
+                            }
+                        }
+                    }
+                    pixels.into_iter().flatten().sum::<f32>()
+                };
+                let base = mass(1.0);
+                assert!(mass(1.0 + m.amplitude) > base * 1.06);
+                assert!(mass(1.0 - m.amplitude) < base * 0.90);
+            }
+        }
+    }
+
+    #[test]
+    fn limited_terminals_never_request_a_motion_surface() {
         for (theme, color, border) in [
             ("mono", "truecolor", "plain"),
             ("dark", "mono", "plain"),
@@ -161,8 +379,12 @@ mod tests {
                 border: border.into(),
                 ..Ui::default()
             });
-            assert!(!p.can_animate());
-            assert_eq!(frames(p, 0), frames(p, 3300));
+            for compact in [true, false] {
+                assert!(
+                    Mark::new(Rect::new(2, 1, 80, 5), compact, p, LogoAnimation::default())
+                        .is_none()
+                );
+            }
         }
     }
 }

@@ -32,7 +32,9 @@ type Text = Line<'static>;
 
 mod chart;
 mod limits;
+mod motion;
 mod wordmark;
+pub(super) use motion::Motion;
 
 fn clip(s: &str, width: usize) -> String {
     if s.width() <= width {
@@ -1144,8 +1146,8 @@ fn put_line(frame: &mut Frame, area: &mut Rect, line: Text) {
     area.height -= 1;
 }
 
-pub fn draw(frame: &mut Frame, a: &mut App, elapsed: std::time::Duration) -> bool {
-    let mut p = Palette::new(&a.cfg.ui);
+pub(super) fn draw(frame: &mut Frame, a: &mut App) -> Option<wordmark::Mark> {
+    let p = Palette::new(&a.cfg.ui);
     let compact = a.page == Page::Compact;
     let rect = frame_size(frame.area(), compact);
     a.area = rect;
@@ -1154,7 +1156,7 @@ pub fn draw(frame: &mut Frame, a: &mut App, elapsed: std::time::Duration) -> boo
     let now = Timestamp::now().as_second();
     if rect.width < 12 || rect.height < 3 {
         frame.render_widget(Paragraph::new("TokTock\nResize").style(p.base), rect);
-        return false;
+        return None;
     }
     let w = rect.width as usize;
     let borders = if p.ascii {
@@ -1215,7 +1217,7 @@ pub fn draw(frame: &mut Frame, a: &mut App, elapsed: std::time::Duration) -> boo
     }
     if let Some(editor) = &a.settings {
         editor.draw(frame, area, p);
-        return false;
+        return None;
     }
     if let Some(dates) = &a.dates {
         if area.height >= 2 {
@@ -1228,10 +1230,6 @@ pub fn draw(frame: &mut Frame, a: &mut App, elapsed: std::time::Duration) -> boo
         put_line(frame, &mut area, text(format!("{dates}_"), p.selected));
     }
     let height = area.height as usize;
-    let motion = a.cfg.ui.animate_logo && p.can_animate();
-    if motion {
-        p.animate(elapsed);
-    }
     let mut clock_rows = 0..0;
     let (mut lines, logo_rows) = match (&a.data, a.page) {
         (_, Page::Help) => (help(p, width), 0),
@@ -1286,7 +1284,19 @@ pub fn draw(frame: &mut Frame, a: &mut App, elapsed: std::time::Duration) -> boo
             .flatten()
             .any(|w| w.resets_at.is_some_and(|s| s > now));
     frame.render_widget(Paragraph::new(lines).scroll((a.scroll as u16, 0)), area);
-    motion && a.scroll < logo_rows
+    let ui = &a.cfg.ui;
+    let options = ui.logo_animation;
+    if logo_rows == 0
+        || a.scroll != 0
+        || a.dates.is_some()
+        || !ui.animate_logo
+        || !options.enabled
+        || options.reduced_motion
+        || options.renderer == crate::config::LogoRenderer::Existing
+    {
+        return None;
+    }
+    wordmark::Mark::new(area, compact, p, options)
 }
 
 #[cfg(test)]

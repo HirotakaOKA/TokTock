@@ -1,6 +1,6 @@
 # Query TokTock through MCP
 
-TokTock 0.2.0 runs a read-only Model Context Protocol (MCP) server over standard input and output. It reads the last scan from local SQLite. You can close the dashboard and keep querying the data. To refresh it, run `.\toktock.exe scan` separately or leave the dashboard open.
+TokTock 0.2.1 runs a read-only Model Context Protocol (MCP) server over standard input and output. It reads the last scan from local SQLite. You can close the dashboard and keep querying the data. To refresh it, run `.\toktock.exe scan` separately or leave the dashboard open.
 
 ## Decide what to share
 

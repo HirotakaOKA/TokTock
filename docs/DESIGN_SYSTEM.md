@@ -4,7 +4,7 @@ The compact view puts today's total, the week so far, and the month so far in on
 
 ## Reading the Codex meter
 
-Version 0.2.0 uses the top edge of the compact frame for a single meter. The title, calendar totals, weekly model shares and right-hand scan time retain their roles. **Codex 7d** identifies the source and the length of the official window. **Week** below it remains a local calendar total. The meter stays independent of the filters.
+Since version 0.2.0, TokTock uses the top edge of the compact frame for a single meter. The title, calendar totals, weekly model shares and right-hand scan time retain their roles. **Codex 7d** identifies the source and the length of the official window. **Week** below it remains a local calendar total. The meter stays independent of the filters.
 
 - One percentage drives both the number and the filled length. At a width of 25 cells the 68% reading fills exactly 17. Unicode uses eighths of a cell. ASCII uses `#` and `.` rounded to whole cells. Read the number for the exact percentage.
 - Below the warning threshold the meter uses the hint color. It turns amber with `!` at 70% and coral with `!!` at 90% by default. On light backgrounds the existing darker cyan, orange and red fills keep contrast. The marks and numbers work without color. Warnings never imply permission or denial.
@@ -16,12 +16,47 @@ Version 0.2.0 uses the top edge of the compact frame for a single meter. The tit
 
 At the default size of 76 columns by 5 rows, the two initial letters take three rows beside the totals. In **Overview**, the full wordmark uses a 61-column, eight-pixel-high pattern. A one-column, half-row offset creates its shadow. The block characters `▀`, `▄`, and `█` fit both layers into five text rows.
 
-Version 0.1.2 adds a violet, blue, and cyan gradient that moves to the right. One cycle takes eight seconds. The shading rises and falls every four seconds. The gradient scales to each logo's width so both initial letters see the full range of colors. Truecolor varies the shadow as well. In 256 colors the face uses five shades and the shadow stays still.
+Version 0.2.1 animates the same violet, blue and cyan lettering. Each letter grows about its center, recedes and returns to its starting size. The shadow changes size, offset and brightness with it. The first T stays upright. The wave travels from left to right once each time you enter a view. Numbers, chart positions, controls and hit areas stay fixed.
 
-- To stop the effect, press `4` and choose **Animate logo** below **Color depth**. Press `Space` and then `s` to save. You can also set `animate_logo = false` under `[ui]`.
-- ASCII borders, `TERM=dumb`, monochrome, `NO_COLOR`, and 16-color modes keep the logo still. ASCII uses `#` for the letters. Monochrome drops the shadow and keeps bold text, brackets, underlines, and selection marks.
-- When the logo is visible, the event loop schedules one frame every 125 ms. It uses the existing terminal event poll. Ratatui compares successive buffers and writes changed cells. Animation never requests a scan, reads the database, changes the mouse area, or resets the idle timer.
-- Hidden logos, other views, and disabled animation have no animation deadline. Focus loss pauses the clock on terminals that report it. Returning to the window resumes the effect. Ordinary status, scan, and input updates still work.
+| View | Size relative to rest | Start delay per letter | Duration per letter | Total time |
+|---|---:|---:|---:|---:|
+| Compact | 90% to 110% | 140 ms | 650 ms | 790 ms |
+| Overview | 92% to 108% | 90 ms | 750 ms | 1,290 ms |
+
+Press `4` and scroll past **Color depth**. Turn **Animate logo** off or **Reduce motion** on with `Space`, then save with `s`. **Play on startup** defaults to on. **Loop logo** defaults to off. A one-time pulse ends if the terminal reports focus loss or a resize. Subsequent data updates leave the logo still. When looping, motion resumes when the focused view has room again.
+
+ASCII borders, `TERM=dumb`, monochrome, `NO_COLOR` and 16-color modes keep the logo still. ASCII uses `#` for the letters. Monochrome drops the shadow and keeps bold text, brackets, underlines and selection marks. The exact edges depend on how the terminal font draws half blocks. Use ASCII if you see gaps.
+
+### Optional settings in config.toml
+
+If you edit by hand, quit TokTock first. Add missing tables only once. To use the defaults, omit all three tables.
+
+```toml
+[ui.logo_animation]
+on_start = true
+loop = false
+reduced_motion = false
+fps = 24
+renderer = "auto"
+
+[ui.logo_animation.compact]
+scale_amplitude = 0.10
+character_delay_ms = 140
+character_duration_ms = 650
+shadow_enabled = true
+
+[ui.logo_animation.expanded]
+scale_amplitude = 0.08
+character_delay_ms = 90
+character_duration_ms = 750
+shadow_enabled = true
+vertical_amplitude = 0.0
+```
+
+- `animate_logo = false` in `[ui]` or `enabled = false` in `[ui.logo_animation]` disables motion. Either takes priority. Saving settings consolidates these switches into the older `animate_logo` key.
+- Use 20 to 30 frames per second. Both `auto` and `half_block` use the existing half blocks on supported terminals. Choose `existing` for the static drawing.
+- Set the scale amplitude from 0.0 to 0.15 in compact mode and 0.0 to 0.08 in **Overview**. Zero disables motion in that view. Use 50 to 500 ms between letters and 300 to 3,000 ms per letter.
+- Set `shadow_enabled = false` to keep the original shadow fixed. In **Overview**, `vertical_amplitude` accepts 0.0 to 0.8 text rows. Motion stays within the logo area. Compact mode requires zero.
 
 ## How the layout adapts
 
@@ -71,11 +106,13 @@ On terminals that report mouse movement, the pointer opens **Overview** when it 
 
 ## Design and verification
 
-The 0.1.0 dashboard used similar gray text for labels and controls. Trend bars and model shares also looked alike. Version 0.1.1 introduced period colors, TT beside the counts, and the large wordmark in **Overview**. It reserved space for names and percentages before adding bars. The same measurements and lettering carry over to 0.1.2 and 0.2.0.
+The 0.1.0 dashboard used similar gray text for labels and controls. Trend bars and model shares also looked alike. Version 0.1.1 introduced period colors, TT beside the counts, and the large wordmark in **Overview**. It reserved space for names and percentages before adding bars. The same measurements and lettering carry over through 0.2.1.
 
 We used [UI/UX Pro Max 2.15.0](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill/tree/0e3b53b6ee21e4c5e7c2b8a0a2daf55238f98eb2) in a separate development folder. The pixel typography, contrast, and chart searches informed the stepped letters and the single-row share bar. The reduced and continuous motion guidance led to one moving element, a stop control, and static fallbacks.
 
 For 0.2.0 we searched the chart and UX catalogs again. The proportional chart guidance led to a single filled track with the percentage printed alongside it. The color-only accessibility check led to numeric and punctuation cues. The live badge guidance kept the summary in context while details stay one action away.
+
+For 0.2.1 we checked the same UX catalog for reduced, excessive and continuous motion. The default plays only on entry. One preference freezes both logos, including continuous mode. Neither setting changes the rate at which the dashboard reads data.
 
 ```sh
 s=.agents/skills/ui-ux-pro-max/scripts/search.py
@@ -86,9 +123,10 @@ python3 "$s" "vibrant playful color contrast" --domain style -n 2
 python3 "$s" "color independent identification" --domain ux -n 2
 python3 "$s" "proportions stacked percentage" --domain chart -n 2
 python3 "$s" "motion accessibility reduced continuous animation" --domain ux -n 3
+python3 "$s" "reduced motion continuous animation excessive motion" --domain ux -n 4
 python3 "$s" "progress to goal percentage" --domain chart -n 2
 python3 "$s" "color not only" --domain ux -n 1
 python3 "$s" "live badge count" --domain ux -n 1
 ```
 
-See the [acceptance tests](ACCEPTANCE.md) for the terminal checks and [resource measurements](PERFORMANCE.md) for the cost of idle animation.
+See the [acceptance tests](ACCEPTANCE.md) for the terminal checks and [resource measurements](PERFORMANCE.md) for idle and looping costs.

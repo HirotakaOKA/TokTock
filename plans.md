@@ -1,5 +1,27 @@
 # 作業計画と判定
 
+## 0.2.1 / Logo motion
+
+Baseline 0.2.0 at 75ba332f6b6bd612010f1c1c88dcb782d711c85d. The compact mask holds two 4 × 5 letters in three terminal rows. Overview has seven 7 × 8 letters in five rows. Both already use half blocks, a one-dot shadow, a shared palette and a continuously scheduled color cycle.
+
+1. Keep both original masks, the existing cell encoder and all layout decisions. Transform individual glyphs around their centers in fixed slots, with one depth curve for the face and shadow. Implement directly in the product.
+2. Use absolute monotonic time in the event loop. Run on entry, then return to the original static drawing and stop requesting frames. Respect focus, available space, legacy settings and reduced motion.
+3. Check all nine outlines and shadows on live terminals, compare resting cells with 0.2.0, test resize and idle output, measure cost, and verify quota, storage, MCP and portable migration. Deliver one independent still with the Windows candidate, checksum, source and bundle.
+
+The [test record](docs/ACCEPTANCE.md#version-021) covers each acceptance condition. Linux and Wine passed 141 Rust tests each. The old and new resting cells matched in eight cases on each platform. We checked the 0.2.0 opt-out, both portable migration paths, the saved quota cache, 97 live appends and the six read-only MCP tools. The [performance notes](docs/PERFORMANCE.md#version-021) include one first-key miss under Wine. The equivalent switch also missed with animation disabled.
+
+Keep the 0.2.0 history and delivery unchanged. Distribute a self-contained source ZIP and an incremental bundle from `75ba332f6b6bd612010f1c1c88dcb782d711c85d` so the older terminal recordings stay out of all new artifacts. To restore history beside the two bundle files, run the following commands in a fresh directory.
+
+```sh
+git clone --branch main TokTock-0.2.0-main.bundle TokTock
+git -C TokTock bundle verify ../TokTock-0.2.1-main.bundle
+git -C TokTock fetch ../TokTock-0.2.1-main.bundle refs/heads/main
+git -C TokTock merge --ff-only FETCH_HEAD
+git -C TokTock fsck --full
+```
+
+Both the GitHub connector and CLI returned 404 for the repository. Private visibility and write access are unconfirmed. No push, hosted Windows job or release was attempted. Account and physical terminal checks remain open.
+
 ## 0.2.0 / Codex quota monitor
 
 Start from 0.1.2 at c4ea6ffc97b58ea00aca5b010773b7a3f3f03fb8. Keep the 0.1.2 release and all its data. Use only the official CLI for account and usage reads. No changes to billing, models, jobs, Claude, the calendar week or token parsing.

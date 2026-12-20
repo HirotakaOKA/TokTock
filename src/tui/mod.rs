@@ -160,7 +160,7 @@ fn once(home: &Home, cfg: Config) -> Result<()> {
     app.cfg.ui.color = "mono".into();
     let mut terminal = Terminal::new(TestBackend::new(80, 24))?;
     terminal.draw(|frame| {
-        render::draw(frame, &mut app, Duration::ZERO);
+        render::draw(frame, &mut app);
     })?;
     println!("{}", plain(terminal.backend().buffer()));
     Ok(())
@@ -199,9 +199,7 @@ pub fn run(home: Home, config_only: bool, single: bool) -> Result<()> {
     let mut limit_tick = Timestamp::now().as_second();
     let mut automatic = crate::update::Automatic::default();
     let mut repaint = true;
-    const FRAME_INTERVAL: Duration = Duration::from_millis(125);
-    let mut elapsed = Duration::ZERO;
-    let mut next_frame = None;
+    let mut motion = render::Motion::default();
     let mut next_refresh = Instant::now() + Duration::from_secs(60);
     loop {
         let now = Instant::now();
@@ -269,22 +267,16 @@ pub fn run(home: Home, config_only: bool, single: bool) -> Result<()> {
         }
         repaint |= reader.receive(&mut a);
         repaint |= a.expire(now);
-        if let Some(due) = next_frame
-            && now >= due
-        {
-            elapsed += FRAME_INTERVAL + now.duration_since(due);
-            next_frame = None;
-            repaint = true;
-        }
         if repaint {
-            let mut moving = false;
-            terminal.draw(|frame| moving = render::draw(frame, &mut a, elapsed))?;
-            if moving && a.focused {
-                next_frame.get_or_insert(now + FRAME_INTERVAL);
-            } else {
-                next_frame = None;
-            }
+            terminal.draw(|frame| {
+                let mark = render::draw(frame, &mut a);
+                motion.sync(frame, &a, mark, now);
+            })?;
             repaint = false;
+        }
+        if motion.tick(&mut terminal, now)? {
+            repaint = true;
+            continue;
         }
         let timeout = if a.pending_query || a.saving || a.data.is_none() && a.failure.is_none() {
             15
@@ -292,7 +284,7 @@ pub fn run(home: Home, config_only: bool, single: bool) -> Result<()> {
             200
         };
         let mut wait = Duration::from_millis(timeout);
-        if let Some(due) = next_frame {
+        if let Some(due) = motion.deadline() {
             wait = wait.min(due.saturating_duration_since(Instant::now()));
         }
         if !event::poll(wait)? {
@@ -302,8 +294,12 @@ pub fn run(home: Home, config_only: bool, single: bool) -> Result<()> {
             Event::Key(key) => a.key(key),
             Event::Mouse(mouse) => a.mouse(mouse),
             Event::FocusLost => {
-                next_frame = None;
-                a.focus(false)
+                let effect = a.focus(false);
+                if motion.deadline().is_some() {
+                    Effect::Draw
+                } else {
+                    effect
+                }
             }
             Event::FocusGained => a.focus(true),
             Event::Resize(..) => {
@@ -346,7 +342,7 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
         terminal
             .draw(|frame| {
-                render::draw(frame, app, Duration::ZERO);
+                render::draw(frame, app);
             })
             .unwrap();
         let body = plain(terminal.backend().buffer());
@@ -429,6 +425,151 @@ mod tests {
         for (w, h) in [(30, 8), (60, 5), (76, 5)] {
             let body = screen(&mut app, w, h);
             assert!(body.contains("1234567890123456"), "{w}x{h}\n{body}");
+        }
+    }
+
+    fn present(
+        terminal: &mut Terminal<TestBackend>,
+        motion: &mut render::Motion,
+        app: &mut App,
+        now: Instant,
+    ) {
+        terminal
+            .draw(|frame| {
+                let mark = render::draw(frame, app);
+                motion.sync(frame, app, mark, now);
+            })
+            .unwrap();
+    }
+
+    fn visible_buffer(terminal: &Terminal<TestBackend>) -> Buffer {
+        let mut data = terminal.backend().buffer().clone();
+        for cell in &mut data.content {
+            cell.set_diff_option(ratatui::buffer::CellDiffOption::None);
+        }
+        data
+    }
+
+    #[test]
+    fn one_shot_handles_late_frames_repaints_and_quota_without_drift() {
+        let mut app = sample_app();
+        app.cfg.ui.color = "truecolor".into();
+        if !palette::Palette::new(&app.cfg.ui).can_animate() {
+            return;
+        }
+        app.cfg.quota.enabled = true;
+        app.quota.weekly = Some(quota::Window {
+            used_percent: Some(68),
+            window_duration_mins: Some(10080),
+            resets_at: Some(1729000000),
+        });
+        app.quota.captured_at = Some(1728000000);
+        let at = Instant::now();
+        for (page, end) in [(Page::Compact, 790), (Page::Summary, 1290)] {
+            app.page = page;
+            let mut terminal = Terminal::new(TestBackend::new(84, 26)).unwrap();
+            let mut sparse = Terminal::new(TestBackend::new(84, 26)).unwrap();
+            let (mut clock, mut late) = (render::Motion::default(), render::Motion::default());
+            present(&mut terminal, &mut clock, &mut app, at);
+            present(&mut sparse, &mut late, &mut app, at);
+            let rest = visible_buffer(&terminal);
+            let target = app.quota_target;
+            let start = clock.deadline().unwrap();
+            assert_eq!(start - at, Duration::from_nanos(1_000_000_000 / 24));
+            for ms in [50, 90, 135, 169] {
+                clock
+                    .tick(&mut terminal, at + Duration::from_millis(ms))
+                    .unwrap();
+            }
+            let now = at + Duration::from_millis(224);
+            clock.tick(&mut terminal, now).unwrap();
+            late.tick(&mut sparse, now).unwrap();
+            assert_eq!(clock.deadline(), late.deadline());
+            let moving = visible_buffer(&terminal);
+            assert_eq!(visible_buffer(&sparse), moving);
+            assert_ne!(moving, rest);
+            present(&mut terminal, &mut clock, &mut app, now);
+            assert_eq!(target, app.quota_target);
+            assert_eq!(clock.deadline(), late.deadline());
+            let end = at + Duration::from_millis(end);
+            clock.tick(&mut terminal, end).unwrap();
+            late.tick(&mut sparse, end + Duration::from_secs(20))
+                .unwrap();
+            assert_eq!(visible_buffer(&terminal), rest);
+            assert_eq!(visible_buffer(&sparse), rest);
+            present(&mut terminal, &mut clock, &mut app, end);
+            assert!(clock.deadline().is_none() && late.deadline().is_none());
+        }
+    }
+
+    #[test]
+    fn interrupting_a_pulse_restores_cells_and_removes_deadlines() {
+        let mut app = sample_app();
+        app.cfg.ui.color = "truecolor".into();
+        if !palette::Palette::new(&app.cfg.ui).can_animate() {
+            return;
+        }
+        let mut terminal = Terminal::new(TestBackend::new(84, 26)).unwrap();
+        let mut clock = render::Motion::default();
+        let mut time = Instant::now();
+        app.cfg.ui.logo_animation.on_start = false;
+        app.cfg.ui.logo_animation.r#loop = true;
+        present(&mut terminal, &mut clock, &mut app, time);
+        assert!(clock.deadline().is_none());
+        app.page = Page::Summary;
+        present(&mut terminal, &mut clock, &mut app, time);
+        let rest = visible_buffer(&terminal);
+        time += Duration::from_millis(1290 * 200 + 215);
+        clock.tick(&mut terminal, time).unwrap();
+        assert_ne!(visible_buffer(&terminal), rest);
+        app.focus(false);
+        present(&mut terminal, &mut clock, &mut app, time);
+        assert!(clock.deadline().is_none());
+        assert_eq!(visible_buffer(&terminal), rest);
+        app.focus(true);
+        present(&mut terminal, &mut clock, &mut app, time);
+        assert!(clock.deadline().is_some());
+        time += Duration::from_millis(440);
+        clock.tick(&mut terminal, time).unwrap();
+        app.cfg.ui.logo_animation.reduced_motion = true;
+        present(&mut terminal, &mut clock, &mut app, time);
+        assert!(clock.deadline().is_none());
+        assert_eq!(visible_buffer(&terminal), rest);
+        app.cfg.ui.logo_animation.reduced_motion = false;
+        app.cfg.ui.animate_logo = false;
+        present(&mut terminal, &mut clock, &mut app, time);
+        assert!(clock.deadline().is_none());
+        app.cfg.ui.animate_logo = true;
+        present(&mut terminal, &mut clock, &mut app, time);
+        time += Duration::from_millis(170);
+        clock.tick(&mut terminal, time).unwrap();
+        terminal.backend_mut().resize(69, 23);
+        assert!(
+            clock
+                .tick(&mut terminal, time + Duration::from_millis(90))
+                .unwrap()
+        );
+        present(&mut terminal, &mut clock, &mut app, time);
+        assert!(clock.deadline().is_none());
+        for (width, height, page, show) in [
+            (70, 22, Page::Summary, false),
+            (70, 23, Page::Summary, true),
+            (83, 25, Page::Summary, true),
+            (84, 26, Page::Trend, false),
+            (59, 5, Page::Compact, false),
+            (60, 5, Page::Compact, true),
+            (60, 4, Page::Compact, false),
+            (12, 5, Page::Compact, false),
+            (84, 26, Page::Help, false),
+        ] {
+            app.page = page;
+            terminal.backend_mut().resize(width, height);
+            present(&mut terminal, &mut clock, &mut app, time);
+            assert_eq!(
+                clock.deadline().is_some(),
+                show,
+                "{page:?} {width}x{height}"
+            );
         }
     }
 

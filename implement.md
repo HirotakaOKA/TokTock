@@ -1,5 +1,9 @@
 # 開発手順
 
+## Version 0.2.1
+
+Start from the 0.2.0 checkout and preserve a release binary with motion disabled for the resting-cell test. Read the masks, existing half blocks, static palette, layout limits and event loop. Implement the shared glyph transform directly. Verify the production PTY and extracted Windows executable, including the nine individual outlines, deadlines, interruption, resize, migration and quota countdown. Use [the motion tests](docs/ACCEPTANCE.md#version-021) and [measurement procedure](docs/PERFORMANCE.md#version-021). Keep the single evidence sheet outside both source and product archives.
+
 ## Version 0.2.0
 
 Use 0.1.2 as the comparison build. Inspect the [installed App Server protocol](docs/LOG_FORMAT_RESEARCH.md#codex-account-limits-investigated-for-020) and current official README before changing quota handling. Keep network-dependent reads opt-in. Work directly, without restarting the earlier automation mode. Use the pinned UI/UX Pro Max searches from [the display guide](docs/DESIGN_SYSTEM.md) for percentage displays, contextual updates and accessible warnings.

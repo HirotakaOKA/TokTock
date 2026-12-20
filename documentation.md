@@ -1,6 +1,6 @@
 # TokTock user guide
 
-TokTock 0.2.0 is a portable preview for Windows x64. It reads usage from local Codex CLI and Claude Code session logs. Normal scans work offline. The dashboard collects changes while it runs and catches up on the next launch.
+TokTock 0.2.1 is a portable preview for Windows x64. It reads usage from local Codex CLI and Claude Code session logs. Normal scans work offline. The dashboard collects changes while it runs and catches up on the next launch.
 
 ## Start and exit
 
@@ -120,11 +120,20 @@ critical_percent = 90
 
 ### Adjust the logo, colors, and layout
 
-**Animate logo** follows **Color depth** in **Settings**. Press `Space` to switch motion off, then `s` to save. If you edit `config/config.toml` directly, set `animate_logo = false` in the existing `[ui]` section.
+The violet T grows and recedes, followed by the cyan T. In **Overview**, the wave travels from the first T to the last K. The shadows move with the letters. Both logos settle back into their original shape. The totals, meter, chart and mouse targets stay in place.
 
-Animation is on by default. TokTock omits the key when it saves the default. If you go back to 0.1.1 or earlier, [remove this key first](docs/UPDATES.md#restore-the-previous-version).
+Press `4` and move to the switches below **Color depth**. Use `Space` to change a switch and `s` to save.
 
-In truecolor or 256-color mode, a blue-violet to cyan gradient drifts across the compact TT logo and the large TOKTOCK logo in **Overview**. Only the color and shading change. The artwork, values, charts, cursor, and mouse targets stay in place. Animation pauses when the logo is out of view or the terminal reports a loss of focus.
+| Switch | Default | Effect |
+|---|---|---|
+| **Animate logo** | On | Turn it off to keep both logos still. |
+| **Reduce motion** | Off | Keep both logos still while retaining your other motion preferences. |
+| **Play on startup** | On | Turn it off to skip the opening pulse. Switching into either view still plays it. |
+| **Loop logo** | Off | Repeat the effect while the full logo is visible and the window has focus. |
+
+An ordinary scan or quota update will never restart a finished pulse. A resize or loss of focus interrupts it. In loop mode, animation can resume once the logo fits and the terminal reports focus again. Some terminals do not report focus.
+
+To turn animation off in `config/config.toml`, set `animate_logo = false` under the existing `[ui]` heading. The [display guide](docs/DESIGN_SYSTEM.md#the-two-logos) covers timing and advanced controls. Check the [rollback instructions](docs/UPDATES.md#restore-the-previous-version) before using custom settings with an older executable.
 
 - Choose the dark, light, or monochrome theme for your terminal. **Color depth** defaults to automatic detection. If your terminal supports truecolor and shows too few colors, select truecolor explicitly.
 - Use ASCII borders if lines or bars look uneven. This also switches the logo and bars to plain symbols. Use a font that covers the characters in your paths.

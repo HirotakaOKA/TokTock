@@ -141,3 +141,75 @@ fn refuse_to_save_settings_too_large_to_read_back() {
     assert!(home.save(&changed, &cfg).is_err());
     assert_eq!(home.read().unwrap(), cfg);
 }
+
+#[test]
+fn motion_settings_preserve_legacy_opt_out_and_independent_limits() {
+    let dir = tempdir().unwrap();
+    let home = Home::at(dir.path().to_owned()).unwrap();
+    let defaults = home.init().unwrap();
+    let path = home.config_path();
+    assert!(
+        !fs::read_to_string(&path)
+            .unwrap()
+            .contains("logo_animation")
+    );
+    let external = "[ui]\nanimate_logo=false\n[quota]\nenabled=true\nhistory_days=47\n";
+    for nested in [
+        "",
+        "[ui.logo_animation]\nenabled=true\n",
+        "[ui.logo_animation]\nenabled=true\nloop=true\nreduced_motion=true\nfps=20\n\
+         [ui.logo_animation.compact]\ncharacter_delay_ms=160\n\
+         [ui.logo_animation.expanded]\ncharacter_duration_ms=840\n",
+    ] {
+        let text = format!("{external}{nested}");
+        fs::write(&path, &text).unwrap();
+        let cfg = home.init().unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        assert!(!cfg.ui.animate_logo && cfg.quota.enabled && cfg.quota.history_days == 47);
+        let pulse = cfg.ui.logo_animation;
+        assert_eq!(pulse.compact.character_duration_ms, 650);
+        assert_eq!(pulse.expanded.character_delay_ms, 90);
+        if nested.contains("fps") {
+            assert_eq!(pulse.compact.character_delay_ms, 160);
+            assert_eq!(pulse.expanded.character_duration_ms, 840);
+            assert!(pulse.reduced_motion && pulse.r#loop);
+        }
+        home.save(&cfg, &cfg).unwrap();
+        assert_eq!(home.read().unwrap(), cfg);
+    }
+    fs::write(&path, "[ui.logo_animation]\nenabled=false\n").unwrap();
+    let paused = home.read().unwrap();
+    assert!(!paused.ui.animate_logo);
+    home.save(&paused, &paused).unwrap();
+    let saved = fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("animate_logo = false") && !saved.contains("logo_animation"));
+    home.save(&defaults, &paused).unwrap();
+    assert!(!fs::read_to_string(path).unwrap().contains("logo_animation"));
+}
+
+#[test]
+fn reject_unsafe_motion_values_without_mutation() {
+    let dir = tempdir().unwrap();
+    let home = Home::at(dir.path().to_owned()).unwrap();
+    home.init().unwrap();
+    for line in [
+        "fps=0",
+        "fps=31",
+        "fps=19",
+        "renderer='video'",
+        "unknown=true",
+        "compact.scale_amplitude=-0.12",
+        "compact.scale_amplitude=nan",
+        "compact.character_duration_ms=0",
+        "compact.vertical_amplitude=0.3",
+        "expanded.scale_amplitude=0.5",
+        "expanded.vertical_amplitude=inf",
+        "expanded.character_delay_ms=0",
+        "reduced_motion='yes'",
+    ] {
+        let raw = format!("[ui.logo_animation]\n{line}\n");
+        fs::write(home.config_path(), &raw).unwrap();
+        assert!(home.init().is_err(), "{line}");
+        assert_eq!(fs::read_to_string(home.config_path()).unwrap(), raw);
+    }
+}

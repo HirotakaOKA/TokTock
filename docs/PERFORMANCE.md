@@ -1,5 +1,48 @@
 # Startup, collection, and idle resource use
 
+## Version 0.2.1
+
+These measurements come from Codex Cloud on 2026-12-20 UTC. The Linux x64 host ran kernel 6.18.64 with five logical CPUs. Other tests ran on the same host. Wine 10 used a console bridge with the Windows x64 GNU executable. Terminal timings measure receipt of output. They exclude drawing pixels on a physical display.
+
+### When the logo stops
+
+We observed four fresh truecolor Linux terminals for 25 seconds each after a 1.75-second warmup. The scan interval was 3,600 seconds. Quota and update checks stayed off. No periodic minute refresh fell within a sample. The two loop cases deliberately repeated the default 24 fps motion. The other two used the normal single pulse.
+
+| View | Motion during sample | CPU on one core | RSS in KiB, start / end | Terminal bytes |
+|---|---|---:|---:|---:|
+| Compact, 76 × 5 | Finished | 0.023% | 8,388 / 8,388 | 0 |
+| Overview, 84 × 26 | Finished | 0.017% | 8,912 / 8,912 | 0 |
+| Compact, 76 × 5 | Loop | 0.194% | 8,568 / 8,568 | 473,018 |
+| Overview, 84 × 26 | Loop | 0.405% | 9,084 / 9,084 | 2,861,417 |
+
+The test sums Linux scheduler runtime for TokTock's threads. All four runs started and ended with four threads and nine file descriptors. The output counts include control sequences. The terminal emulator's CPU time is outside these measurements. The original dashboard still polls for work and keyboard input at rest. Scans, quota changes and visible countdowns can still produce output.
+
+### Startup, keys and ordinary scans
+
+The test used 100 local synthetic sessions, 1,000 responses, 100,000 tokens, the default 15-second scan interval and no online checks. The dashboard played its entry animation. We measured 11 launches and 44 switches using `1`, `2`, `d` and `?`. We sampled the TokTock process every ten seconds for two minutes at rest.
+
+| Measurement | Linux x64 | Windows x64 under Wine 10 |
+|---|---:|---:|
+| Median startup in ms and range | 36.26 (35.99–37.49) | 522.40 (453.53–635.15) |
+| Median key response in ms and range | 0.81 (0.70–1.88) | 10.33 (3.47–273.14) |
+| Keys slower than 100 ms | 0 of 44 | 1 of 44 |
+| Average CPU on one core | 0.083% | 0.025% |
+| Start / peak / end in KiB | 9,192 / 9,272 / 9,264 RSS | 24,084 / 24,284 / 24,284 working set |
+
+The first `1` under Wine took 273 ms. Waiting 400 ms before the first key in a separate 44-key run still gave one slow first switch at 206.5 ms. With `animate_logo = false` and no wait it took 241.8 ms, also one miss. The delay persisted with motion off. These tests do not identify its cause or predict native Windows performance.
+
+### Repeat these samples
+
+Run from the source root after a release build. The isolated motion measurement needs Linux scheduler statistics and Python with `psutil`, `pexpect` and `pyte`.
+
+```sh
+python scripts/motion_check.py target/release/toktock --measure 25
+python scripts/measure.py target/release/toktock interactive --repeats 11
+python scripts/measure.py target/release/toktock soak --seconds 120 --interval 10 --append 0
+```
+
+On Windows run `python packaging/windows/performance.py --repeats 11 --seconds 120 --interval 10` after building the ZIP. Add `--console-bridge` under Wine. For the delayed input check add `--settle-ms 400`.
+
 ## Version 0.2.0
 
 The tests ran on 2026-12-20 UTC in Codex Cloud. The Windows x64 GNU executable ran under Wine 10 with a console bridge. The Linux x64 executable ran in a PTY. The same host handled other build and verification work during sampling. The commands below use temporary data.

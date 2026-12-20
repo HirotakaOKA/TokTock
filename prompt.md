@@ -49,3 +49,7 @@ Codex CLI と Claude Code の利用者が、端末を離れずに期間ごとの
 - Classify windows by duration. Keep unrecognized windows and history in SQLite, deduplicate captures and support retention. Read only verified cache data from MCP. Distinguish unavailable, failed and stale readings.
 - Show a responsive used-percentage bar for the official week above the three local calendar totals. Show optional short-term usage, local reset times, countdowns and last read in details. Preserve mouse, keyboard, motion controls and static fallbacks.
 - Test the [15 acceptance cases](docs/ACCEPTANCE.md), protocol and release paths without personal logs or credentials. Label simulated data, Wine and unverified live account checks accurately. Publish only to a verified writable private HirotakaOKA/TokTock.
+
+## 0.2.1
+
+Keep the 0.2.0 static artwork, palette, shadows and English labels. Animate both Ts, then the seven letters on entry to Overview, using center-based scale and depth-linked shadows. Keep data, charts, hit areas and frame boundaries fixed. Respect disabled and reduced motion, terminal capabilities and visibility. Stop high-frequency polling at rest. Use no additional fonts, rotation, recordings, frame assets or renderer comparisons. Preserve collection, quota, SQLite, MCP and portable updates. Verify Windows x64 and Linux separately, label emulation and report the [nine motion criteria](docs/ACCEPTANCE.md#version-021).

@@ -9,7 +9,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-#[derive(Debug, Clone, Eq, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub general: General,
@@ -117,7 +117,7 @@ pub struct Update {
     pub auto_download: bool,
 }
 
-#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Ui {
     pub theme: String,
@@ -135,6 +135,112 @@ pub struct Ui {
     pub units: String,
     pub border: String,
     pub color: String,
+    #[serde(skip_serializing_if = "LogoAnimation::is_default")]
+    pub logo_animation: LogoAnimation,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LogoAnimation {
+    pub enabled: bool,
+    pub on_start: bool,
+    pub r#loop: bool,
+    pub reduced_motion: bool,
+    pub fps: u8,
+    pub renderer: LogoRenderer,
+    #[serde(deserialize_with = "Pulse::read::<true, _>")]
+    pub compact: Pulse,
+    #[serde(deserialize_with = "Pulse::read::<false, _>")]
+    pub expanded: Pulse,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogoRenderer {
+    Auto,
+    Existing,
+    HalfBlock,
+}
+
+impl Default for LogoAnimation {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            on_start: true,
+            r#loop: false,
+            reduced_motion: false,
+            fps: 24,
+            renderer: LogoRenderer::Auto,
+            compact: Pulse::defaults(true),
+            expanded: Pulse::defaults(false),
+        }
+    }
+}
+
+impl LogoAnimation {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Pulse {
+    pub scale_amplitude: f32,
+    pub character_delay_ms: u16,
+    pub character_duration_ms: u16,
+    pub shadow_enabled: bool,
+    pub vertical_amplitude: f32,
+}
+
+impl Pulse {
+    fn defaults(compact: bool) -> Self {
+        Self {
+            scale_amplitude: if compact { 0.10 } else { 0.08 },
+            character_delay_ms: if compact { 140 } else { 90 },
+            character_duration_ms: if compact { 650 } else { 750 },
+            shadow_enabled: true,
+            vertical_amplitude: 0.0,
+        }
+    }
+
+    // Partial TOML tables inherit the defaults for their own wordmark.
+    fn read<'de, const COMPACT: bool, D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Overrides {
+            scale_amplitude: Option<f32>,
+            character_delay_ms: Option<u16>,
+            character_duration_ms: Option<u16>,
+            shadow_enabled: Option<bool>,
+            vertical_amplitude: Option<f32>,
+        }
+        let v = Overrides::deserialize(d)?;
+        let p = Self::defaults(COMPACT);
+        Ok(Self {
+            scale_amplitude: v.scale_amplitude.unwrap_or(p.scale_amplitude),
+            character_delay_ms: v.character_delay_ms.unwrap_or(p.character_delay_ms),
+            character_duration_ms: v.character_duration_ms.unwrap_or(p.character_duration_ms),
+            shadow_enabled: v.shadow_enabled.unwrap_or(p.shadow_enabled),
+            vertical_amplitude: v.vertical_amplitude.unwrap_or(p.vertical_amplitude),
+        })
+    }
+
+    fn validate(self, compact: bool) -> Result<()> {
+        ensure!(
+            (0.0..=if compact { 0.15 } else { 0.08 }).contains(&self.scale_amplitude),
+            "Choose a logo scale amplitude of 0 to 0.15 for TT or 0 to 0.08 for TOKTOCK."
+        );
+        ensure!(
+            (0.0..=if compact { 0.0 } else { 0.8 }).contains(&self.vertical_amplitude),
+            "Use zero vertical motion for TT and 0 to 0.8 cells for TOKTOCK."
+        );
+        ensure!(
+            (50..=500).contains(&self.character_delay_ms)
+                && (300..=3000).contains(&self.character_duration_ms),
+            "Use a logo delay of 50 to 500 ms and a duration of 300 to 3000 ms."
+        );
+        Ok(())
+    }
 }
 
 fn is_true(value: &bool) -> bool {
@@ -150,6 +256,7 @@ impl Default for Ui {
             start_view: "compact".into(),
             hover_expand: true,
             animate_logo: true,
+            logo_animation: LogoAnimation::default(),
             compact_after_seconds: 8,
             show_metrics: METRICS.map(str::to_owned).to_vec(),
             max_models: 5,
@@ -197,6 +304,12 @@ fn valid_path_text(path: &Path) -> bool {
 impl Config {
     pub fn validate(&self) -> Result<()> {
         let ui = &self.ui;
+        ensure!(
+            (20..=30).contains(&ui.logo_animation.fps),
+            "Choose a logo speed of 20 to 30 frames per second."
+        );
+        ui.logo_animation.compact.validate(true)?;
+        ui.logo_animation.expanded.validate(false)?;
         ensure!(
             (2..=3600).contains(&self.general.refresh_interval_seconds),
             "Refresh interval must be 2 to 3600 seconds."
@@ -361,10 +474,13 @@ impl Home {
             .read_to_string(&mut raw)
             .context("Save the settings file as UTF-8.")?;
         ensure!(raw.len() <= 262144, "Settings exceed 256 KiB.");
-        let cfg:Config=toml::from_str(raw.trim_start_matches('\u{feff}')).map_err(|e| {
+        let mut cfg:Config=toml::from_str(raw.trim_start_matches('\u{feff}')).map_err(|e| {
             let line=e.span().map_or(1,|s|raw.as_bytes()[..s.start.min(raw.len())].iter().filter(|&&b|b==b'\n').count()+1);
             anyhow::anyhow!("Cannot read config/config.toml near line {line}. Check the settings, values and time zone.")
         })?;
+        // Fold the optional v2 spelling into the existing switch. Either opt-out wins.
+        cfg.ui.animate_logo &= cfg.ui.logo_animation.enabled;
+        cfg.ui.logo_animation.enabled = true;
         cfg.validate()?;
         Ok(cfg)
     }

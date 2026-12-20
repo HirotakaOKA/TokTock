@@ -321,7 +321,7 @@ mod tests {
             a.failure = issue;
             terminal
                 .draw(|f| {
-                    super::draw(f, &mut a, std::time::Duration::ZERO);
+                    super::draw(f, &mut a);
                 })
                 .unwrap();
             let screen = crate::tui::plain(terminal.backend().buffer());

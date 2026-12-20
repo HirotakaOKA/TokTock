@@ -1,6 +1,62 @@
 # TokTock acceptance tests
 
-## Version 0.2.0
+## Version 0.2.1
+
+This release changes logo motion, display preferences and related tests and guides. The baseline is 0.2.0 at `75ba332f6b6bd612010f1c1c88dcb782d711c85d`. We tested the Linux x64 release directly in Codex Cloud on 2026-12-20 UTC. The extracted Windows x64 GNU executable ran under Wine 10. All sessions and account readings were synthetic.
+
+### Motion checks
+
+| Requirement | Result |
+|---|---|
+| 1. Shared drawing | The two original masks, half blocks, palette and shadow form the input to one transform. A unit test compared each unscaled raster with the original cell encoder. |
+| 2. Return to rest | The first and last cells matched the 0.2.0 static executable for both logos, both themes and both color depths. All eight pairs matched on Linux and again under Wine. |
+| 3. Compact depth | A dark truecolor Linux run produced 18 states including the return to rest. Expansion centered on 206 and 346 ms. Recession peaked at 417 and 584 ms. The two shadow profiles followed in order. The first T never rotates. |
+| 4. Overview wave | The same test read 32 states. Outward movement centered on 235, 325, 419, 508, 599, 687 and 777 ms. Inward movement and the shadows progressed across all seven letters in order. |
+| 5. Layout | The live test compared the cells outside the patch on each update, excluding the status row. It exercised 60 × 5, 70 × 23, 71 × 25 and 97 × 27 with extreme settings at 20 or 30 fps. Narrow windows hid the mark. Unit tests checked the meter target, resize during motion and repaint during a pulse. |
+| 6. Shape and shading | In addition to comparing cells at rest, the test measured new coverage in an empty column, loss of coverage on the original stroke and changes in the spatial distribution of shadow colors. It checked each letter in truecolor and 256 colors on both backgrounds. |
+| 7. Motion preferences | The original off switch, nested off switch, reduced motion with loop on, zero scale, static renderer, ASCII, monochrome, 16 colors, `NO_COLOR` and `TERM=dumb` all stopped animation. Live edits took effect. |
+| 8. Deadlines | Late frames matched punctual draws at the same elapsed time. The final tick dropped the deadline. The default sent zero bytes during each of two isolated 25-second idle samples. Focus loss, hidden marks and the other screens stopped the loop. |
+| 9. Portability | The Linux and Windows Rust suites passed 141 tests each. We exercised Windows console output, real key input and motion settings under Wine. Native Windows, Windows Terminal, physical pointer reporting and native resize events remain unverified. |
+
+We compared the Linux pseudoterminal output at 76 × 5 and 84 × 26 against a build of the previous commit with `animate_logo = false`. The separate still sheet uses live cells from a run with the quota fixture. It shows two complete resting views and eleven timed crops. The test checked every logo half-cell in those images. Labels and timing marks are outside each crop.
+
+For the Windows checks we used a test-only version of the console relay with a 92 × 240 buffer to prevent scrollback loss. It sampled `CONOUT$` every 5 ms and fed the control sequences to the same cell checks. The displayed panels remained at their normal sizes. We waited for the complete footer when a view change split across reads. The test compared the old and new extracted programs and repeated with motion off and reduced motion on. Timing measurements are subject to terminal quantization and scheduling.
+
+### Regression checks
+
+- Formatting, Clippy on both targets and workflow lint passed. The six dashboard pages ran at 35 terminal sizes in dark, light and monochrome. Linux tested hover, keyboard, resize and focus, plus all six read-only MCP tools, offline tracing, 32 replay seeds and 258,934 calendar buckets in 598 time zones. The TUI, CLI and MCP agreed on the initial totals and each of 97 appends.
+- A one-second auto-collapse setting closed **Overview** in 1.013 seconds during its 1.29-second wave. The test waits for the time zone to appear, then for the compact footer. It also checks that focus loss and pinning suspend collapse.
+- The simulated Codex service provided 68% weekly and 23% short-term usage. We exercised the countdown, manual refresh, stale values, sign-out, owner isolation, a stopped server and recovery. A 0.2.0 cache survived opening in 0.2.1, going back to 0.2.0 and returning to 0.2.1. Configuration and cache bytes stayed unchanged. MCP issued no extra usage requests.
+- Both the manual Windows folder migration and the local release fixture preserved a light theme, motion off, custom metric order, 2,727 tokens, three responses and six MCP tools. The next scan parsed zero bytes. We also staged, applied, rolled back and reapplied the Windows package.
+- See the [performance results](PERFORMANCE.md#version-021) for idle CPU, memory, output and the first Wine key above 100 ms. A signed-in limits check, personal logs, a clean native Windows runner and a private GitHub release remain unverified.
+
+### Repeat the motion checks
+
+Use Rust 1.100.1 with the locked dependency set. The PTY test used Python 3.12.14, pexpect 4.9.0 and pyte 0.8.2. The measurement also used psutil 7.2.2. With a local cache, run the following from the source root.
+
+```sh
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked --offline
+cargo build --release --locked --offline --bin toktock --example quota_fixture
+python scripts/motion_check.py target/release/toktock
+python scripts/motion_check.py target/release/toktock --measure 25
+python scripts/terminal_check.py target/release/toktock --sizes
+python scripts/quota_terminal.py target/release/toktock target/release/examples/quota_fixture
+```
+
+Pass `--baseline /path/to/previous/toktock` to the first motion command to compare resting cells with 0.2.0. Without it the test compares with a separate launch of the current build with motion off. The [quota and regression commands](#repeat-the-checks) below also apply.
+
+To recreate this Windows candidate on Linux, use the [GNU cross-build tools](#cross-compile-the-windows-build-on-linux) and the timestamp for this release.
+
+```sh
+SOURCE_DATE_EPOCH=1797729300 python packaging/windows/build.py --cross
+python packaging/windows/test_publish.py --package
+```
+
+For [native Windows testing](#build-and-test-on-windows), run the Windows checks from a fresh extraction. Start with a 76 × 5 window and watch both Ts. Enlarge to 84 × 26 and press `Enter`. Check that the wave reaches the last K and stops. Enable **Loop logo**, then resize, change focus and open another page. Turn on **Reduce motion**, save and restart. Both logos should now stay still. Check the pointer and keyboard independently.
+
+## Historical results for 0.2.0
 
 We added Codex limits to 0.1.2 at `c4ea6ffc97b58ea00aca5b010773b7a3f3f03fb8`. Tests ran in Codex Cloud on 2026-12-20 UTC. The portable preview targets Windows x64 GNU. The Windows executable ran under Wine 10. The Linux executable ran directly. Neither used personal session logs.
 
@@ -35,11 +91,11 @@ The worker coalesced 25 manual requests during a slow read. A concurrent command
 - The scope checks rejected conflicting API credentials or endpoint overrides, a relative `CODEX_HOME`, relative executable search paths, the working directory and the portable folder. Linux refused symlinks at the quota file or any of its three SQLite sidecar paths before a usage request. The token database stayed byte-identical.
 - Three Wine runs confirmed that the last identity child exited with code 0 when the MCP client closed. A first test had tried to remove the empty working directory while Wine still held it. The harness now checks the process handle and retries only that directory's sharing violation for up to 1.5 seconds. The three observed release delays were 31.7, 41.2 and 41.6 ms.
 - Terminal checks covered six pages at 35 sizes across three themes. The additional quota checks covered both truecolor and 256-color themes and monochrome ASCII. English checks included 44 terminal states, 16 CLI help screens, six CLI failures, six MCP descriptions and invalid requests, plus all nine bundled guides. See [the display guide](DESIGN_SYSTEM.md).
-- The eight-second GIF pairs real Linux terminal output at 76 × 5 and 84 × 26. Its 64 frames show synthetic usage and countdowns. We checked both panes against the terminal cells and verified the two moving logos. The source includes `docs/toktock.cast` for a separate keyboard and pointer walkthrough.
+- The 0.2.0 tests used two Linux terminals at 76 × 5 and 84 × 26 to check both logos and synthetic usage.
 - Windows input records under Wine exercised pointer movement inside and outside the frame, loss and return of focus and idle collapse. Seven color and border combinations passed the Windows console rendering checks. Three concurrent MCP readers made 723 calls through eight token commits.
 - We kept a Linux terminal open across midnight on December 19–20 in `Atlantic/Cape_Verde`. The TUI, CLI and MCP agreed as today's total dropped from 19,739 to zero. The week and month stayed at 197,814 and 293,125. Appending a 1,234-token response increased all three totals by 1,234. The Codex meter stayed at 68% through both changes. One usage read supplied the same capture time and both reset times.
 - The Python MCP SDK 1.29.0 and both official CLIs called all six tools. Isolated Codex CLI 0.172.0-alpha.2 and Claude Code 2.1.353 wrote synthetic records totaling 2,760 tokens. The Linux and Windows readers agreed. The calendar suite compared 258,934 buckets across 598 zones. We also ran 32 correction and replay cases and 97 live append steps.
-- We carried a light theme, disabled logo motion, a custom metric order, three responses and 2,727 tokens from 0.1.2 through a fresh extraction. The next scan parsed zero bytes. The old configuration, database and executable stayed intact. A local GitHub CLI fixture exercised download, verification, staging, application, rollback and reapplication. We checked the five existing tools on 0.1.2 and all six on 0.2.0. A separate test-only 0.2.1 build exercised damaged downloads, backup checks, migration and recovery. Neither test executable is in the ZIP.
+- We carried a light theme, disabled logo motion, a custom metric order, three responses and 2,727 tokens from 0.1.2 through a fresh extraction. The next scan parsed zero bytes. The old configuration, database and executable stayed intact. A local GitHub CLI fixture exercised download, verification, staging, application, rollback and reapplication. We checked the five existing tools on 0.1.2 and all six on 0.2.0. A separate disposable test build exercised damaged downloads, backup checks, migration and recovery. Neither test executable is in the ZIP.
 
 ### Repeat the checks
 
@@ -99,7 +155,7 @@ We tested the Linux x64 release and the Windows x64 GNU executable under Wine 10
 - Under Wine, the extracted program emitted changing block colors in dark and light truecolor and in dark 256-color mode. Monochrome ASCII, color ASCII, 16 colors, and `NO_COLOR` produced no idle frames after startup settled. A separate Windows console test sent movement and focus records. It verified hover boundaries and idle collapse after focus returned.
 - We checked 39 terminal snapshots, including the 27 default settings rows, date entry, and validation errors. We inspected 15 CLI help screens, six CLI failures, diagnostics, all five MCP descriptions and error replies, and the nine bundled guides. The application's English text leaves model names and paths as supplied. The source retains Japanese examples in tests that check Unicode input.
 
-The separate eight-second GIF shows two actual terminal recordings together, compact at 76 × 5 above the pinned 84 × 26 overview. Each logo has 64 distinct color frames. Decoding the GIF confirmed that every pixel outside the two logo regions remained unchanged. The source includes an additional interaction recording at `docs/toktock.cast`.
+The 0.1.2 checks found 64 distinct color states per logo in two terminal views at 76 × 5 and 84 × 26. The surrounding cells stayed unchanged.
 
 ### Compatibility and updates
 
@@ -134,7 +190,7 @@ On 2026-12-19, we tested the Linux build in Codex Cloud and ran the Windows x64 
 
 **Windows acceptance remained open.** The tests covered neither a clean Windows installation nor the user's own logs.
 
-We used synthetic data. The [log format research](LOG_FORMAT_RESEARCH.md) identifies the source fields and the values excluded from totals. The 0.1.1 source included `docs/toktock.cast`, a recording of Linux pseudoterminal output. To play it from that checkout, run `asciinema play docs/toktock.cast`.
+We used synthetic data. The [log format research](LOG_FORMAT_RESEARCH.md) identifies the source fields and the values excluded from totals.
 
 ### Scope and results
 
@@ -334,16 +390,3 @@ For a manual check, sign in as a standard Windows user.
 3. Try `Enter`, `Space`, `2`, `3`, `4`, `Esc`, and `d` in that order.
 4. Reduce both the width and height of the window, then restore its size.
 5. Press `q` to return to the terminal. Run `.\toktock.exe doctor` to check the database.
-
-## Screen recordings for 0.1.1
-
-The comparison image shows the characters and colors the two versions wrote side by side at matching terminal sizes. Both versions read the same two synthetic files with 36 responses. The separate GIF has seven scenes with captions outside the terminal. The display times allow time to read the captions. They provide no measure of app latency.
-
-The 0.1.1 source included `docs/toktock.cast`, recorded during the 84-column, 24-row interaction test. The separate GIF also compared themes and terminal sizes. To create a GIF of the recorded session from that checkout, use [agg 1.9.0](https://github.com/asciinema/agg/releases/tag/v1.9.0).
-
-```sh
-agg --font-family "DejaVu Sans Mono,Noto Sans Mono CJK JP" \
-  --font-size 24 --line-height 1.32 \
-  --theme 11111f,f3f1ff,151329,ff8980,c2f677,ffd372,7bb1ff,bc9bff,a9ebff,f3f1ff \
-  --last-frame-duration 1 docs/toktock.cast TokTock-0.1.1-session.gif
-```

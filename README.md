@@ -2,15 +2,15 @@
 
 TokTock shows how many tokens Codex CLI and Claude Code used on this PC. The compact dashboard shows **Today**, **Week**, and **Month** together, with this week's model shares below. Press `Enter` to see the trend and cache breakdown.
 
-**Version 0.2.0 is a portable preview for Windows x64.** It adds an optional meter for the seven-day Codex limit. You can keep the dashboard offline or connect through your existing Codex CLI. No Codex executable or credentials come with the ZIP.
+**Version 0.2.1 is a portable preview for Windows x64.** The two Ts pulse in turn. In **Overview**, a single wave moves across TOKTOCK. Both settle back into their original shape. The optional seven-day Codex meter still uses your existing Codex CLI. No Codex executable or credentials come with the ZIP.
 
-If you use 0.1.2 or an earlier version, follow the [offline upgrade steps](docs/UPDATES.md#upgrade-from-an-offline-zip) to keep your settings and database.
+If you use 0.2.0 or an earlier version, follow the [offline upgrade steps](docs/UPDATES.md#upgrade-from-an-offline-zip) to keep your settings and database.
 
 ## Start on Windows
 
 You can run TokTock without administrator rights or a separate runtime.
 
-1. In PowerShell, run `Get-FileHash .\TokTock-0.2.0-Windows-x64.zip -Algorithm SHA256` in the download folder.
+1. In PowerShell, run `Get-FileHash .\TokTock-0.2.1-Windows-x64.zip -Algorithm SHA256` in the download folder.
 2. Compare the hash with the first value in the accompanying `.sha256` file from your trusted source. **If the values differ, leave the ZIP closed.**
 3. Extract the ZIP into a local folder that only you can write to. Avoid `Program Files` and shared folders.
 4. Open PowerShell in the extracted `TokTock-Windows-x64` folder and run the command below.
@@ -34,7 +34,7 @@ Try 76 columns by 5 rows for the compact view. The bar segments follow the same 
 | Investigate a scan warning | Press `d` for **Diagnostics** when you see `!` next to the scan time. Check for missing logs or a late scan. Press `r` to scan again. |
 | Get help or quit | Press `?` for **Help**, `Esc` to go back, or `q` to quit. |
 
-To stop the animation, press `4` and select **Animate logo** just below **Color depth**. Press `Space` to turn it off, then `s` to save. The logo also stays still in ASCII, monochrome, and 16-color modes, or when `NO_COLOR` is set.
+Motion plays once on entry. To stop it, press `4`, turn on **Reduce motion** with `Space` and press `s`. The older **Animate logo** switch still works. The logo stays still in ASCII, monochrome and 16-color modes, or when `NO_COLOR` is set. See [logo settings](documentation.md#adjust-the-logo-colors-and-layout) for startup and looping options.
 
 For a light terminal, select the light theme in **Settings**. If the borders look uneven, choose ASCII borders. To print one snapshot, run `.\toktock.exe tui --once`.
 
@@ -55,20 +55,20 @@ For a light terminal, select the light theme in **Settings**. If the borders loo
 - Normal collection works offline. The optional [read-only MCP server](docs/MCP_CONTRACT.md) shares results with registered clients. A client can forward them to an external model.
 - [Automatic update downloads](docs/UPDATES.md) are off by default. They require GitHub CLI access to private releases in `HirotakaOKA/TokTock`. TokTock stages a verified ZIP for you to install manually.
 
-## Test results for 0.2.0
+## Test results for 0.2.1
 
-With online checks off, we measured the compact dashboard using 100 synthetic sessions and 1,000 responses in Codex Cloud. The logo was moving in truecolor.
+We used 100 synthetic sessions and 1,000 responses in Codex Cloud. The dashboard played the default opening pulse in truecolor, scanned every 15 seconds and kept online checks off.
 
 | Measurement | Linux x64 | Windows x64 under Wine 10 |
 |---|---:|---:|
-| Median startup, 11 launches | 37.58 ms | 581.46 ms |
-| Median screen change, 44 key presses | 0.85 ms | 9.93 ms |
-| Average CPU, 120 seconds idle | 0.57% of one core | 0.14% of one core |
-| Peak memory sample | 8.88 MiB RSS | 23.84 MiB working set |
+| Median startup, 11 launches | 36.26 ms | 522.40 ms |
+| Median screen change, 44 key presses | 0.81 ms | 10.33 ms |
+| Average CPU, 120 seconds idle | 0.083% of one core | 0.025% of one core |
+| Peak memory sample | 9.05 MiB RSS | 23.71 MiB working set |
 
-The first switch to **Overview** under Wine took 292 ms. It was the only switch over the 100 ms target. With quota checks enabled against a mock server, each dashboard reused one child and kept one copy of an unchanged snapshot. The [test record](docs/ACCEPTANCE.md) and [performance notes](docs/PERFORMANCE.md) explain the setup.
+Under Wine the first switch to **Overview** took 273 ms. It was the only switch above 100 ms. Both resting logos matched the previous version. With regular scans delayed and the pulses over, neither view sent any terminal output in a 25-second Linux sample. See the [test record](docs/ACCEPTANCE.md) and [performance notes](docs/PERFORMANCE.md).
 
-We verified the official Codex CLI handshake while signed out. We have not verified the numbers against a signed-in account, your logs, native Windows or Windows Terminal.
+The 0.2.0 tests verified the official Codex CLI handshake while signed out. We have not verified the numbers against a signed-in account, your logs, native Windows or Windows Terminal.
 
 ## More guides
 

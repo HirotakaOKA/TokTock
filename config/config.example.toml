@@ -26,6 +26,28 @@ units = "auto"
 border = "rounded"
 color = "auto"
 
+# Optional. Delete this section and its subtables before returning to 0.2.0.
+# The older animate_logo switch above still takes precedence when false.
+[ui.logo_animation]
+on_start = true
+loop = false
+reduced_motion = false
+fps = 24
+renderer = "auto"
+
+[ui.logo_animation.compact]
+scale_amplitude = 0.10
+character_delay_ms = 140
+character_duration_ms = 650
+shadow_enabled = true
+
+[ui.logo_animation.expanded]
+scale_amplitude = 0.08
+character_delay_ms = 90
+character_duration_ms = 750
+vertical_amplitude = 0.0
+shadow_enabled = true
+
 [storage]
 path = "data/usage.sqlite3"
 diagnostic_log = false

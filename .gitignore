@@ -5,7 +5,15 @@
 /data/
 /logs/
 /updates/
-/.agents/
+/.agents/*
+!/.agents/plugins/
+/.agents/plugins/*
+!/.agents/plugins/marketplace.json
+!/.agents/skills/
+/.agents/skills/*
+!/.agents/skills/caveman/
+!/.agents/skills/manage-long-running-work/
+!/.agents/skills/ponytail/
 /.codex/
 /.audit/
 *.sqlite3*

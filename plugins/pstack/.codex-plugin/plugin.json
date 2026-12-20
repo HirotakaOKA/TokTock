@@ -1,0 +1,6 @@
+{
+  "name": "pstack",
+  "version": "0.15.51-codex.1",
+  "description": "pstack for Codex. Start with poteto-help or poteto-mode. Plan, build, verify and explain your work using Lauren Tan's workflows.",
+  "skills": "./skills/"
+}

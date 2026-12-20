@@ -1,0 +1,11 @@
+interface:
+  display_name: "Manage Long-Running Work"
+  short_description: "Plan, resume, and review long-running work"
+  icon_small: "assets/icon.svg"
+  icon_large: "assets/icon.svg"
+policy:
+  products:
+  - "chatgpt"
+  - "codex"
+  - "atlas"
+  allow_implicit_invocation: true

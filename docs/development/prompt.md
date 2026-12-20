@@ -30,13 +30,13 @@ Codex CLI と Claude Code の利用者が、端末を離れずに期間ごとの
 
 ## 成果物
 
-- 配布用の Windows x64 ZIP と SHA-256、ライセンス表示、起動方法・実測値・制限事項を示した README.md、操作と復旧を説明する documentation.md。
+- 配布用の Windows x64 ZIP と SHA-256、ライセンス表示、起動方法・実測値・制限事項を示した [README.md](../../README.md)、操作と復旧を説明する [利用ガイド](../documentation.md)。
 - Cargo.lock で版を固定したソース、合成ログ、テスト、Windows のビルドと配布の手順、機密を含まない端末の録画。
 - docs/LOG_FORMAT_RESEARCH.md と docs/DESIGN_SYSTEM.md、設計・MCP・更新の仕様、AT-01〜19 の結果と再実行手順、測定条件と結果。
 
 ## 進め方と完了条件
 
-実装前に plans.md を作成または確認し、実装と検証は implement.md に従う。調査と計画、収集と DB、TUI、MCP と配布、性能検証の順で進める。開発用の外部スキルは指定の用途だけに使う。
+実装前に [計画索引](../tasks/README.md) から対象の計画を確認し、実装と検証は [開発手順](implement.md) に従う。調査と計画、収集と DB、TUI、MCP と配布、性能検証の順で進める。開発用の外部スキルは指定の用途だけに使う。
 
 自動テストと実際の画面・クライアントからの操作を確認する。実ログと合成例、Windows と互換環境の結果を区別する。確認が残る受け入れ条件を合格として扱わない。
 
@@ -48,8 +48,8 @@ Codex CLI と Claude Code の利用者が、端末を離れずに期間ごとの
 - Opt in before starting Codex. Use the installed official App Server. Verify provider, active user and workspace. Never parse credentials, persist raw messages, fall back across accounts, infer percentages from logs or add different buckets.
 - Classify windows by duration. Keep unrecognized windows and history in SQLite, deduplicate captures and support retention. Read only verified cache data from MCP. Distinguish unavailable, failed and stale readings.
 - Show a responsive used-percentage bar for the official week above the three local calendar totals. Show optional short-term usage, local reset times, countdowns and last read in details. Preserve mouse, keyboard, motion controls and static fallbacks.
-- Test the [15 acceptance cases](docs/ACCEPTANCE.md), protocol and release paths without personal logs or credentials. Label simulated data, Wine and unverified live account checks accurately. Publish only to a verified writable private HirotakaOKA/TokTock.
+- Test the [15 acceptance cases](../ACCEPTANCE.md), protocol and release paths without personal logs or credentials. Label simulated data, Wine and unverified live account checks accurately. Publish only to a verified writable private HirotakaOKA/TokTock.
 
 ## 0.2.1
 
-Keep the 0.2.0 static artwork, palette, shadows and English labels. Animate both Ts, then the seven letters on entry to Overview, using center-based scale and depth-linked shadows. Keep data, charts, hit areas and frame boundaries fixed. Respect disabled and reduced motion, terminal capabilities and visibility. Stop high-frequency polling at rest. Use no additional fonts, rotation, recordings, frame assets or renderer comparisons. Preserve collection, quota, SQLite, MCP and portable updates. Verify Windows x64 and Linux separately, label emulation and report the [nine motion criteria](docs/ACCEPTANCE.md#version-021).
+Keep the 0.2.0 static artwork, palette, shadows and English labels. Animate both Ts, then the seven letters on entry to Overview, using center-based scale and depth-linked shadows. Keep data, charts, hit areas and frame boundaries fixed. Respect disabled and reduced motion, terminal capabilities and visibility. Stop high-frequency polling at rest. Use no additional fonts, rotation, recordings, frame assets or renderer comparisons. Preserve collection, quota, SQLite, MCP and portable updates. Verify Windows x64 and Linux separately, label emulation and report the [nine motion criteria](../ACCEPTANCE.md#version-021).

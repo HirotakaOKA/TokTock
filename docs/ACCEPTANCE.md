@@ -308,7 +308,7 @@ On the Windows build under Wine, we applied the test build labeled 0.1.1, restor
 
 After replacing the executable, we used `scan` to migrate schema 1 to 4. We checked the backup, the total of 2,727 tokens, and the 0 bytes parsed on rescan. Restoring a copy of the backup under a different name preserved both the database and the backup.
 
-We also used a schema 3 database from Windows development build `c041883`. The test build labeled 0.1.1 migrated it to schema 4. After rollback, the old build stopped and left schema 4 unchanged. Following the [recovery instructions](../documentation.md), we copied the schema 3 backup to `data/recovered.sqlite3`. The older build ran `scan --verify` and `doctor` and returned 2,727 tokens. The retained schema 4 database kept its original hash.
+We also used a schema 3 database from Windows development build `c041883`. The test build labeled 0.1.1 migrated it to schema 4. After rollback, the old build stopped and left schema 4 unchanged. Following the [recovery instructions](documentation.md), we copied the schema 3 backup to `data/recovered.sqlite3`. The older build ran `scan --verify` and `doctor` and returned 2,727 tokens. The retained schema 4 database kept its original hash.
 
 We ran 14 packaging tests with both a synthetic ZIP and the built Windows ZIP. GitHub responses were simulated. After draft creation, the tests changed repository visibility to public, moved `main`, created a tag, reran Windows tests, or changed downloaded content. Each case left the draft unpublished. The test conditions follow the GitHub APIs for [workflow runs](https://docs.github.com/en/rest/actions/workflow-runs#get-a-workflow-run) and [release assets](https://docs.github.com/en/rest/releases/assets#get-a-release-asset).
 

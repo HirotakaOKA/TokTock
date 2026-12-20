@@ -3,13 +3,15 @@
 from io import BytesIO
 import json
 from pathlib import Path
+import posixpath
+import re
 import sys
 import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
 import publish
-from build import ROOT, verify_imports
+from build import ROOT, portable_docs, verify_imports
 from publish import ARCHIVE, CHECK, DOCS, REPO, TAG, VERSION, ZIP, sha
 
 
@@ -51,6 +53,18 @@ class Dependencies(unittest.TestCase):
         ):
             with self.assertRaises(ValueError):
                 verify_imports(bad)
+
+
+class Documentation(unittest.TestCase):
+    def test_portable_markdown_links_resolve_with_original_archive_paths(self):
+        docs = portable_docs()
+        self.assertEqual(set(docs), set(DOCS))
+        for path, body in docs.items():
+            for link in re.findall(rb"\]\(([^)#\s]+\.md)(?:#[^)]*)?\)", body):
+                target = link.decode("utf-8")
+                if "://" not in target:
+                    with self.subTest(path=path, target=target):
+                        self.assertIn(posixpath.normpath(posixpath.join(posixpath.dirname(path), target)), docs)
 
 
 class Publish(unittest.TestCase):

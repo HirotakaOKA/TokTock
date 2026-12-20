@@ -1,0 +1,7 @@
+# TokTock の長期計画
+
+| 計画ID | 件名 | 計画へのリンク | 計画を読む参照 |
+| --- | --- | --- | --- |
+| P01 | Windows ポータブル版の開発・検証・配布 | [P01 の計画](P01/plans.md) | `main:docs/tasks/P01/plans.md` |
+
+共通の [要件](../development/prompt.md)、[開発手順](../development/implement.md)、[利用ガイド](../documentation.md) は各計画から参照する。進捗と再開地点は計画の作業項目表で管理する。

@@ -4,7 +4,7 @@ TokTock 0.2.1 is a portable preview for Windows x64. It reads usage from local C
 
 ## Start and exit
 
-Follow the [first launch instructions](README.md#start-on-windows) or [keep your existing settings and database](docs/UPDATES.md#upgrade-from-an-offline-zip). Open PowerShell in the extracted folder and run `.\toktock.exe`. You can use Windows Terminal with a standard user account. Allow time for the first scan if you have many logs.
+Follow the [first launch instructions](../README.md#start-on-windows) or [keep your existing settings and database](UPDATES.md#upgrade-from-an-offline-zip). Open PowerShell in the extracted folder and run `.\toktock.exe`. You can use Windows Terminal with a standard user account. Allow time for the first scan if you have many logs.
 
 Press `q` to exit. If you are typing in a field, press `Esc` first.
 
@@ -40,7 +40,7 @@ Press `4`, select **Codex limits** below **Shares**, press `Space`, then `s`. Th
 - Open **Overview** with `Enter` or hover. **Read** shows the last successful capture. **Reset** and the countdown come from the time Codex supplied. Times use the time zone in **Settings**, initially `Asia/Tokyo`. **5h** appears only when Codex supplies a five-hour window. Scroll if the lines do not fit. Press `Space` to keep the view open.
 - A single `!` or double `!!` next to a percentage marks your warning or critical threshold. Only Codex can say whether ordinary usage is allowed or a limit was reached. Neither the color nor the countdown determines that.
 - The dashboard checks on startup, every five minutes and after change notifications. Press `l` (lowercase L) to refresh or click **l Refresh** in **Overview** or **Diagnostics**. Closing details keeps checks running. The countdown changes locally without contacting Codex.
-- To refresh without opening the dashboard, run `.\toktock.exe quota --refresh`. To read the last verified result, run `.\toktock.exe quota`. Both honor the switch. The [read-only MCP tool](docs/MCP_CONTRACT.md#codex-quota) also works with the dashboard closed.
+- To refresh without opening the dashboard, run `.\toktock.exe quota --refresh`. To read the last verified result, run `.\toktock.exe quota`. Both honor the switch. The [read-only MCP tool](MCP_CONTRACT.md#codex-quota) also works with the dashboard closed.
 
 ### When a limit is missing or stale
 
@@ -54,7 +54,7 @@ Press `4`, select **Codex limits** below **Shares**, press `Space`, then `s`. Th
 
 TokTock hides stored readings when it cannot verify the current user and workspace, including after a logout or connection loss. It retries after failures with increasing delays. If another process changes the login or profile, restart the dashboard and connected MCP clients. The official CLI can cache a login and some credential stores do not signal changes.
 
-The tested protocol is Codex CLI 0.172.0-alpha.2. It uses experimental account and workspace fields. If a version or plan omits the identifiers, a provider is overridden, or an API key or alternate endpoint is selected in the environment, readings can be unavailable. Use a trusted native CLI installation or the supported Windows x64 npm layout. Relative paths, the current directory and the portable folder are skipped when finding the executable. TokTock never asks you to paste a token. See [protocol details](docs/LOG_FORMAT_RESEARCH.md#codex-account-limits-investigated-for-020).
+The tested protocol is Codex CLI 0.172.0-alpha.2. It uses experimental account and workspace fields. If a version or plan omits the identifiers, a provider is overridden, or an API key or alternate endpoint is selected in the environment, readings can be unavailable. Use a trusted native CLI installation or the supported Windows x64 npm layout. Relative paths, the current directory and the portable folder are skipped when finding the executable. TokTock never asks you to paste a token. See [protocol details](LOG_FORMAT_RESEARCH.md#codex-account-limits-investigated-for-020).
 
 ## Keyboard and mouse controls
 
@@ -133,7 +133,7 @@ Press `4` and move to the switches below **Color depth**. Use `Space` to change 
 
 An ordinary scan or quota update will never restart a finished pulse. A resize or loss of focus interrupts it. In loop mode, animation can resume once the logo fits and the terminal reports focus again. Some terminals do not report focus.
 
-To turn animation off in `config/config.toml`, set `animate_logo = false` under the existing `[ui]` heading. The [display guide](docs/DESIGN_SYSTEM.md#the-two-logos) covers timing and advanced controls. Check the [rollback instructions](docs/UPDATES.md#restore-the-previous-version) before using custom settings with an older executable.
+To turn animation off in `config/config.toml`, set `animate_logo = false` under the existing `[ui]` heading. The [display guide](DESIGN_SYSTEM.md#the-two-logos) covers timing and advanced controls. Check the [rollback instructions](UPDATES.md#restore-the-previous-version) before using custom settings with an older executable.
 
 - Choose the dark, light, or monochrome theme for your terminal. **Color depth** defaults to automatic detection. If your terminal supports truecolor and shows too few colors, select truecolor explicitly.
 - Use ASCII borders if lines or bars look uneven. This also switches the logo and bars to plain symbols. Use a font that covers the characters in your paths.
@@ -141,7 +141,7 @@ To turn animation off in `config/config.toml`, set `animate_logo = false` under 
 - Try 76 columns by 5 rows for the compact view, or 70 columns by 23 rows for the full logo in **Overview**. In tight spaces, try 19 columns by 8 rows or 35 columns by 4 rows to see three totals.
 - Narrow views shorten labels and can omit artwork or bars. TokTock can abbreviate numbers that exceed the selected units. If the totals still do not fit, enlarge the terminal or run `.\toktock.exe tui --once`.
 
-See the [display guide](docs/DESIGN_SYSTEM.md) for more on layout and color.
+See the [display guide](DESIGN_SYSTEM.md) for more on layout and color.
 
 ## Choose log folders
 
@@ -196,8 +196,8 @@ Run these commands from the extracted application folder.
 | `.\toktock.exe summary` | Read stored totals for today, this week, and this month, weekly shares, and quality as JSON. No scan runs. |
 | `.\toktock.exe sessions --limit 20` | List session keys and totals as JSON. The limit is 1 to 100. An optional `--provider` filters the list. |
 | `.\toktock.exe quota` | Verify the active account and read cached limits as JSON. Add `--refresh` to ask Codex for a fresh reading. The default offline setting prevents both operations. |
-| `.\toktock.exe mcp` | Start the [read-only MCP server](docs/MCP_CONTRACT.md) over standard input and output. |
-| `.\toktock.exe update --help` | Show [update and rollback commands](docs/UPDATES.md). |
+| `.\toktock.exe mcp` | Start the [read-only MCP server](MCP_CONTRACT.md) over standard input and output. |
+| `.\toktock.exe update --help` | Show [update and rollback commands](UPDATES.md). |
 | `.\toktock.exe rebuild` | Scan into a new database, verify it, and switch the configured path on success. |
 
 The following query selects May 1, 2026, its calendar week, and the whole month of May in Japan. The noon timestamp selects periods. It includes records later that afternoon.
@@ -222,7 +222,7 @@ Use `codex` or `claude_code` for `--provider`. The `summary` command also accept
 | `partial` | Some details are missing, such as the time or a token component. |
 | `unknown` | TokTock could not classify the record. |
 
-When a Codex response lacks a model name, TokTock checks the turn settings. **Breakdown** and **Diagnostics** show how often it used that fallback. The logs may omit a model change made by the service. Dated usage with no identifiable model still counts under the unknown model. See the [log format notes](docs/LOG_FORMAT_RESEARCH.md) for provider rules and limitations.
+When a Codex response lacks a model name, TokTock checks the turn settings. **Breakdown** and **Diagnostics** show how often it used that fallback. The logs may omit a model change made by the service. Dated usage with no identifiable model still counts under the unknown model. See the [log format notes](LOG_FORMAT_RESEARCH.md) for provider rules and limitations.
 
 ## Back up and recover
 
@@ -244,12 +244,12 @@ If an older version rejects a migrated database after `update rollback`, use the
 
 1. Close the dashboard, MCP clients, and scan commands. Keep the current folder and migrated database intact.
 2. Copy the migration backup named `toktock-v*.bak` to an unused path such as `data/recovered.sqlite3`. Leave the original backup and any nearby `-wal` and `-shm` files in place.
-3. In `config/config.toml`, set `path = "data/recovered.sqlite3"` under `[storage]`. If you restored an older configuration, make the change in that copy. Check the [rollback instructions](docs/UPDATES.md#restore-the-previous-version) for incompatible settings.
+3. In `config/config.toml`, set `path = "data/recovered.sqlite3"` under `[storage]`. If you restored an older configuration, make the change in that copy. Check the [rollback instructions](UPDATES.md#restore-the-previous-version) for incompatible settings.
 4. Run `.\toktock.exe scan --verify` and then `.\toktock.exe doctor`. Check the counts and totals. Recovery of responses added after migration requires the original logs.
 
 ## Check the source
 
-Earlier development builds used Rust 1.100.1. Run `cargo test --locked` in the source root for collection, aggregation, dashboard, MCP, and update tests. On Linux, `cargo build --release --locked` produces `target/release/toktock` for local checks. See the [Windows build and test record](docs/ACCEPTANCE.md) for platform coverage. Tests under Wine are separate from native Windows tests.
+Earlier development builds used Rust 1.100.1. Run `cargo test --locked` in the source root for collection, aggregation, dashboard, MCP, and update tests. On Linux, `cargo build --release --locked` produces `target/release/toktock` for local checks. See the [Windows build and test record](ACCEPTANCE.md) for platform coverage. Tests under Wine are separate from native Windows tests.
 
 | Area | Source paths |
 |---|---|

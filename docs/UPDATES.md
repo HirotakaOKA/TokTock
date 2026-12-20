@@ -91,6 +91,6 @@ For an installation made with `update apply`, run the following commands in the 
 .\toktock.exe --version
 ```
 
-Rollback works offline. It checks `updates/backup-<SHA-256>.bin` against `updates/previous.sha256` and restores only the previous executable. Your settings and database stay in place. If the older executable cannot open a migrated database, use your backup of the complete folder or [restore the earlier database](../documentation.md#restore-a-database-after-a-migration).
+Rollback works offline. It checks `updates/backup-<SHA-256>.bin` against `updates/previous.sha256` and restores only the previous executable. Your settings and database stay in place. If the older executable cannot open a migrated database, use your backup of the complete folder or [restore the earlier database](documentation.md#restore-a-database-after-a-migration).
 
 If installation fails, TokTock tries to put the original executable back. A power failure between file moves can leave `toktock.exe` missing. Recover the saved folder you copied before the update. If you recover an executable separately, verify it against a trusted hash from before the update. If you cannot verify it, leave it untouched and extract a trusted ZIP into a new folder.

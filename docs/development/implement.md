@@ -2,32 +2,32 @@
 
 ## Version 0.2.1
 
-Start from the 0.2.0 checkout and preserve a release binary with motion disabled for the resting-cell test. Read the masks, existing half blocks, static palette, layout limits and event loop. Implement the shared glyph transform directly. Verify the production PTY and extracted Windows executable, including the nine individual outlines, deadlines, interruption, resize, migration and quota countdown. Use [the motion tests](docs/ACCEPTANCE.md#version-021) and [measurement procedure](docs/PERFORMANCE.md#version-021). Keep the single evidence sheet outside both source and product archives.
+Start from the 0.2.0 checkout and preserve a release binary with motion disabled for the resting-cell test. Read the masks, existing half blocks, static palette, layout limits and event loop. Implement the shared glyph transform directly. Verify the production PTY and extracted Windows executable, including the nine individual outlines, deadlines, interruption, resize, migration and quota countdown. Use [the motion tests](../ACCEPTANCE.md#version-021) and [measurement procedure](../PERFORMANCE.md#version-021). Keep the single evidence sheet outside both source and product archives.
 
 ## Version 0.2.0
 
-Use 0.1.2 as the comparison build. Inspect the [installed App Server protocol](docs/LOG_FORMAT_RESEARCH.md#codex-account-limits-investigated-for-020) and current official README before changing quota handling. Keep network-dependent reads opt-in. Work directly, without restarting the earlier automation mode. Use the pinned UI/UX Pro Max searches from [the display guide](docs/DESIGN_SYSTEM.md) for percentage displays, contextual updates and accessible warnings.
+Use 0.1.2 as the comparison build. Inspect the [installed App Server protocol](../LOG_FORMAT_RESEARCH.md#codex-account-limits-investigated-for-020) and current official README before changing quota handling. Keep network-dependent reads opt-in. Work directly, without restarting the earlier automation mode. Use the pinned UI/UX Pro Max searches from [the display guide](../DESIGN_SYSTEM.md) for percentage displays, contextual updates and accessible warnings.
 
-Keep RPC, identity checks, storage and worker lifetime in `src/quota/`. Use `examples/quota_fixture.rs` only with synthetic data in a temporary directory. Run the [offline suites and signed-out probes](docs/ACCEPTANCE.md). The tests never require a user to share a login or an authentication file. Check both an ordinary ZIP upgrade and a verified offline update fixture against the previous package.
+Keep RPC, identity checks, storage and worker lifetime in `src/quota/`. Use `examples/quota_fixture.rs` only with synthetic data in a temporary directory. Run the [offline suites and signed-out probes](../ACCEPTANCE.md). The tests never require a user to share a login or an authentication file. Check both an ordinary ZIP upgrade and a verified offline update fixture against the previous package.
 
 ## Version 0.1.2
 
-Keep the 0.1.1 code and ZIP as the upgrade fixtures. Use the [0.1.2 test commands](docs/ACCEPTANCE.md) with synthetic data. Run `scripts/motion_check.py` from a POSIX terminal and check the extracted Windows executable separately. The packaged documentation, release text, and all human-readable product strings use English. Earlier Japanese writing instructions apply to older releases.
+Keep the 0.1.1 code and ZIP as the upgrade fixtures. Use the [0.1.2 test commands](../ACCEPTANCE.md) with synthetic data. Run `scripts/motion_check.py` from a POSIX terminal and check the extracted Windows executable separately. The packaged documentation, release text, and all human-readable product strings use English. Earlier Japanese writing instructions apply to older releases.
 
 For this update, the user stopped poteto-mode after the initial work. The remaining implementation and release checks ran directly. The older setup notes below describe the prior environment.
 
 ## 作業単位
 
-要件は prompt.md、計画と判定は plans.md を参照する。作業前に未完了の段階、関連ファイル、受け入れ条件、現在の差分を確認する。利用者の作業を残し、関係のない修正を混ぜない。
+要件は [受け入れ条件](prompt.md) を参照する。[計画索引](../tasks/README.md) から対象計画と作業項目を特定する。作業前に未完了の項目、関連ファイル、受け入れ条件、現在の差分を確認する。利用者の作業を残し、関係のない修正を混ぜない。
 
-実装・検証・文書更新を一組にして、検証した単位ごとにコミットする。通常の判断は記録して進める。外部権限や環境が不足する場合は、止まっている操作と理由を plans.md に残し、独立して検証できる作業を続ける。
+実装・検証・文書更新を一組にして、検証した単位ごとにコミットする。外部権限や環境が不足する場合は、対象の作業項目に保留理由と解除条件を記録し、独立して検証できる作業を続ける。
 
 ## 実行順
 
 1. 添付仕様を読み、公式の記録形式を比較する。記録の例と不明点を docs/LOG_FORMAT_RESEARCH.md に残す。実ログを持ち出さない。
 2. 再現テストから始める。比較した設計、採用理由、保存する情報を docs/ARCHITECTURE.md に記す。scan、doctor、期間集計の順に実装し、重複と再起動を検証する。
 3. UI/UX Pro Max で比較した案を端末の列と行に合わせ、docs/DESIGN_SYSTEM.md に記す。標準の起動経路から操作し、キー、ホバー、縮退、保存後の再起動を確認する。
-4. MCP の契約と並行読み取りをテストする。配布用の ZIP を展開し、更新の成功と失敗をテストする。測定条件と結果を plans.md と docs/ に残す。
+4. MCP の契約と並行読み取りをテストする。配布用の ZIP を展開し、更新の成功と失敗をテストする。測定条件と結果は [試験記録](../ACCEPTANCE.md) または [性能測定](../PERFORMANCE.md) に残し、作業項目からリンクする。
 5. 差分と機密の混入を調べ、ローカル検証後に指定の空の非公開リポジトリだけに push する。Windows のクリーンビルドと展開テストに成功した ZIP だけを登録する。コミット、可視性、実行結果、ダウンロードしたファイルを照合する。
 
 ## 検証と復旧
@@ -35,7 +35,7 @@ For this update, the user stopped poteto-mode after the initial work. The remain
 - 不具合は再現条件を絞り、可能な限り先に失敗するテストを追加する。原因を修正して関連試験と回帰試験を行う。検査条件を緩めて通さない。
 - Rust の変更には `cargo fmt --check`、`cargo clippy --locked --all-targets -- -D warnings`、`cargo test --locked`、`cargo build --release --locked` を実行する。Windows は対象を `--target x86_64-pc-windows-msvc` で明示する。
 - 画面と MCP は docs/ACCEPTANCE.md、負荷は docs/PERFORMANCE.md に従い、最終の実行ファイルを使う。試験データは自動生成したものに限定し、既存のログや設定と混ぜない。
-- 計画の状態と将来の判断に必要な根拠だけを plans.md に記す。利用者に見える変更は documentation.md と README.md に反映する。機能を追加したときは実装箇所、制約、復旧方法、再検証の手順を見直す。
+- 進捗と再開地点は対象計画に記し、詳細な証拠は該当する試験記録に残す。利用者に見える変更は [利用ガイド](../documentation.md) と [README.md](../../README.md) に反映する。機能を追加したときは実装箇所、制約、復旧方法、再検証の手順を見直す。
 - 配布前に `git diff --cached --check` と対象ファイル、履歴、ZIP 内の一覧を確認する。試験用のバイナリ、開発プロファイル、個人のパス、実ログを含めない。
 
 ## 画面の変更を検証する

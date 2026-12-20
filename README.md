@@ -34,7 +34,7 @@ Try 76 columns by 5 rows for the compact view. The bar segments follow the same 
 | Investigate a scan warning | Press `d` for **Diagnostics** when you see `!` next to the scan time. Check for missing logs or a late scan. Press `r` to scan again. |
 | Get help or quit | Press `?` for **Help**, `Esc` to go back, or `q` to quit. |
 
-Motion plays once on entry. To stop it, press `4`, turn on **Reduce motion** with `Space` and press `s`. The older **Animate logo** switch still works. The logo stays still in ASCII, monochrome and 16-color modes, or when `NO_COLOR` is set. See [logo settings](documentation.md#adjust-the-logo-colors-and-layout) for startup and looping options.
+Motion plays once on entry. To stop it, press `4`, turn on **Reduce motion** with `Space` and press `s`. The older **Animate logo** switch still works. The logo stays still in ASCII, monochrome and 16-color modes, or when `NO_COLOR` is set. See [logo settings](docs/documentation.md#adjust-the-logo-colors-and-layout) for startup and looping options.
 
 For a light terminal, select the light theme in **Settings**. If the borders look uneven, choose ASCII borders. To print one snapshot, run `.\toktock.exe tui --once`.
 
@@ -45,7 +45,7 @@ For a light terminal, select the light theme in **Settings**. If the borders loo
 3. Read **Codex 7d** in the top border. At 68% used, the bar fills 17 of 25 cells. **Week** still counts tokens since Monday. Only Codex sets the reset time.
 4. Press `Enter` to see the last reading, local reset times, countdowns and the five-hour limit when available. Press `l` (lowercase L) to refresh. Closing details keeps checks running every five minutes by default.
 
-`--` means there is no verified percentage. A `STALE` reading needs a fresh check. See [how to check your limits](documentation.md#check-codex-limits) for sign-in requirements, failure states and settings.
+`--` means there is no verified percentage. A `STALE` reading needs a fresh check. See [how to check your limits](docs/documentation.md#check-codex-limits) for sign-in requirements, failure states and settings.
 
 ## Understand the numbers and protect your data
 
@@ -72,7 +72,7 @@ The 0.2.0 tests verified the official Codex CLI handshake while signed out. We h
 
 ## More guides
 
-- The [user guide](documentation.md) covers keys, display options, log folders, filters, commands, backups, and recovery.
+- The [user guide](docs/documentation.md) covers keys, display options, log folders, filters, commands, backups, and recovery.
 - The [log format notes](docs/LOG_FORMAT_RESEARCH.md) explain Codex counters, Claude Code duplicates, and cache usage.
 - The [display guide](docs/DESIGN_SYSTEM.md) covers colors and motion. The [architecture notes](docs/ARCHITECTURE.md) describe storage and aggregation.
 - The [build and test instructions](docs/ACCEPTANCE.md) cover checks you can run from source.

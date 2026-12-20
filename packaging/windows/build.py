@@ -172,12 +172,30 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def portable_docs():
+    # Existing updaters expect documentation.md at the root of the ZIP.
+    guide_path = "documentation.md"
+    guide = (ROOT / "docs" / guide_path).read_bytes().replace(b"](../README.md", b"](README.md")
+    entries = {}
+    for path in DOCS:
+        if path == guide_path:
+            continue
+        body = (ROOT / path).read_bytes()
+        if path.startswith("docs/"):
+            guide = guide.replace(b"](" + Path(path).name.encode(), b"](" + path.encode())
+            entries[path] = body.replace(b"](documentation.md", b"](../documentation.md")
+        else:
+            entries[path] = body.replace(b"](docs/documentation.md", b"](documentation.md")
+    entries[guide_path] = guide
+    return entries
+
+
 def assemble(exe, target, dest):
     image = exe.read_bytes()
     if image[:2] != b"MZ" or image[int.from_bytes(image[60:64], "little") :][:6] != b"PE\0\0\x64\x86":
         raise ValueError("Windows x64 PE required")
     check_imports(exe, target)
-    entries = {doc: (ROOT / doc).read_bytes() for doc in DOCS}
+    entries = portable_docs()
     entries["toktock.exe"] = image
     entries["manifest.json"] = (
         json.dumps(

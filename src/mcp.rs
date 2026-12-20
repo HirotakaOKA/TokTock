@@ -4,7 +4,7 @@ use crate::{
     config::{Config, Home},
     db,
     domain::{Provider, valid_model},
-    report, scan,
+    quota, report, scan,
 };
 use jiff::{SignedDuration as Duration, Timestamp};
 use rmcp::{
@@ -32,9 +32,10 @@ enum Kind {
     Models,
     Session,
     Status,
+    Quota,
 }
 
-const TOOLS: [(&str, Kind, &str); 5] = [
+const TOOLS: [(&str, Kind, &str); 6] = [
     (
         "get_usage_summary",
         Kind::Summary,
@@ -60,6 +61,11 @@ const TOOLS: [(&str, Kind, &str); 5] = [
         Kind::Status,
         "Get the last scan, data quality and collection statistics. Does not start a scan.",
     ),
+    (
+        "get_codex_quota_status",
+        Kind::Quota,
+        "Read saved Codex 7-day and 5-hour limits. When enabled, Codex CLI may verify the workspace online. This tool never refreshes limits or controls tasks.",
+    ),
 ];
 
 fn schema(kind: Kind) -> JsonObject {
@@ -68,7 +74,7 @@ fn schema(kind: Kind) -> JsonObject {
         ("type".into(), json!("object")),
         ("additionalProperties".into(), json!(false)),
     ]);
-    if kind != Kind::Status {
+    if !matches!(kind, Kind::Status | Kind::Quota) {
         fields.insert(
             "provider".into(),
             json!({"type":"string","enum":["codex","claude_code"]}),
@@ -130,7 +136,32 @@ fn schema(kind: Kind) -> JsonObject {
     schema
 }
 
-struct Server(Home);
+struct Server(Home, quota::Verifier);
+
+impl Server {
+    async fn limits(&self, args: JsonObject) -> Answer<Value> {
+        if !args.is_empty() {
+            return Err(INVALID);
+        }
+        let cfg = self.0.read().map_err(|_| "Check the TokTock settings.")?;
+        let view = if cfg.quota.enabled {
+            self.1.read(&self.0).await
+        } else {
+            quota::query(&self.0, cfg.quota, false)
+        };
+        let mut data = view.json(cfg.quota, Timestamp::now());
+        data["timezone"] = json!(cfg.general.timezone);
+        for key in [
+            "period_start_utc",
+            "period_end_utc",
+            "data_quality",
+            "last_scan_utc",
+        ] {
+            data[key] = Value::Null;
+        }
+        Ok(data)
+    }
+}
 
 impl ServerHandler for Server {
     fn get_info(&self) -> ServerConfig {
@@ -186,7 +217,13 @@ impl ServerHandler for Server {
                 "period_end_utc": null, "data_quality": null, "last_scan_utc": null, "stale": true
             }))
         };
-        let result = match execute(&self.0, kind, request.arguments.unwrap_or_default(), now) {
+        let args = request.arguments.unwrap_or_default();
+        let response = if kind == Kind::Quota {
+            self.limits(args).await
+        } else {
+            execute(&self.0, kind, args, now)
+        };
+        let result = match response {
             Ok(value) => CallToolResult::structured(value),
             Err(message) => error(message),
         };
@@ -206,7 +243,7 @@ pub fn serve(home: Home) -> anyhow::Result<()> {
     runtime.block_on(async {
         let (input, output) = stdio_pipes();
         let transport = AsyncRwTransport::new_server(input, output).with_max_line_length(64 * 1024);
-        let service = Server(home)
+        let service = Server(home, quota::Verifier::default())
             .serve(transport)
             .await
             .map_err(|_| anyhow::anyhow!("Cannot start the MCP connection."))?;
@@ -267,6 +304,7 @@ fn parse(kind: Kind, mut args: JsonObject, cfg: &Config, now: Timestamp) -> Answ
             .transpose()?
     };
     let query = match kind {
+        Kind::Quota => return Err(INVALID),
         Kind::Status => Query::Status,
         Kind::Session => {
             let key = text(&mut args, "session_key")?.ok_or(INVALID)?;

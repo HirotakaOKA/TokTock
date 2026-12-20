@@ -1,4 +1,4 @@
-"""Test real CLI logs and all five MCP tools against synthetic responses without external access."""
+"""Test real CLI logs and all six MCP tools against synthetic responses without external access."""
 
 import argparse
 import hashlib

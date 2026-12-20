@@ -7,7 +7,7 @@ mod worker;
 use crate::{
     config::{Config, Home},
     dashboard::{Dashboard, Selection},
-    db, scan,
+    db, quota, scan,
 };
 use anyhow::{Context, Result, bail};
 use crossterm::{
@@ -154,6 +154,9 @@ fn once(home: &Home, cfg: Config) -> Result<()> {
     scan::scan(home, &cfg, false)?;
     let mut app = App::new(cfg, false);
     app.data = Some(snapshot(home, &app.cfg, app.selection.clone())?);
+    if app.cfg.quota.enabled {
+        app.quota = quota::query(home, app.cfg.quota, false);
+    }
     app.cfg.ui.color = "mono".into();
     let mut terminal = Terminal::new(TestBackend::new(80, 24))?;
     terminal.draw(|frame| {
@@ -189,6 +192,11 @@ pub fn run(home: Home, config_only: bool, single: bool) -> Result<()> {
         reader.request(&mut a)
     }
     let worker = Worker::start(home.clone(), a.cfg.clone());
+    let mut limits = quota::Monitor::new(home.clone());
+    if !config_only {
+        a.quota = limits.configure(a.cfg.quota);
+    }
+    let mut limit_tick = Timestamp::now().as_second();
     let mut automatic = crate::update::Automatic::default();
     let mut repaint = true;
     const FRAME_INTERVAL: Duration = Duration::from_millis(125);
@@ -219,8 +227,15 @@ pub fn run(home: Home, config_only: bool, single: bool) -> Result<()> {
                 }
                 worker::Event::Watching(on) => a.watching = on,
                 worker::Event::Saved(cfg) => {
+                    let prior = a.cfg.quota;
+                    let changed = prior.enabled != cfg.quota.enabled
+                        || prior.refresh_interval_seconds != cfg.quota.refresh_interval_seconds
+                        || prior.history_days != cfg.quota.history_days;
                     if matches!(a.saved(*cfg), Effect::Quit) {
                         return Ok(());
+                    }
+                    if changed {
+                        a.quota = limits.configure(a.cfg.quota);
                     }
                     if !a.cfg.update.auto_download {
                         a.update = None;
@@ -238,6 +253,19 @@ pub fn run(home: Home, config_only: bool, single: bool) -> Result<()> {
         if !config_only && let Some(msg) = automatic.poll(&home, a.cfg.update.auto_download) {
             a.update = Some(msg);
             repaint = true;
+        }
+        if !config_only && a.cfg.quota.enabled {
+            if let Some(view) = limits.poll() {
+                a.quota = view;
+                repaint = true;
+            }
+            let second = Timestamp::now().as_second();
+            if second != limit_tick {
+                repaint |= (a.focused && a.countdown_visible)
+                    || a.quota.status(a.cfg.quota, second)
+                        != a.quota.status(a.cfg.quota, limit_tick);
+                limit_tick = second;
+            }
         }
         repaint |= reader.receive(&mut a);
         repaint |= a.expire(now);
@@ -290,6 +318,14 @@ pub fn run(home: Home, config_only: bool, single: bool) -> Result<()> {
             Effect::Draw => {}
             Effect::Query => reader.request(&mut a),
             Effect::Save(cfg) => command(&worker, Command::Save(cfg), &mut a),
+            Effect::RefreshLimits => {
+                if a.cfg.quota.enabled {
+                    a.notice = None;
+                    limits.refresh();
+                } else {
+                    a.notice = Some("Enable Codex limits in Settings (4).".into());
+                }
+            }
             Effect::Scan(verify) => {
                 if !a.scanning {
                     a.scanning = true;

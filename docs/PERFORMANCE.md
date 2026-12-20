@@ -1,5 +1,63 @@
 # Startup, collection, and idle resource use
 
+## Version 0.2.0
+
+The tests ran on 2026-12-20 UTC in Codex Cloud. The Windows x64 GNU executable ran under Wine 10 with a console bridge. The Linux x64 executable ran in a PTY. The same host handled other build and verification work during sampling. The commands below use temporary data.
+
+### Local collection with online checks off
+
+The database held 100 synthetic sessions and 1,000 responses worth 100,000 tokens. The compact TT logo was moving in truecolor. We timed 11 launches and the `1`, `2`, `d` and `?` keys after each launch. Screen times stop at receipt of the target text, before font rendering. CPU and memory cover the TokTock process only, sampled every 10 seconds for two minutes.
+
+| Measurement | Linux x64 | Windows x64 under Wine 10 |
+|---|---:|---:|
+| Median startup and range in ms | 37.58, 36.00 to 94.38 | 581.46, 530.15 to 791.13 |
+| Median key response and range in ms | 0.85, 0.65 to 7.24 | 9.93, 3.79 to 292.34 |
+| Keys above the 100 ms target | 0 of 44 | 1 of 44 |
+| Idle CPU as a share of one logical core | 0.57% | 0.14% |
+| Start, peak and end in KiB | 9,016 / 9,096 / 9,096 RSS | 23,984 / 24,416 / 24,416 working set |
+
+The delayed Wine key was the first `1` after launch. This also occurred in 0.1.2. Results under Wine do not predict native Windows Terminal timing. Linux RSS and Windows working set measure memory in different ways.
+
+```sh
+python scripts/measure.py target/release/toktock interactive --repeats 11
+python scripts/measure.py target/release/toktock soak --seconds 120 --interval 10 --append 0
+```
+
+For Windows, run `python packaging/windows/performance.py --repeats 11 --seconds 120 --interval 10` from the source tree after building the ZIP. Add `--console-bridge` only under Wine.
+
+In a separate first-import recovery run under Wine, we interrupted a 331,216,700-byte fixture after 51 files. The initial loading screen appeared in 611 ms. Help took 291 ms and Settings took 4.7 ms. The next launch skipped the 51 committed files and completed the 1,000-file import at 1,000,000 tokens. Run `python packaging/windows/performance.py --busy --repeats 1` to repeat this test on Windows.
+
+### Monitoring with a synthetic App Server
+
+The [acceptance commands](ACCEPTANCE.md#repeat-the-checks) run the real terminal and SQLite operations. A small native stdio fixture supplies account and usage messages. These measurements exclude real account network latency, the memory cost of the official Codex executable and any additional work the user's profile might require.
+
+In the Linux terminal run with a stalled usage request, help appeared within 67.8 ms including the test's 55 ms settle check. We then observed timeout and automatic recovery. Exit during a stalled request released the child in under 1.8 seconds. The same bound held with a launcher and a hung descendant. A compact monitor can continue collecting when details are closed. The visible countdown changed without a quota request. Sixty-four sparse notifications prompted one extra read. The MCP process issued zero usage requests in a 40-query sequence.
+
+Each longer run kept one connection to the fixture. Multiple reads of the same values left one snapshot in SQLite. We sampled every five seconds. The Linux figures include TokTock and its fixture. The Windows figures cover TokTock alone.
+
+| Run | Refresh interval | Reads | CPU, one core | Memory in KiB, start / peak / end |
+|---|---:|---:|---:|---:|
+| Linux, 20 min 10 s | 300 s | 5 | 0.260% | 10,540 / 10,688 / 10,604 RSS |
+| Windows under Wine, 10 min 10 s | 30 s | 21 | 0.185% | 27,216 / 27,476 / 27,476 working set |
+
+The Linux UI had 14 file descriptors and seven threads at both ends of the run. In a separate Linux terminal we stopped the fixture 24 times, switching between two synthetic users before each reconnection. Each interruption cleared the meter. The correct value returned automatically in 5.092 to 5.195 seconds, including the five-second retry delay. Each fresh fixture supplied a new reset time. SQLite preserved all 25 distinct readings, keeping the 68% and 32% histories separate.
+
+### Comparing the same compact screen
+
+We ran three Linux terminals side by side at 76 × 5 for 181.5 seconds using the same synthetic input as `scripts/quota_terminal.py`. The enabled monitors used a 30-second interval. We sampled each UI and its fixture child every five seconds. The application did not launch a child in the first run. CPU is cumulative process time divided by elapsed time. The readings are short samples under varying cloud load.
+
+| Settings | Reads | CPU, one core | Combined RSS in KiB, start / peak / end | UI file descriptors / threads |
+|---|---:|---:|---:|---:|
+| Limits off, motion on | 0 | 0.138% | 8,400 / 8,632 / 8,568 | 9 / 4 |
+| Limits on, motion on | 7 | 0.138% | 10,380 / 10,424 / 10,424 | 14 / 7 |
+| Limits on, motion off | 7 | 0.044% | 10,336 / 10,456 / 10,404 | 14 / 7 |
+
+Each monitor reused its original child. Descriptor and thread counts matched at start and finish. Each enabled monitor stored one snapshot. Real Codex memory use can be substantially different.
+
+### Read-only MCP load
+
+We sent 256 groups of 12 simultaneous queries to a single Linux MCP server, alternating between two previously recorded synthetic users before each group. All 3,072 results matched the active user in 3.55 seconds. Requests shared one identity process and 502 account checks. No usage read occurred. The quota database retained its original SHA-256. Combined resident memory was 9,164 KiB at first sampling and 9,364 KiB at peak and at the end. Disabling checks returned null values on the next call.
+
 ## Version 0.1.2 with animation enabled
 
 We measured the compact TT logo in a truecolor terminal on 2026-12-19 UTC. The Linux host in Codex Cloud ran kernel 6.18.64 with five logical CPUs and a four-core quota. Other build and verification jobs used the same host. The Windows x64 GNU build ran under Wine 10. These results describe this particular test environment.

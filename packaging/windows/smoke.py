@@ -174,6 +174,7 @@ def check_mcp(app, summary, session):
     period = {"from": "2026-05-01T00:00:00+09:00", "to": "2026-05-02T00:00:00+09:00"}
     checks = {
         "get_collection_status": {},
+        "get_codex_quota_status": {},
         "get_usage_summary": dict(period="custom", **period),
         "get_usage_by_model": dict(period="custom", limit=1, **period),
         "get_usage_timeseries": dict(granularity="hour", **period),
@@ -203,13 +204,15 @@ def check_mcp(app, summary, session):
                 "missing MCP metadata",
             )
             results[name] = data
+        quota = results["get_codex_quota_status"]
+        require(quota["status"] == "unavailable" and quota["weekly"]["used_percent"] is None, "quota default")
         require(results["get_collection_status"]["collection"]["events"] == 3, "status mismatch")
         require(results["get_usage_summary"]["totals"] == summary["today"], "MCP totals mismatch")
         require(sum(x["total"] for x in results["get_usage_by_model"]["by_model"]) == 2727, "model mismatch")
         hours = results["get_usage_timeseries"]["buckets"]
         require(len(hours) == 24 and sum(x["total"] for x in hours) == 2727, "series mismatch")
         require(results["get_session_usage"]["session"] == session, "session mismatch")
-        invalid = call("tools/call", dict(name="get_usage_summary", arguments={"path": "invalid"}), 8)
+        invalid = call("tools/call", dict(name="get_usage_summary", arguments={"path": "invalid"}), 9)
         require(invalid["isError"], "accepted unknown argument")
     require(app.state() == before, "MCP changed the DB, settings or executable")
 
@@ -244,7 +247,7 @@ def exercise(app):
         "PASS  fresh ZIP, Unicode path, separate cwd, default startup, 2 files / 3 responses / 2,727 tokens"
     )
     check_mcp(app, summary, sessions[0])
-    print("PASS  stdio initialize, list, five tools, invalid arguments, read-only state, clean exit")
+    print("PASS  stdio initialize, list, six tools, invalid arguments, read-only state, clean exit")
     verify = ("update", "verify", app.win(app.archive), "--sha256")
     before = app.state()
     require("SHA-256" in app.run(*verify, app.checksum), "package verification failed")

@@ -140,6 +140,10 @@ impl Client {
         } else {
             assert!(body["as_of_utc"].is_string());
             assert!(body["stale"].is_boolean());
+            if name == "get_codex_quota_status" {
+                assert!(body["data_quality"].is_null());
+                return body.clone();
+            }
             assert!(body["data_quality"]["undated_events"].is_number());
             for field in [
                 "retained_files",
@@ -184,13 +188,14 @@ fn lists_only_closed_read_only_tools_and_never_initializes_an_empty_home() {
     let mut client = Client::start(root.path());
     let list = client.request("tools/list", json!({}));
     let tools = list["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 5);
+    assert_eq!(tools.len(), 6);
     for name in [
         "get_usage_summary",
         "get_usage_timeseries",
         "get_usage_by_model",
         "get_session_usage",
         "get_collection_status",
+        "get_codex_quota_status",
     ] {
         let tool = tools.iter().find(|t| t["name"] == name).unwrap();
         assert_eq!(tool["annotations"]["readOnlyHint"], true);
@@ -199,6 +204,16 @@ fn lists_only_closed_read_only_tools_and_never_initializes_an_empty_home() {
         assert_eq!(tool["inputSchema"]["type"], "object");
     }
     client.call("get_collection_status", json!({}), true);
+    let quota = client.call("get_codex_quota_status", json!({}), false);
+    assert_eq!(quota["status"], "unavailable");
+    assert!(quota["weekly"]["used_percent"].is_null() && quota["captured_at"].is_null());
+    for args in [
+        json!({"refresh":true}),
+        json!({"account_key":"other"}),
+        json!({"provider":"claude_code"}),
+    ] {
+        client.call("get_codex_quota_status", args, true);
+    }
     client.close();
     assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
 }

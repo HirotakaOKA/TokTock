@@ -1,6 +1,6 @@
 # Query TokTock through MCP
 
-TokTock 0.1.2 runs a read-only Model Context Protocol (MCP) server over standard input and output. It reads the last scan from local SQLite. You can close the dashboard and keep querying the data. To refresh it, run `.\toktock.exe scan` separately or leave the dashboard open.
+TokTock 0.2.0 runs a read-only Model Context Protocol (MCP) server over standard input and output. It reads the last scan from local SQLite. You can close the dashboard and keep querying the data. To refresh it, run `.\toktock.exe scan` separately or leave the dashboard open.
 
 ## Decide what to share
 
@@ -8,7 +8,7 @@ Register TokTock only with clients you trust. A client can send results to an ex
 
 The server never returns project names, log paths, or conversation text. To keep internal model names private, press `4` and enable the option to hide model names in MCP. You can also set `hide_models = true` under `[mcp]` in `config/config.toml`. After you save, the next query returns an empty `by_model` list where applicable. Requests with a `model` filter fail. Provider totals remain available.
 
-The server offers five queries. Clients cannot read arbitrary files, start scans, change settings, install updates, or run commands through these tools. Each query opens SQLite for reading and gets its results in a single transaction. Standard output carries only [MCP JSON-RPC messages over stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports).
+The server offers six queries. Clients cannot read arbitrary files, start scans, change settings, install updates, or run commands through these tools. Each database read uses a read-only connection and a transaction. The optional quota query uses the official CLI to verify the active account. Standard output carries only [MCP JSON-RPC messages over stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports).
 
 ## Connect a Windows client
 
@@ -57,6 +57,24 @@ Each tool accepts a JSON object. Unknown fields are invalid.
 | `get_usage_timeseries` | Required `from`, `to`, and `granularity`. Filters are optional. | `granularity`, `buckets`, and `data_gaps` |
 | `get_session_usage` | Required `session_key` and optional `provider` | `session` with totals, data quality, parent and child details, known times, and undated usage |
 | `get_collection_status` | `{}` | `collection` with the latest scan, changes, read failures, malformed or unsupported records, duplicate counts, and undated usage |
+| `get_codex_quota_status` | `{}` | Current account's saved `weekly` and `short_term` limits, `captured_at`, status and permission fields |
+
+### Codex quota
+
+Call `{"name":"get_codex_quota_status","arguments":{}}` through `tools/call`. This works without the dashboard or a token scan. To populate the separate quota database, [enable Codex limits](../documentation.md#check-codex-limits), then run `.\toktock.exe quota --refresh` or open the dashboard. Subsequent queries use the latest stored reading for the verified user and workspace.
+
+With the feature off, the tool returns `unavailable` without starting Codex. With it on, TokTock can run the official CLI to verify the account. Codex may contact its own account service to resolve workspace routing. MCP sends no quota reads, accepts no account selector or refresh flag, and never changes the model or task. Calls can share one identity connection. It closes after 30 idle seconds. No raw provider response, account key, email, user ID, workspace ID or authentication data appears in the result.
+
+| Field | Meaning |
+|---|---|
+| `weekly` and `short_term` | Seven-day and five-hour objects. Each has `used_percent`, `remaining_percent`, `resets_at` and `remaining_seconds`. A missing window has four nulls. Check each field individually. |
+| `captured_at`, `as_of_utc` | Time of the last successful read and time of this query. All timestamps in the result use UTC RFC 3339. |
+| `status` | `available` for at least one usable, current percentage. `stale` for an older or failed reading with a verified value. `unavailable` for disabled, unsupported, signed-out, unverified or absent data. `error` for a transport, protocol or store failure without a usable value. |
+| `stale`, `message` | Boolean derived from `status` and an optional fixed explanation. Treat old permission data as historical too. |
+| `ordinary_usage_allowed`, `rate_limit_reached_type` | Optional direct service signals. The second is a recognized reason or `unknown` for an unfamiliar reason. An absent signal stays null. |
+| `timezone` | Display setting. `period_start_utc`, `period_end_utc`, `last_scan_utc` and `data_quality` are null for this tool. |
+
+For a 68% reading, `remaining_percent` is 32. The countdown is the nonnegative difference between the supplied reset and the current UTC second. A passed reset marks the reading stale. It cannot restore capacity. The same applies to failed refreshes, clock rollback or a reading three refresh intervals old. If scope verification fails, TokTock hides all values even if a previous reading exists.
 
 ### Filters and time ranges
 
@@ -97,7 +115,7 @@ Use this JSON object as the `params` of `tools/call`. It requests daily Codex to
 
 ## Read the results
 
-Each response contains the same JSON in `structuredContent` and as a string in `content[0].text`.
+Each response contains the same JSON in `structuredContent` and as a string in `content[0].text`. The following fields describe the five token and scan queries. [Quota status](#codex-quota) has separate freshness rules.
 
 | Field | Meaning |
 |---|---|
@@ -120,10 +138,10 @@ The following quality fields help explain differences between totals.
 
 TokTock uses [the official Rust SDK](https://github.com/modelcontextprotocol/rust-sdk), `rmcp` 3.16.0. Each input line can contain up to 64 KiB. The SDK can discard longer lines without replying. The maximum tool result is 512 KiB.
 
-Unknown tools and methods return JSON-RPC errors. Invalid arguments, exceeded limits, and an uninitialized database produce `isError = true` with a `message`. If the database is missing, run `.\toktock.exe scan` and retry. If the problem persists, run `.\toktock.exe doctor` with the same home as the client.
+Unknown tools and methods return JSON-RPC errors. Invalid arguments, exceeded limits, and an uninitialized database produce `isError = true` with a `message`. For a missing token database, run `.\toktock.exe scan` and retry. If the problem persists, run `.\toktock.exe doctor` with the same home as the client.
 
-## Earlier client tests
+## Client tests
 
-[Earlier compatibility tests](ACCEPTANCE.md) covered registration and removal with Codex CLI 0.172.0-alpha.2 and Claude Code 2.1.353. The tests compared results for all five tools on Linux and with Windows binaries under Wine 10.
+[Version 0.2.0 compatibility tests](ACCEPTANCE.md) covered registration and removal with Codex CLI 0.172.0-alpha.2 and Claude Code 2.1.353. The tests compared results for all six tools with quota checks off on Linux and with Windows binaries under Wine 10.
 
 The Claude Code test blocked external traffic and supplied synthetic responses using the [streaming protocol](https://platform.claude.com/docs/en/build-with-claude/streaming). It checked the client's actual requests and the tool results. Those tests did not use native Windows or a live external AI model.

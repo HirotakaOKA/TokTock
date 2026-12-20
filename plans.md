@@ -1,5 +1,26 @@
 # 作業計画と判定
 
+## 0.2.0 / Codex quota monitor
+
+Start from 0.1.2 at c4ea6ffc97b58ea00aca5b010773b7a3f3f03fb8. Keep the 0.1.2 release and all its data. Use only the official CLI for account and usage reads. No changes to billing, models, jobs, Claude, the calendar week or token parsing.
+
+1. Match generated stable and experimental bindings to the installed CLI, exercise a real signed-out stdio pipe in a network namespace and check the official provider and identity rules.
+2. Isolate the child, RPC framing, scope validation and refresh schedule from the UI. Invalidate a session on owner changes. Refetch on sparse notifications.
+3. Add transactionally deduplicated history in a separate SQLite file. Permit reads only for a freshly verified owner and workspace. Test unknowns, age, expiry, retention, rollback and isolation.
+4. Fit a used-percentage bar into the compact frame. Add local times and countdowns to Overview, diagnostics, keyboard and mouse refresh, and opt-in settings. Preserve TT and the existing counts.
+5. Add a bounded read-only MCP query without a rate-limit read, plus a CLI check/refresh. Include disabled and unverified scopes in negative tests.
+6. Run offline protocol doubles, real CLI signed-out checks, actual terminal renders, load/reconnect tests, packaged Linux/Wine regressions, upgrade and rollback. Record measurements, release hashes, unresolved live checks and separate Library artifacts. Only publish to a verified writable private destination.
+
+### 2026-12-20 UTC status
+
+- The isolated Codex CLI 0.172.0-alpha.2 stdio probe matched the generated bindings on Linux and Windows under Wine 10. The environment had no personal login. No one provided credentials or raw conversation data. See [the version and protocol notes](docs/LOG_FORMAT_RESEARCH.md).
+- Reused the pinned UI/UX Pro Max installation for the meter, status and contrast checks. Did not restart the earlier automation mode. User-facing documentation and messages remain in English.
+- The [15 quota cases and compatibility checks](docs/ACCEPTANCE.md) used the Rust suites, a native offline fixture, pseudoterminals, Windows console events, CLI clients and real signed-out App Servers. Test-only executables stay outside the Windows ZIP. [Resource figures](docs/PERFORMANCE.md) separate app cost, synthetic server cost and Wine overhead.
+- The token schema, parser and aggregate logic are unchanged. Shared settings can be restored to 0.1.2 by removing the optional quota section from a copy. The Windows x64 GNU candidate uses `SOURCE_DATE_EPOCH=1797724800` and `python packaging/windows/build.py --cross`. Its executable SHA-256 is `113334a8b67b147c35865b203fbcf03a8a8ad11425a1eefbe7a2e1caae25dbfb`. The ZIP digest ships separately to avoid embedding its own hash.
+- The existing repository lookup returned HTTP 404. Private visibility and write permission remain unverified. Do not publish without both. Keep the Windows candidate, its SHA-256 file, an eight-second terminal GIF, source archive and Git bundle separate from earlier deliveries. A clean native Windows build, live limits comparison, real logs and a private release remain open.
+
+## Earlier release records
+
 2026-12-19 時点。Codex Cloud の作業ツリーで Windows x64 向けの検証版を作った。初版の配布判定は保留している。Windows のクリーンな環境での試験、利用者の実機と実ログの確認、非公開リリースの登録が残る。
 
 ## 0.1.2 release candidate

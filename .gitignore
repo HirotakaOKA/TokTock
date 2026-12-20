@@ -9,6 +9,9 @@
 /.codex/
 /.audit/
 *.sqlite3*
+*.sqlite
+*.sqlite-*
+**/data/quota.lock
 *.db*
 *.jsonl
 *.jsonl.zst

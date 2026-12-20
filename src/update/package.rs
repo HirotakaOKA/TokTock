@@ -131,6 +131,13 @@ pub(super) fn sample_image(marker: u8) -> Vec<u8> {
 }
 
 #[cfg(test)]
+pub(super) fn sample_version() -> Version {
+    let mut v = Version::parse(env!("CARGO_PKG_VERSION")).unwrap();
+    v.patch += 1;
+    v
+}
+
+#[cfg(test)]
 pub(super) fn sample_zip(name: &str, image: &[u8], claimed_image: &[u8]) -> Vec<u8> {
     use std::io::Write;
     use zip::{ZipWriter, write::SimpleFileOptions};
@@ -140,7 +147,7 @@ pub(super) fn sample_zip(name: &str, image: &[u8], claimed_image: &[u8]) -> Vec<
     zip.write_all(image).unwrap();
     zip.start_file(format!("{PREFIX}manifest.json"), options)
         .unwrap();
-    let meta = serde_json::json!({"schema_version":1,"product":"TokTock","target":"windows-x64","version":"0.2.0","exe_sha256":digest(claimed_image)});
+    let meta = serde_json::json!({"schema_version":1,"product":"TokTock","target":"windows-x64","version":sample_version().to_string(),"exe_sha256":digest(claimed_image)});
     zip.write_all(meta.to_string().as_bytes()).unwrap();
     zip.finish().unwrap().into_inner()
 }
@@ -152,7 +159,7 @@ mod tests {
     fn zip_and_image_must_both_match_expected_release() {
         let good = sample_image(2);
         let bytes = sample_zip("toktock.exe", &good, &good);
-        let next = Version::new(0, 2, 0);
+        let next = sample_version();
         let hash = digest(&bytes);
         assert_eq!(verify(&bytes, &next, &hash).unwrap(), good);
         assert!(verify(&bytes, &Version::new(1, 0, 0), &hash).is_err());
@@ -174,7 +181,7 @@ mod tests {
             let mut bad = good.clone();
             bad[index] = value;
             let bytes = sample_zip("toktock.exe", &bad, &bad);
-            assert!(verify(&bytes, &Version::new(0, 2, 0), &digest(&bytes)).is_err());
+            assert!(verify(&bytes, &sample_version(), &digest(&bytes)).is_err());
         }
         for path in [
             "../toktock.exe",
@@ -185,7 +192,7 @@ mod tests {
             "install.cmd",
         ] {
             let bytes = sample_zip(path, &good, &good);
-            assert!(verify(&bytes, &Version::new(0, 2, 0), &digest(&bytes)).is_err());
+            assert!(verify(&bytes, &sample_version(), &digest(&bytes)).is_err());
         }
     }
 }

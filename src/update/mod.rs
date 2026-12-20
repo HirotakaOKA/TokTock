@@ -170,7 +170,7 @@ mod tests {
         let exe = sample_image(2);
         let bytes = sample_zip("toktock.exe", &exe, &exe);
         let mut release = Release {
-            version: Version::new(0, 2, 0),
+            version: package::sample_version(),
             asset_id: 100,
             size: bytes.len() as u64,
             sha256: digest(&bytes),

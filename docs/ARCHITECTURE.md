@@ -10,6 +10,27 @@ Rust and [rusqlite](https://docs.rs/rusqlite/) with the `bundled` feature let th
 
 Tests in a Linux pseudoterminal covered mouse movement, focus loss and recovery, resizing, and the quit key with Crossterm 0.29.0. The build included SQLite 3.55.0. Hover behavior in Windows Terminal requires a separate check.
 
+## Codex limits in 0.2.0
+
+The [protocol research](LOG_FORMAT_RESEARCH.md#codex-account-limits-investigated-for-020) documents the installed version and the matching upstream source. The opt-in collector lives in `src/quota/`. It shares no counters, scans, filters or calendar boundaries with the token index. The UI receives a single replaceable value and sends refresh requests. It never waits on RPC or SQLite on the drawing thread.
+
+### Account and provider checks
+
+1. Resolve a trusted Codex installation from absolute `PATH` entries and launch `codex app-server --stdio` directly. Disable analytics, telemetry exporters, apps, plugins, remote control and update checks through process overrides. Pass selected system settings and the optional absolute `CODEX_HOME`. Reject conflicting API identity and endpoint overrides. Codex retains control of authentication and routing.
+2. Send `initialize` with experimental account fields, then `initialized`. Use `config/read` to check the built-in provider, profile and base URLs. Verify the active managed user and selected workspace through `accountSession/list` and `account/read`. Request neither a workspace metadata refresh nor a token refresh. Require the active ChatGPT identity, an official routing origin and consistent identifiers.
+3. Select the cached row with a domain-separated BLAKE3 digest of the workspace digest and user identifier. Do not use an email, raw user ID, account name, most recent row across all owners or account selection from an MCP client.
+4. On a refresh, acquire the per-home lock, request `account/rateLimits/read` and check the returned account ID against the verified workspace. Recheck the provider, user and workspace before accepting a response. A failed usage read can leave the prior value visible as stale only after scope verification. A lost connection or identity change clears the display until verification succeeds.
+
+The client ignores provider text in errors. It discards stderr, emails, limit names and raw replies. Limit IDs must meet the same length, character and credential-prefix checks as public model identifiers. An invalid ID prevents saving that reply. It listens for account changes and watches the Codex home directory for changes to the login or configuration filenames without opening the credentials file. A filesystem event can be missed, especially with external system credential stores. Restart clients after an external account or provider switch. Missing identifiers or unsupported experimental methods leave values unavailable.
+
+### Timing and storage
+
+- Keep one healthy pipe per interactive dashboard. A bounded reply channel and a separate reader enforce a 1 MiB frame limit and an eight-second response timeout per RPC. A notification sets a flag. The worker coalesces bursts and asks for a complete reading, with a five-second minimum delay after a read for notification-driven checks. It never treats a partial notification as a complete window set.
+- Refresh at startup, on request and every 300 seconds by default. Timeouts and crashes back off from five seconds to 15 minutes. Missing prerequisites wait at least the configured interval. Close stdin on exit, allow a short grace period, then stop and reap a stuck child. The [MCP verifier](MCP_CONTRACT.md#codex-quota) performs identity checks and cache reads only. It drops its connection after 30 idle seconds.
+- Use `rateLimitsByLimitId.codex` first. A compatibility response can supply the explicit Codex bucket, or a legacy unnamed single bucket when there is no map. Never add different limit IDs. Both slots can hold either known duration. Exactly one 10,080-minute window is weekly and exactly one 300-minute window is short term. Keep unrecognized durations and other buckets in history. Ambiguous duplicates stay out of the display.
+- `data/codex-quota.sqlite` has its own application ID and schema version 1. The token schema stays at version 4. A transaction stores snapshots and child windows together, including service percentages and UTC Unix seconds. The `quota_history` view exposes observations for later analysis. Consecutive identical snapshots keep the first observation and advance only the capture time when needed. A failed refresh flags the previous reading without moving its time. Each successful save trims expired history.
+- Compute remaining capacity and time on demand. A reset reaching zero makes the observation stale until Codex responds. The renderer never synthesizes a new usage value. `ordinaryUsageAllowed` and known `rateLimitReachedType` reasons remain separate from display thresholds.
+
 ## Calendar boundaries
 
 The TUI, CLI, and MCP share `src/clock.rs` and `src/aggregate.rs`. The executable embeds [IANA 2026f](https://data.iana.org/time-zones/tzdb/NEWS) through `jiff-tzdb` 1.0.0. Named zones work without an OS time zone setting or an external data file. For Japan, use `Asia/Tokyo`. Changes to local time rules require an app release with updated zone data.
@@ -18,7 +39,7 @@ Today, the week starting on Monday, and the month starting on the first all foll
 
 The cases in `tests/periods.rs` include a skipped date in Samoa, a half-hour daylight saving change, and three Canadian cities whose time rules changed in 2026.
 
-SQLite stores Unix timestamps in UTC, rounded down to milliseconds. Queries round both bounds up to milliseconds. They include the start and exclude the end. Responses without timestamps appear in diagnostics and stay out of period totals.
+The token index stores Unix timestamps in UTC, rounded down to milliseconds. Queries round both bounds up to milliseconds. They include the start and exclude the end. Responses without timestamps appear in diagnostics and stay out of period totals.
 
 ## Collection and deduplication
 

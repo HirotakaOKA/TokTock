@@ -1,0 +1,345 @@
+use super::{
+    protocol::{Owner, Snapshot, provider},
+    *,
+};
+use crate::config::{Config, Home};
+use rusqlite::Connection;
+use std::fs;
+
+fn owner(user: &str, workspace: &str) -> Owner {
+    Owner::managed(&json!({
+        "activeSessionId":"login", "sessions":[{"sessionId":"login","isActive":true,
+            "userId":user,"selectedWorkspaceAccountId":workspace,"email":"hidden@example.invalid"}]
+    }))
+    .unwrap()
+}
+
+fn sample() -> Value {
+    json!({"accountId":"north","rateLimits":{"limitId":"another","primary":{"usedPercent":1,"windowDurationMins":10080}},
+        "rateLimitsByLimitId":{
+            "codex":{"limitId":"codex","primary":{"usedPercent":68,"windowDurationMins":10080,"resetsAt":1200000},
+                "secondary":{"usedPercent":21,"windowDurationMins":300,"resetsAt":5400}},
+            "another":{"primary":{"usedPercent":91,"windowDurationMins":120,"resetsAt":5000}}
+        }, "ordinaryUsageAllowed":false
+    })
+}
+
+#[test]
+fn select_codex_by_id_then_by_duration_in_either_order() {
+    let key = owner("a", "north");
+    let mut r = sample();
+    let check = |r: &Value| {
+        let v = Snapshot::read(&key, r).unwrap().view(1);
+        assert_eq!(v.weekly.unwrap().used_percent, Some(68));
+        assert_eq!(v.short_term.unwrap().used_percent, Some(21));
+        assert_eq!(v.ordinary_allowed, Some(false));
+        assert_eq!(v.reached, None);
+    };
+    check(&r);
+    let standard = &mut r["rateLimitsByLimitId"]["codex"];
+    let short = standard["secondary"].take();
+    standard["secondary"] = standard["primary"].take();
+    standard["primary"] = short;
+    check(&r);
+    r["rateLimitsByLimitId"]
+        .as_object_mut()
+        .unwrap()
+        .remove("codex");
+    let v = Snapshot::read(&key, &r).unwrap().view(1);
+    assert!(v.weekly.is_none() && v.short_term.is_none() && v.ordinary_allowed.is_none());
+    r["rateLimitsByLimitId"] = Value::Null;
+    assert_eq!(Snapshot::read(&key, &r).unwrap().view(1).weekly, None);
+    r["rateLimits"]["limitId"] = Value::Null;
+    assert_eq!(
+        Snapshot::read(&key, &r)
+            .unwrap()
+            .view(1)
+            .weekly
+            .unwrap()
+            .used_percent,
+        Some(1)
+    );
+}
+
+#[test]
+fn missing_and_ambiguous_are_never_zero_or_another_bucket() {
+    let key = owner("a", "north");
+    let mut r = sample();
+    let view = |r: &Value| Snapshot::read(&key, r).unwrap().view(10);
+    let map = "rateLimitsByLimitId";
+    r[map]["codex"]["secondary"] = Value::Null;
+    assert_eq!(view(&r).short_term, None);
+    assert_eq!(view(&r).weekly.unwrap().used_percent, Some(68));
+    r[map]["codex"]["secondary"] = r[map]["codex"]["primary"].clone();
+    assert_eq!(view(&r).weekly, None);
+    r[map]["codex"]["secondary"] = json!({"usedPercent":4});
+    r[map]["codex"]["primary"]["usedPercent"] = Value::Null;
+    let missing = view(&r).json(Quota::default(), Timestamp::from_second(10).unwrap());
+    assert!(missing["weekly"]["used_percent"].is_null());
+    assert!(missing["weekly"]["remaining_percent"].is_null());
+    assert!(missing["short_term"]["used_percent"].is_null());
+    assert_eq!(missing["status"], "unavailable");
+    for value in [json!(101), json!(-1), json!("68%"), json!(4.5)] {
+        r[map]["codex"]["primary"]["usedPercent"] = value;
+        assert!(Snapshot::read(&key, &r).is_err());
+    }
+    for id in ["sk-fixture", "ghp_fixture", "private@example.invalid"] {
+        let mut protected = sample();
+        protected[map][id] = json!({"primary":{"usedPercent":10,"windowDurationMins":300}});
+        assert!(Snapshot::read(&key, &protected).is_err());
+    }
+    r[map]["codex"] = json!({"limitId":"wrong"});
+    assert!(Snapshot::read(&key, &r).is_err());
+    assert!(Snapshot::read(&key, &json!({"accountId":"north","other":{}})).is_err());
+}
+
+#[test]
+fn official_gate_is_independent_of_percentage_and_expiry() {
+    let key = owner("a", "north");
+    for used in [0, 68, 100] {
+        let data = json!({"accountId":"north","rateLimits":{
+            "primary":{"windowDurationMins":10080,"usedPercent":used,"resetsAt":111},
+            "rateLimitReachedType":"workspace_member_credits_depleted"
+        },"ordinaryUsageAllowed":false});
+        let view = Snapshot::read(&key, &data).unwrap().view(100);
+        for (now, state) in [
+            (110, "available"),
+            (111, "stale"),
+            (112, "stale"),
+            (99, "stale"),
+        ] {
+            let value = view.json(Quota::default(), Timestamp::from_second(now).unwrap());
+            assert_eq!(value["status"], state);
+            assert_eq!(value["weekly"]["used_percent"], used);
+            assert_eq!(value["weekly"]["remaining_percent"], 100 - used);
+            assert_eq!(value["weekly"]["remaining_seconds"], (111 - now).max(0));
+            assert_eq!(value["ordinary_usage_allowed"], false);
+            assert_eq!(
+                value["rate_limit_reached_type"],
+                "workspace_member_credits_depleted"
+            );
+        }
+    }
+    let view = Snapshot::read(&key, &sample()).unwrap().view(120);
+    assert_eq!(view.status(Quota::default(), 1019), Status::Available);
+    assert_eq!(view.status(Quota::default(), 1020), Status::Stale);
+}
+
+#[test]
+fn only_managed_openai_with_consistent_user_and_workspace_is_eligible() {
+    for config in [
+        json!({"model_provider":null}),
+        json!({"model_provider":"openai","chatgpt_base_url":"https://chatgpt.com/backend-api/"}),
+    ] {
+        provider(&json!({"config":config})).unwrap();
+    }
+    for config in [
+        json!({}),
+        json!({"model_provider":"gateway"}),
+        json!({"model_provider":null,"gateway":{}}),
+        json!({"model_provider":"openai","chatgpt_base_url":"https://chatgpt.com.example.invalid"}),
+        json!({"model_provider":"openai","model_providers":{"openai":{"usage_url":"private"}}}),
+        json!({"model_provider":null,"profile":"p","profiles":{"p":{"model_provider":"other"}}}),
+    ] {
+        assert!(provider(&json!({"config":config})).is_err());
+    }
+    let a = owner("u", "north");
+    assert!(a != owner("u", "south") && a != owner("v", "north"));
+    let mut account = json!({"requiresOpenaiAuth":true,"userId":"u","account":{"type":"chatgpt"},
+        "workspaceRouting":{"chatgptAccountId":"north","backendOrigin":"https://chatgpt.com"}});
+    a.check_account(&account).unwrap();
+    account["workspaceRouting"]["chatgptAccountId"] = json!("south");
+    assert_eq!(a.check_account(&account), Err(Issue::Changed));
+    account["workspaceRouting"] = Value::Null;
+    assert!(a.check_account(&account).is_err());
+    account["account"]["type"] = json!("apiKey");
+    assert_eq!(a.check_account(&account), Err(Issue::Provider));
+    for id in [Value::Null, json!("south"), json!("hidden@example.invalid")] {
+        let mut r = sample();
+        r["accountId"] = id;
+        assert!(Snapshot::read(&a, &r).is_err());
+    }
+    assert!(Owner::managed(&json!({"activeSessionId":"login","sessions":[{"isActive":true,"sessionId":"login","selectedWorkspaceAccountId":"north","email":"hidden@example.invalid"}]})).is_err());
+}
+
+#[test]
+fn transactional_history_dedup_isolation_retention_and_failed_refresh() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = Home::at(temp.path().into()).unwrap();
+    let a = owner("alice-private", "north");
+    let b = owner("bob-private", "north");
+    let c = owner("alice-private", "south");
+    let data = sample();
+    let mut second = data.clone();
+    second["rateLimitsByLimitId"]["codex"]["secondary"] = Value::Null;
+    let save = |who: &Owner, v: &Value, t| {
+        store::save(&home, who, &Snapshot::read(who, v).unwrap(), t, 2).unwrap()
+    };
+    assert!(store::load(&home, &a).unwrap().is_none());
+    let file = temp.path().join("data/codex-quota.sqlite");
+    assert!(!file.exists());
+    let original = save(&a, &data, 100);
+    assert_eq!(original, save(&a, &data, 100));
+    save(&a, &data, 200);
+    let db = Connection::open(&file).unwrap();
+    let count = |query: &str| db.query_row(query, [], |r| r.get::<_, i64>(0)).unwrap();
+    assert_eq!(count("SELECT count(*) FROM snapshots"), 1);
+    assert_eq!(
+        count("SELECT count(*) FROM quota_history WHERE captured_at=200 AND first_seen_at=100"),
+        3
+    );
+    assert_eq!(
+        count(
+            "SELECT count(*) FROM quota_history WHERE window_kind='unknown' AND window_minutes=120 AND used_percent=91"
+        ),
+        1
+    );
+    assert_eq!(
+        count(
+            "SELECT count(*) FROM quota_history WHERE limit_id='codex' AND window_kind='weekly' AND resets_at=1200000"
+        ),
+        1
+    );
+    assert!(store::load(&home, &b).unwrap().is_none() && store::load(&home, &c).unwrap().is_none());
+    save(&b, &second, 200);
+    assert!(
+        store::load(&home, &b)
+            .unwrap()
+            .unwrap()
+            .short_term
+            .is_none()
+    );
+    assert!(
+        store::load(&home, &a)
+            .unwrap()
+            .unwrap()
+            .short_term
+            .is_some()
+    );
+    store::failure(&home, &a).unwrap();
+    let old = store::load(&home, &a).unwrap().unwrap();
+    assert_eq!(old.captured_at, Some(200));
+    assert_eq!(old.status(Quota::default(), 201), Status::Stale);
+    assert_eq!(
+        store::load(&home, &b)
+            .unwrap()
+            .unwrap()
+            .status(Quota::default(), 201),
+        Status::Available
+    );
+    save(&a, &second, 200);
+    assert!(
+        store::load(&home, &a)
+            .unwrap()
+            .unwrap()
+            .short_term
+            .is_none()
+    );
+    save(&a, &data, 200);
+    assert_eq!(count("SELECT count(*) FROM snapshots"), 3);
+    assert_eq!(count("SELECT count(*) FROM pragma_foreign_key_check"), 0);
+    assert_eq!(
+        store::load(&home, &a)
+            .unwrap()
+            .unwrap()
+            .status(Quota::default(), 202),
+        Status::Available
+    );
+    save(&a, &data, 180000);
+    assert_eq!(count("SELECT count(*) FROM snapshots"), 1);
+    assert_eq!(count("SELECT count(*) FROM windows"), 3);
+    drop(db);
+    let bytes = fs::read(file).unwrap();
+    for forbidden in [
+        "alice-private",
+        "bob-private",
+        "example.invalid",
+        "north",
+        "rateLimitsByLimitId",
+    ] {
+        assert!(
+            !bytes
+                .windows(forbidden.len())
+                .any(|v| v == forbidden.as_bytes())
+        )
+    }
+}
+
+#[test]
+fn settings_are_opt_in_and_existing_configs_remain_readable() {
+    let mut cfg = Config::default();
+    assert!(!cfg.quota.enabled);
+    let s = toml::to_string(&cfg).unwrap();
+    assert!(!s.contains("[quota]"));
+    assert_eq!(toml::from_str::<Config>(&s).unwrap(), cfg);
+    cfg.quota.enabled = true;
+    cfg.validate().unwrap();
+    for (refresh, days, warn, critical) in [
+        (29, 1, 15, 80),
+        (3601, 1, 70, 90),
+        (30, 0, 70, 90),
+        (300, 30, 90, 80),
+        (300, 30, 1, 101),
+    ] {
+        cfg.quota = Quota {
+            enabled: true,
+            refresh_interval_seconds: refresh,
+            history_days: days,
+            warning_percent: warn,
+            critical_percent: critical,
+        };
+        assert!(cfg.validate().is_err());
+    }
+}
+
+#[test]
+fn bad_storage_and_foreign_databases_remain_untouched() {
+    let root = tempfile::tempdir().unwrap();
+    let home = Home::at(root.path().into()).unwrap();
+    let key = owner("u", "north");
+    let data = Snapshot::read(&key, &sample()).unwrap();
+    let file = root.path().join("data/codex-quota.sqlite");
+    fs::create_dir(file.parent().unwrap()).unwrap();
+    let db = Connection::open(&file).unwrap();
+    db.execute_batch(
+        "CREATE TABLE foreign_content(id INTEGER);INSERT INTO foreign_content VALUES(1);",
+    )
+    .unwrap();
+    drop(db);
+    let before = fs::read(&file).unwrap();
+    assert!(store::load(&home, &key).is_err());
+    assert!(store::save(&home, &key, &data, 100, 7).is_err());
+    assert_eq!(fs::read(&file).unwrap(), before);
+}
+
+#[test]
+fn rollback_preserves_prior_snapshot_even_if_history_was_being_trimmed() {
+    let root = tempfile::tempdir().unwrap();
+    let home = Home::at(root.path().into()).unwrap();
+    let key = owner("u", "north");
+    let data = Snapshot::read(&key, &sample()).unwrap();
+    let original = store::save(&home, &key, &data, 100, 1).unwrap();
+    let db = Connection::open(root.path().join("data/codex-quota.sqlite")).unwrap();
+    db.execute_batch("CREATE TRIGGER interrupted BEFORE INSERT ON windows BEGIN SELECT RAISE(ABORT, 'fixture'); END;").unwrap();
+    assert!(store::save(&home, &key, &data, 100000, 1).is_err());
+    assert_eq!(store::load(&home, &key).unwrap().unwrap(), original);
+}
+
+#[test]
+fn empty_map_can_still_carry_an_explicit_single_bucket_but_wrong_user_is_rejected() {
+    let key = owner("u", "north");
+    let mut data = sample();
+    data["rateLimits"] = data["rateLimitsByLimitId"]["codex"].take();
+    data["rateLimitsByLimitId"] = json!({});
+    assert_eq!(
+        Snapshot::read(&key, &data)
+            .unwrap()
+            .view(20)
+            .weekly
+            .unwrap()
+            .used_percent,
+        Some(68)
+    );
+    data["userId"] = json!("different-user");
+    assert!(Snapshot::read(&key, &data).is_err());
+}

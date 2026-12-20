@@ -48,6 +48,14 @@ enum Action {
         #[command(subcommand)]
         action: update::Action,
     },
+    #[command(about = "Show cached Codex limits as JSON after checking the signed-in workspace")]
+    Quota {
+        #[arg(
+            long,
+            help = "Read from Codex now. Requires Codex limits to be enabled in Settings"
+        )]
+        refresh: bool,
+    },
     #[command(about = "Sync usage from local logs")]
     Scan {
         #[arg(long, help = "Recheck all lines, including previously scanned ones")]
@@ -94,6 +102,11 @@ fn run() -> Result<()> {
         Action::Config => tui::run(home, true, false)?,
         Action::Mcp => toktock::mcp::serve(home)?,
         Action::Update { action } => println!("{}", update::run(&home, action)?),
+        Action::Quota { refresh } => {
+            let cfg = home.read()?.quota;
+            let view = toktock::quota::query(&home, cfg, refresh);
+            println!("{}", view.json(cfg, Timestamp::now()));
+        }
         Action::Scan { verify, json } => {
             let cfg = home.init()?;
             let s = scan::scan(&home, &cfg, verify)?;

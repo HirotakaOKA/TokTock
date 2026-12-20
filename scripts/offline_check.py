@@ -54,20 +54,25 @@ def exercise(exe, root):
         ui.close(force=True)
     require(ui.exitstatus == 0, "default TUI did not quit cleanly")
 
-    for args in [("scan", "--json"), ("doctor", "--json"), ("summary",), ("sessions",), ("tui", "--once")]:
+    for args in [("scan", "--json"), ("doctor", "--json"), ("summary",), ("sessions",), ("tui", "--once"), ("quota", "--refresh")]:
         name = "once" if args[0] == "tui" else args[0]
         output = subprocess.check_output(trace(name + ".trace", binary, *args), cwd=root, env=env, timeout=15)
+        if name == "quota":
+            require(json.loads(output)["status"] == "unavailable", "manual read bypassed opt-in")
         if name == "scan":
             require(json.loads(output)["events"] == 36, "missing synthetic responses")
     server = SimpleNamespace(cmd=trace("mcp.trace", binary), env=env, cwd=root, version=VERSION)
     with mcp(server) as ask:
-        require(len(ask("tools/list", {}, 2)["tools"]) == 5, "missing MCP tools")
+        require(len(ask("tools/list", {}, 2)["tools"]) == 6, "missing MCP tools")
         state = ask("tools/call", dict(name="get_collection_status", arguments={}), 3)
         require(state["structuredContent"]["collection"]["events"] == 36, "incorrect MCP count")
 
+        limits = ask("tools/call", dict(name="get_codex_quota_status", arguments={}), 4)
+        require(limits["structuredContent"]["status"] == "unavailable", "MCP bypassed opt-in")
+
     require(not list(root.rglob("gh.invoked")), "gh ran without opt-in")
     traces = sorted(root.glob("*.trace"))
-    require(len(traces) == 7, "missing traces")
+    require(len(traces) == 8, "missing traces")
     for path in traces:
         require(
             len(re.findall(rb"\bexecve(?:at)?\(", path.read_bytes())) == 1, f"unexpected exec in {path.stem}"

@@ -40,6 +40,10 @@ jobs:
         run: python packaging/windows/test_publish.py --package
       - name: Test the extracted ZIP from a different working directory
         run: python packaging/windows/smoke.py --console
+      - name: Exercise quota refresh, account isolation and read-only MCP against an offline fixture
+        run: |
+          cargo build --locked --offline --target x86_64-pc-windows-msvc --example quota_fixture
+          python scripts/quota_check.py dist/TokTock-Windows-x64.zip target/x86_64-pc-windows-msvc/debug/examples/quota_fixture.exe --windows-ui
       - name: Send movement and focus records to the isolated test console
         run: python packaging/windows/console_events.py
       - name: Compare repeated and corrected records with the source totals

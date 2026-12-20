@@ -1,6 +1,6 @@
 # TokTock user guide
 
-TokTock 0.1.2 is a portable preview for Windows x64. It reads usage from local Codex CLI and Claude Code session logs. Normal scans work offline. The dashboard collects changes while it runs and catches up on the next launch.
+TokTock 0.2.0 is a portable preview for Windows x64. It reads usage from local Codex CLI and Claude Code session logs. Normal scans work offline. The dashboard collects changes while it runs and catches up on the next launch.
 
 ## Start and exit
 
@@ -12,7 +12,7 @@ Press `q` to exit. If you are typing in a field, press `Esc` first.
 
 The compact view shows token totals for three overlapping periods. The default time zone is `Asia/Tokyo`. **Today** starts at midnight, **Week** at midnight on Monday, and **Month** at midnight on the first. Each period ends just before the next one starts. Adding the three totals would count some usage more than once.
 
-The time in the upper right is the latest scan time. If you see `!`, press `d` to check **Diagnostics**.
+The time in the upper right is the latest scan time. If you see `!` beside it, press `d` to check **Diagnostics**.
 
 ### How TokTock counts tokens
 
@@ -29,6 +29,32 @@ By default, the compact view shows this week's top two models and groups the res
 The bar segments follow the order of the names. A small share can round down to zero cells, so check the percentage beside the name. A `~` marks a shortened name. On the dark theme, **Today** uses lime, **Week** blue, and **Month** violet. These colors follow the periods when you reorder them.
 
 Press `Enter` for **Overview** or `2` for a larger **Trend** chart. Select an interval with `Up` or `Down`. Look for the underline and the `>` row with the date or time, tokens, and response count. A bar can combine several intervals when space is tight. You can still read each interval separately in the list.
+
+## Check Codex limits
+
+**Codex limits** starts off. To use it, install the official Codex CLI in a trusted location on `PATH`. Use `codex login` and choose ChatGPT. Confirm your sign-in with `codex login status`. TokTock uses the managed ChatGPT login for the built-in OpenAI provider. Token collection works without this setup. There is no Claude Code limit check.
+
+Press `4`, select **Codex limits** below **Shares**, press `Space`, then `s`. This allows the official CLI to connect for account verification and quota checks. It does not enable update downloads. Turn the same switch off to stop checks. Use the same TokTock home in the dashboard, CLI and MCP.
+
+- **Codex 7d** shows the percentage **used** in the official seven-day window. At 0% the track is empty. At 100% it is full. A narrow terminal can show a shorter bar or just the number. The meter is independent of **Week**, log folders, model and provider filters.
+- Open **Overview** with `Enter` or hover. **Read** shows the last successful capture. **Reset** and the countdown come from the time Codex supplied. Times use the time zone in **Settings**, initially `Asia/Tokyo`. **5h** appears only when Codex supplies a five-hour window. Scroll if the lines do not fit. Press `Space` to keep the view open.
+- A single `!` or double `!!` next to a percentage marks your warning or critical threshold. Only Codex can say whether ordinary usage is allowed or a limit was reached. Neither the color nor the countdown determines that.
+- The dashboard checks on startup, every five minutes and after change notifications. Press `l` (lowercase L) to refresh or click **l Refresh** in **Overview** or **Diagnostics**. Closing details keeps checks running. The countdown changes locally without contacting Codex.
+- To refresh without opening the dashboard, run `.\toktock.exe quota --refresh`. To read the last verified result, run `.\toktock.exe quota`. Both honor the switch. The [read-only MCP tool](docs/MCP_CONTRACT.md#codex-quota) also works with the dashboard closed.
+
+### When a limit is missing or stale
+
+| Display | What to do |
+|---|---|
+| `-- OFF` | Enable **Codex limits** if you want online checks. |
+| `-- ...` | A read is in progress. |
+| `-- UNKNOWN` | Open **Overview** or **Diagnostics**. A missing value is never counted as 0%. A plan may have only a shorter limit, a different window or no limits to report. |
+| `STALE` | The last verified value may be out of date. Refresh and check **Read**. A failed usage read, a future capture time, a passed reset or three refresh intervals without a successful check can trigger this state. |
+| `due` | The reset time has passed. TokTock keeps the prior percentage until Codex provides a new one. |
+
+TokTock hides stored readings when it cannot verify the current user and workspace, including after a logout or connection loss. It retries after failures with increasing delays. If another process changes the login or profile, restart the dashboard and connected MCP clients. The official CLI can cache a login and some credential stores do not signal changes.
+
+The tested protocol is Codex CLI 0.172.0-alpha.2. It uses experimental account and workspace fields. If a version or plan omits the identifiers, a provider is overridden, or an API key or alternate endpoint is selected in the environment, readings can be unavailable. Use a trusted native CLI installation or the supported Windows x64 npm layout. Relative paths, the current directory and the portable folder are skipped when finding the executable. TokTock never asks you to paste a token. See [protocol details](docs/LOG_FORMAT_RESEARCH.md#codex-account-limits-investigated-for-020).
 
 ## Keyboard and mouse controls
 
@@ -47,7 +73,8 @@ These shortcuts apply outside **Settings** and text fields.
 | Change grouping | `b` cycles through model, provider, agent, and project. Agent groups distinguish parent and child activity. |
 | Filter | `p` changes the provider and clears the model filter. `m` cycles through up to 100 recent models. |
 | Clear filters | `0` shows all providers and models and resets the range, interval, period, and grouping. |
-| Refresh | `r` checks for changes. `R` rereads the files, including previously scanned lines. |
+| Refresh Codex limits | `l` requests a reading if online checks are on. |
+| Refresh logs | `r` checks for changes. `R` rereads the files, including previously scanned lines. |
 | Return or quit | `Esc` returns to the compact view. `q` exits. |
 
 Unpinned details collapse after 8 idle seconds by default. **Settings** and date entry stay open. If the terminal reports focus changes, the timer pauses while you use another window and starts over when you return.
@@ -72,15 +99,30 @@ Press `Enter` to edit text. Use `Ctrl+U` to clear the field, `Enter` to accept t
 | Refresh interval | 2 to 3,600 seconds. The default is 15. |
 | Collapse delay | 1 to 3,600 seconds. The default is 8. |
 | Visible metrics | Use `Space` to show or hide a period or the share row. Reorder visible items with `Left` and `Right`. Keep at least one period visible. |
+| Codex limits | Off by default. This switch is separate from collecting local Codex logs. |
+| Quota refresh (s) | 30 to 3,600 seconds. The default is 300. |
+| Quota history (d) | 1 to 3,650 days. The default is 30. A successful save removes readings last seen before the cutoff. |
+| Quota warning (%) and Quota critical (%) | Whole percentages from 1 to 100, with warning below critical. The defaults are 70 and 90. |
 | Model limit | 1 to 50. The default is 5. |
 
 You can also choose the starting view, grouping, provider, trend range, interval, and display units. Saving restores the configured defaults for the view's filters and range.
+
+If you edit `config/config.toml` directly, the optional section below shows the defaults. Edit an existing section in place. The dashboard omits this section when all values match the defaults.
+
+```toml
+[quota]
+enabled = false
+refresh_interval_seconds = 300
+history_days = 30
+warning_percent = 70
+critical_percent = 90
+```
 
 ### Adjust the logo, colors, and layout
 
 **Animate logo** follows **Color depth** in **Settings**. Press `Space` to switch motion off, then `s` to save. If you edit `config/config.toml` directly, set `animate_logo = false` in the existing `[ui]` section.
 
-Animation is on by default. TokTock omits the key when it saves the default. If you go back to an older version, [remove this key first](docs/UPDATES.md#restore-the-previous-version).
+Animation is on by default. TokTock omits the key when it saves the default. If you go back to 0.1.1 or earlier, [remove this key first](docs/UPDATES.md#restore-the-previous-version).
 
 In truecolor or 256-color mode, a blue-violet to cyan gradient drifts across the compact TT logo and the large TOKTOCK logo in **Overview**. Only the color and shading change. The artwork, values, charts, cursor, and mouse targets stay in place. Animation pauses when the logo is out of view or the terminal reports a loss of focus.
 
@@ -123,10 +165,11 @@ The default home is the folder containing `toktock.exe`, regardless of the worki
 |---|---|
 | `config/config.toml` | UTF-8 settings created at first launch, including any log paths you enter |
 | `data/usage.sqlite3` | Usage, timestamps, model names, hashed identifiers, scan positions, and metadata for reconciliation |
+| `data/codex-quota.sqlite` | Official quota readings by hashed account and workspace, independent of the token database. Disabling checks keeps the file. |
 | `logs/diagnostics.json` | Last scan status if diagnostic logging is enabled. Turning it off leaves the existing file in place. |
 | `updates/` | Staged ZIP and executable backups for optional updates |
 
-The database is unencrypted. TokTock has no fields for prompts, conversation text, tool output, or API keys. Names, paths, and usage patterns can still be sensitive. Keep the folder and backups private.
+Both databases are unencrypted. Quota history omits email, raw account IDs, authentication data and raw messages. The pseudonymous key links readings for the same user and workspace. TokTock has no fields for prompts, conversation text, tool output, or API keys. Names, paths, and usage patterns can still be sensitive. Keep the folder and backups private.
 
 To select another home, run `.\toktock.exe --home "C:\TokTockData"`. Use that same `--home` with CLI queries, scans, and MCP. The database setting is a relative path inside the home, such as `data/second.sqlite3`. Changing the path leaves the original database in place. Use a `.sqlite3` filename outside `config`, `logs`, and `updates`.
 
@@ -143,6 +186,7 @@ Run these commands from the extracted application folder.
 | `.\toktock.exe doctor --json` | Check settings, detected folder counts, database integrity, and the last scan. A missing database stays uninitialized. |
 | `.\toktock.exe summary` | Read stored totals for today, this week, and this month, weekly shares, and quality as JSON. No scan runs. |
 | `.\toktock.exe sessions --limit 20` | List session keys and totals as JSON. The limit is 1 to 100. An optional `--provider` filters the list. |
+| `.\toktock.exe quota` | Verify the active account and read cached limits as JSON. Add `--refresh` to ask Codex for a fresh reading. The default offline setting prevents both operations. |
 | `.\toktock.exe mcp` | Start the [read-only MCP server](docs/MCP_CONTRACT.md) over standard input and output. |
 | `.\toktock.exe update --help` | Show [update and rollback commands](docs/UPDATES.md). |
 | `.\toktock.exe rebuild` | Scan into a new database, verify it, and switch the configured path on success. |
@@ -202,6 +246,7 @@ Earlier development builds used Rust 1.100.1. Run `cargo test --locked` in the s
 |---|---|
 | Startup and settings | `src/main.rs`, `src/config.rs`, `config/config.example.toml` |
 | JSONL parsing, duplicates, and gaps | `src/collectors/`, `src/scan/`, `src/domain.rs` |
+| Codex account checks, limits, history and display | `src/quota/`, `src/tui/render/limits.rs` |
 | Database schema and migration | `src/schema.sql`, `src/db.rs` |
 | Periods and breakdowns | `src/aggregate.rs`, `src/report.rs`, `src/dashboard.rs` |
 | Dashboard, keys, and scan timing | `src/tui/` |

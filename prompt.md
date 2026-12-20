@@ -41,3 +41,11 @@ Codex CLI と Claude Code の利用者が、端末を離れずに期間ごとの
 自動テストと実際の画面・クライアントからの操作を確認する。実ログと合成例、Windows と互換環境の結果を区別する。確認が残る受け入れ条件を合格として扱わない。
 
 0.1.1 ではリポジトリを新規作成しない。既存の HirotakaOKA/TokTock が非公開で書き込みも許可されていることを確認できたときだけ、検証した最新の main を push する。既存の内容や保護設定は変えない。Windows のクリーンビルド、展開後の起動、集計、MCP に合格した ZIP を非公開リリースに登録する。公開範囲、main、タグ、実行結果、配布バイト列が一致して初版配布を完了とする。
+
+## 0.2.0
+
+- Add optional Codex account limits to 0.1.2 as one change. Preserve English throughout the product, Windows x64 portable packaging, the existing token index, update rules and read-only MCP contract. Keep older releases intact.
+- Opt in before starting Codex. Use the installed official App Server. Verify provider, active user and workspace. Never parse credentials, persist raw messages, fall back across accounts, infer percentages from logs or add different buckets.
+- Classify windows by duration. Keep unrecognized windows and history in SQLite, deduplicate captures and support retention. Read only verified cache data from MCP. Distinguish unavailable, failed and stale readings.
+- Show a responsive used-percentage bar for the official week above the three local calendar totals. Show optional short-term usage, local reset times, countdowns and last read in details. Preserve mouse, keyboard, motion controls and static fallbacks.
+- Test the [15 acceptance cases](docs/ACCEPTANCE.md), protocol and release paths without personal logs or credentials. Label simulated data, Wine and unverified live account checks accurately. Publish only to a verified writable private HirotakaOKA/TokTock.

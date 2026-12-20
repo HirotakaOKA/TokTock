@@ -1,5 +1,11 @@
 # 開発手順
 
+## Version 0.2.0
+
+Use 0.1.2 as the comparison build. Inspect the [installed App Server protocol](docs/LOG_FORMAT_RESEARCH.md#codex-account-limits-investigated-for-020) and current official README before changing quota handling. Keep network-dependent reads opt-in. Work directly, without restarting the earlier automation mode. Use the pinned UI/UX Pro Max searches from [the display guide](docs/DESIGN_SYSTEM.md) for percentage displays, contextual updates and accessible warnings.
+
+Keep RPC, identity checks, storage and worker lifetime in `src/quota/`. Use `examples/quota_fixture.rs` only with synthetic data in a temporary directory. Run the [offline suites and signed-out probes](docs/ACCEPTANCE.md). The tests never require a user to share a login or an authentication file. Check both an ordinary ZIP upgrade and a verified offline update fixture against the previous package.
+
 ## Version 0.1.2
 
 Keep the 0.1.1 code and ZIP as the upgrade fixtures. Use the [0.1.2 test commands](docs/ACCEPTANCE.md) with synthetic data. Run `scripts/motion_check.py` from a POSIX terminal and check the extracted Windows executable separately. The packaged documentation, release text, and all human-readable product strings use English. Earlier Japanese writing instructions apply to older releases.

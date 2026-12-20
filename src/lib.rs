@@ -6,6 +6,7 @@ pub mod dashboard;
 pub mod db;
 pub mod domain;
 pub mod mcp;
+pub mod quota;
 pub mod report;
 pub mod scan;
 pub mod tui;

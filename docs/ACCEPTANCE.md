@@ -1,6 +1,92 @@
 # TokTock acceptance tests
 
-## Version 0.1.2
+## Version 0.2.0
+
+We added Codex limits to 0.1.2 at `c4ea6ffc97b58ea00aca5b010773b7a3f3f03fb8`. Tests ran in Codex Cloud on 2026-12-20 UTC. The portable preview targets Windows x64 GNU. The Windows executable ran under Wine 10. The Linux executable ran directly. Neither used personal session logs.
+
+**What the readings prove.** The real Codex CLI 0.172.0-alpha.2 on both platforms reported a signed-out account in an isolated environment. Both App Servers accepted the stdio handshake, reported an empty session list and returned -32600 for the signed-out usage request. Both TokTock builds showed unavailable, with no new quota database. All percentages below come from synthetic replies based on the [installed protocol and upstream source](LOG_FORMAT_RESEARCH.md#codex-account-limits-investigated-for-020). A signed-in comparison with the service and the official CLI remains open.
+
+### Codex limit acceptance cases
+
+| Case | Observed result |
+|---|---|
+| 1. Weekly 68% | Compact and Overview showed 68% used with 17 of 25 cells filled. CLI and MCP reported 32% remaining. |
+| 2. Endpoints | A real zero left the track empty. At 100% the track filled completely. Missing readings had no bar. |
+| 3. Reversed slots | Both orders returned the same seven-day and five-hour values. Additional IDs stayed separate. |
+| 4. Weekly only | A single 10,080-minute window worked in either slot. Unrecognized durations stayed in history. |
+| 5. Null short term | The 5h row disappeared. Its MCP fields were null. A short-only response left the weekly percentage null. |
+| 6. Local time | The same UTC reset at 2024-01-01 18:30:00 displayed as 2024-01-02 03:30:00 in Asia/Tokyo. |
+| 7. Reset crossed | A running terminal kept 68% with `STALE` and `due` across the supplied deadline. Zero appeared only after a new read returned zero. |
+| 8. Server stopped | Help remained responsive during a hung RPC. Exit during a read released the child. A damaged token database left the separately verified limits visible. |
+| 9. Reconnect | The worker recovered from a crash, an eight-second timeout and a simulated profile change. A burst of 64 sparse notifications produced one extra full read. |
+| 10. No duplicates | Repeated readings updated one capture. Tests covered different replies in one second, retention, rollback during pruning and untouched foreign databases. |
+| 11. Account isolation | Two users sharing a workspace and one user in two workspaces stayed separate. Missing identity, conflicting replies, provider changes, logout and account changes during requests suppressed unrelated readings. |
+| 12. MCP | Forty consecutive quota calls shared one identity connection. No request refreshed limits or changed the cache. After 30 idle seconds the child exited. Reopening checked the current account. This also worked with no token database or UI. |
+| 13. Compact | Tested 12 to 76 columns in a live terminal. No short-term usage or reset appeared. The three calendar totals remained readable for the sample values. |
+| 14. Expanded | Hover, pinning, keyboard and mouse refresh, scrolling and resize preserved the layout. The countdown advanced locally. Focus loss with motion off produced no timer output. |
+| 15. Resources | The [measured runs](PERFORMANCE.md) kept one child, reused one unchanged snapshot and showed no sustained increase in resource counts. The server in these runs was a test double. |
+
+The worker coalesced 25 manual requests during a slow read. A concurrent command using the same home made no additional usage request. The CLI and MCP preserved stale status across process restarts after a connection error, a rejected plan and a removed method. Tests covered invalid or oversized frames, missing CLI, failure messages containing private test strings, credential-like bucket IDs, unsupported profiles, expired and future timestamps, duplicate windows and direct API permission signals at 0%, 68% and 100%.
+
+### Compatibility and packaging
+
+- The Linux and Windows Rust suites each passed 136 tests. Formatting, Clippy, actionlint and release checks passed. The token database stayed at schema version 4. The new database survived a token index rebuild unchanged.
+- With both online features off, Linux system call tracing found no Internet sockets or other program launches during the interactive dashboard, one-shot rendering, scans, summaries, session queries, diagnostics, MCP and `quota --refresh`.
+- The scope checks rejected conflicting API credentials or endpoint overrides, a relative `CODEX_HOME`, relative executable search paths, the working directory and the portable folder. Linux refused symlinks at the quota file or any of its three SQLite sidecar paths before a usage request. The token database stayed byte-identical.
+- Three Wine runs confirmed that the last identity child exited with code 0 when the MCP client closed. A first test had tried to remove the empty working directory while Wine still held it. The harness now checks the process handle and retries only that directory's sharing violation for up to 1.5 seconds. The three observed release delays were 31.7, 41.2 and 41.6 ms.
+- Terminal checks covered six pages at 35 sizes across three themes. The additional quota checks covered both truecolor and 256-color themes and monochrome ASCII. English checks included 44 terminal states, 16 CLI help screens, six CLI failures, six MCP descriptions and invalid requests, plus all nine bundled guides. See [the display guide](DESIGN_SYSTEM.md).
+- The eight-second GIF pairs real Linux terminal output at 76 × 5 and 84 × 26. Its 64 frames show synthetic usage and countdowns. We checked both panes against the terminal cells and verified the two moving logos. The source includes `docs/toktock.cast` for a separate keyboard and pointer walkthrough.
+- Windows input records under Wine exercised pointer movement inside and outside the frame, loss and return of focus and idle collapse. Seven color and border combinations passed the Windows console rendering checks. Three concurrent MCP readers made 723 calls through eight token commits.
+- We kept a Linux terminal open across midnight on December 19–20 in `Atlantic/Cape_Verde`. The TUI, CLI and MCP agreed as today's total dropped from 19,739 to zero. The week and month stayed at 197,814 and 293,125. Appending a 1,234-token response increased all three totals by 1,234. The Codex meter stayed at 68% through both changes. One usage read supplied the same capture time and both reset times.
+- The Python MCP SDK 1.29.0 and both official CLIs called all six tools. Isolated Codex CLI 0.172.0-alpha.2 and Claude Code 2.1.353 wrote synthetic records totaling 2,760 tokens. The Linux and Windows readers agreed. The calendar suite compared 258,934 buckets across 598 zones. We also ran 32 correction and replay cases and 97 live append steps.
+- We carried a light theme, disabled logo motion, a custom metric order, three responses and 2,727 tokens from 0.1.2 through a fresh extraction. The next scan parsed zero bytes. The old configuration, database and executable stayed intact. A local GitHub CLI fixture exercised download, verification, staging, application, rollback and reapplication. We checked the five existing tools on 0.1.2 and all six on 0.2.0. A separate test-only 0.2.1 build exercised damaged downloads, backup checks, migration and recovery. Neither test executable is in the ZIP.
+
+### Repeat the checks
+
+Use the platform setup below and a local dependency cache. The fixture runs over stdio without network access. The Python terminal cases use `pexpect`, `pyte` and `psutil`. Keep Python assertions enabled. The optional signed-out probe needs Bubblewrap, a Linux network namespace and the native Codex CLI on `PATH`.
+
+```sh
+cargo fmt --check
+cargo clippy --locked --offline --all-targets -- -D warnings
+cargo test --locked --offline
+cargo build --locked --offline --release --bin toktock --example quota_fixture
+app=target/release/toktock
+mock=target/release/examples/quota_fixture
+python scripts/quota_check.py "$app" "$mock"
+python scripts/quota_check.py "$app" "$mock" --idle
+python scripts/quota_terminal.py "$app" "$mock"
+python scripts/quota_terminal.py "$app" "$mock" --palette
+python scripts/quota_terminal.py "$app" "$mock" --reconnect 24
+python scripts/quota_terminal.py "$app" "$mock" --soak 1210 --interval 300
+python scripts/quota_protocol.py "$app" --codex "$(command -v codex)"
+python scripts/offline_check.py "$app"
+python scripts/motion_check.py "$app"
+python scripts/terminal_check.py "$app" --sizes
+python scripts/visual_check.py "$app"
+python scripts/settings_check.py "$app"
+python scripts/mcp_client.py "$app"
+python scripts/calendar_check.py "$app"
+python scripts/replay_check.py "$app" --seeds 32
+python scripts/midnight_check.py "$app" --timezone Asia/Tokyo --updates-only 97
+```
+
+For native Windows, build and test the extracted package as described below. Run these additional commands in PowerShell from the source root after building the ZIP. The example is a test executable and never ships in the portable package.
+
+```powershell
+cargo build --locked --target x86_64-pc-windows-msvc --example quota_fixture
+$zip = "dist/TokTock-Windows-x64.zip"
+$mock = "target/x86_64-pc-windows-msvc/debug/examples/quota_fixture.exe"
+python scripts/quota_check.py $zip $mock --windows-ui
+python scripts/quota_check.py $zip $mock --idle
+python scripts/quota_check.py $zip $mock --windows-soak 610
+```
+
+### Checks still open
+
+- Native Windows x64, Windows Terminal, the user's own logs, private Windows Actions and an authenticated GitHub release remain unverified. Tests with synthetic replies and Wine do not establish live service performance or hardware compatibility.
+- For a signed-in comparison, use an existing supported ChatGPT login and the same workspace in Codex and TokTock. Open Codex's status display, enable **Codex limits**, press `l` and compare read times, durations, resets and percentages. If Codex shows a percentage left, compare it with `remaining_percent` from `.\toktock.exe quota`. Near a reset, take both readings again. Check both the five-hour and seven-day windows if available. Never include account details or a raw RPC transcript in a test report.
+
+## Historical results for 0.1.2
 
 We tested the Linux x64 release and the Windows x64 GNU executable under Wine 10 in Codex Cloud on 2026-12-19 UTC. The tests used synthetic files only. The Windows ZIP is a portable preview. A clean native Windows build, interactive use in Windows Terminal, and comparison with the user's own logs remain open.
 

@@ -31,6 +31,7 @@ const ASCII: border::Set<'static> = border::Set {
 type Text = Line<'static>;
 
 mod chart;
+mod limits;
 mod wordmark;
 
 fn clip(s: &str, width: usize) -> String {
@@ -447,7 +448,15 @@ fn heading(label: &str, p: Palette, w: usize) -> Text {
         Span::styled(if p.ascii { "-" } else { "─" }.repeat(remaining), p.border),
     ])
 }
-fn overview(a: &App, d: &Dashboard, p: Palette, w: usize, h: usize) -> (Vec<Text>, usize) {
+fn overview(
+    a: &App,
+    d: &Dashboard,
+    p: Palette,
+    w: usize,
+    h: usize,
+    now: i64,
+    clock_rows: &mut std::ops::Range<usize>,
+) -> (Vec<Text>, usize) {
     let mut lines = Vec::new();
     let banner = w >= wordmark::WIDTH + 4 && h >= wordmark::HEIGHT + 14;
     if banner {
@@ -455,7 +464,13 @@ fn overview(a: &App, d: &Dashboard, p: Palette, w: usize, h: usize) -> (Vec<Text
     }
     let logo_rows = lines.len();
     lines.extend(cards(a, d, p, w, h, false).0);
-    lines.push(Line::default());
+    if a.cfg.quota.enabled {
+        let at = lines.len();
+        lines.extend(limits::details(a, p, w, now));
+        *clock_rows = at + 1..lines.len();
+    } else {
+        lines.push(Line::default());
+    }
     let title = format!(
         "Trend  {}  {} tokens",
         d.selection.range.label(),
@@ -858,6 +873,19 @@ fn diagnostics(a: &App, d: &Dashboard, p: Palette, w: usize) -> Vec<Text> {
             ),
         );
     }
+    let quota_state = if !a.cfg.quota.enabled {
+        "Off. Enable Codex limits in Settings (4).".into()
+    } else if a.quota.fetching {
+        "Reading limits...".into()
+    } else if let Some(msg) = a.quota.message() {
+        msg.into()
+    } else {
+        format!(
+            "Every {}s   Keep {} days   l Refresh",
+            a.cfg.quota.refresh_interval_seconds, a.cfg.quota.history_days
+        )
+    };
+    rows.insert(1, pair("Codex limits", quota_state, p));
     rows
 }
 
@@ -886,6 +914,8 @@ fn help(p: Palette, w: usize) -> Vec<Text> {
         ("g", "Change the trend interval"),
         ("c", "Enter start and end dates"),
         ("r / R", "Scan changes / verify all files"),
+        ("l", "Refresh Codex limits (enable in Settings)"),
+        ("7d / 5h", "Codex usage, independent of Week totals"),
         ("Settings", "Tab Move  Enter Edit"),
         ("s", "Save settings"),
         ("q", "Quit"),
@@ -1119,6 +1149,9 @@ pub fn draw(frame: &mut Frame, a: &mut App, elapsed: std::time::Duration) -> boo
     let compact = a.page == Page::Compact;
     let rect = frame_size(frame.area(), compact);
     a.area = rect;
+    a.quota_target = Rect::default();
+    a.countdown_visible = false;
+    let now = Timestamp::now().as_second();
     if rect.width < 12 || rect.height < 3 {
         frame.render_widget(Paragraph::new("TokTock\nResize").style(p.base), rect);
         return false;
@@ -1135,22 +1168,27 @@ pub fn draw(frame: &mut Frame, a: &mut App, elapsed: std::time::Duration) -> boo
         Span::styled(" Tok", p.series[0].add_modifier(Modifier::BOLD)),
         Span::styled("Tock ", p.series[1].add_modifier(Modifier::BOLD)),
     ];
-    let status = if w >= 21 {
+    let mut status = if w >= 21 {
         compact_status(a, p, w)
     } else {
         Line::default()
     };
-    if (!compact || w < 60) && w >= status.width() + 17 {
+    if !compact
+        && (!a.cfg.quota.enabled || !matches!(a.page, Page::Summary | Page::Diagnostics))
+        && w >= status.width() + 17
+    {
         title.push(Span::styled(
             if p.ascii { "#:. " } else { "▓▒░ " },
             p.border,
         ));
     }
+    let mut title = Line::from(title);
+    limits::header(a, p, &mut title, &mut status, now);
     let block = Block::bordered()
         .border_set(borders)
         .border_style(p.border)
         .style(p.base)
-        .title_top(Line::from(title))
+        .title_top(title)
         .title_top(status.right_aligned())
         .title_bottom(hint(a, p, w).right_aligned());
     let mut area = block.inner(rect);
@@ -1194,7 +1232,8 @@ pub fn draw(frame: &mut Frame, a: &mut App, elapsed: std::time::Duration) -> boo
     if motion {
         p.animate(elapsed);
     }
-    let (lines, logo_rows) = match (&a.data, a.page) {
+    let mut clock_rows = 0..0;
+    let (mut lines, logo_rows) = match (&a.data, a.page) {
         (_, Page::Help) => (help(p, width), 0),
         (None, _) if a.failure.is_some() => (
             vec![
@@ -1222,17 +1261,30 @@ pub fn draw(frame: &mut Frame, a: &mut App, elapsed: std::time::Duration) -> boo
             0,
         ),
         (Some(d), Page::Compact) => cards(a, d, p, width, height, true),
-        (Some(d), Page::Summary) => overview(a, d, p, width, height),
+        (Some(d), Page::Summary) => overview(a, d, p, width, height, now, &mut clock_rows),
         (Some(d), Page::Trend) => (trend(a, d, p, width, height), 0),
         (Some(d), Page::Models) => (breakdown(a, d, p, width), 0),
         (Some(d), Page::Diagnostics) => (diagnostics(a, d, p, width), 0),
         (_, Page::Settings) => (Vec::new(), 0),
     };
+    // A slow first import, changed filter or damaged token index must not hide
+    // the independently verified account reading.
+    if a.page == Page::Summary && a.cfg.quota.enabled && clock_rows.is_empty() {
+        let at = lines.len();
+        lines.extend(limits::details(a, p, width, now));
+        clock_rows = at + 1..lines.len();
+    }
     a.scroll = if compact || a.page == Page::Trend {
         0
     } else {
         a.scroll.min(lines.len().saturating_sub(height))
     };
+    a.countdown_visible = clock_rows.end > a.scroll
+        && clock_rows.start < a.scroll + height
+        && [a.quota.weekly, a.quota.short_term]
+            .iter()
+            .flatten()
+            .any(|w| w.resets_at.is_some_and(|s| s > now));
     frame.render_widget(Paragraph::new(lines).scroll((a.scroll as u16, 0)), area);
     motion && a.scroll < logo_rows
 }

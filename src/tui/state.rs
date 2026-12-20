@@ -37,6 +37,7 @@ pub enum Effect {
     Draw,
     Query,
     Scan(bool),
+    RefreshLimits,
     Save(Box<Config>),
     Quit,
 }
@@ -58,6 +59,9 @@ pub struct App {
     pub pending_query: bool,
     pub watching: bool,
     pub update: Option<String>,
+    pub quota: crate::quota::View,
+    pub quota_target: Rect,
+    pub countdown_visible: bool,
     pub area: Rect,
     pub(super) focused: bool,
     last_action: Instant,
@@ -89,6 +93,9 @@ impl App {
             pending_query: false,
             watching: false,
             update: None,
+            quota: crate::quota::View::default(),
+            quota_target: Rect::default(),
+            countdown_visible: false,
             area: Rect::default(),
             focused: true,
             last_action: Instant::now(),
@@ -201,6 +208,11 @@ impl App {
         }
         self.touch();
         match ev.kind {
+            MouseEventKind::Down(crossterm::event::MouseButton::Left)
+                if self.quota_target.contains(Position::new(ev.column, ev.row)) =>
+            {
+                Effect::RefreshLimits
+            }
             MouseEventKind::Moved | MouseEventKind::Down(_) if self.page == Page::Compact => {
                 self.visit(Page::Summary)
             }
@@ -261,6 +273,7 @@ impl App {
             Char('4') => self.visit(Page::Settings),
             Char('d' | 'D') => self.visit(Page::Diagnostics),
             Char('?') | F(1) => self.visit(Page::Help),
+            Char('l' | 'L') => Effect::RefreshLimits,
             Char('r' | 'R') => {
                 self.notice = None;
                 Effect::Scan(ev.code == Char('R'))

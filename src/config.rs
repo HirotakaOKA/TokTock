@@ -18,6 +18,36 @@ pub struct Config {
     pub storage: Storage,
     pub mcp: Mcp,
     pub update: Update,
+    #[serde(skip_serializing_if = "Quota::is_default")]
+    pub quota: Quota,
+}
+
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Quota {
+    pub enabled: bool,
+    pub refresh_interval_seconds: u64,
+    pub history_days: u16,
+    pub warning_percent: u8,
+    pub critical_percent: u8,
+}
+
+impl Default for Quota {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            refresh_interval_seconds: 300,
+            history_days: 30,
+            warning_percent: 70,
+            critical_percent: 90,
+        }
+    }
+}
+
+impl Quota {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
@@ -176,6 +206,20 @@ impl Config {
             "Choose a delay of 1 to 3600 seconds before returning to compact view."
         );
         ensure!((1..=50).contains(&ui.max_models), "Show 1 to 50 models.");
+        ensure!(
+            (30..=3600).contains(&self.quota.refresh_interval_seconds),
+            "Refresh Codex limits every 30 to 3600 seconds."
+        );
+        ensure!(
+            (1..=3650).contains(&self.quota.history_days),
+            "Keep 1 to 3650 days of Codex limit history."
+        );
+        ensure!(
+            self.quota.warning_percent > 0
+                && self.quota.warning_percent < self.quota.critical_percent
+                && self.quota.critical_percent <= 100,
+            "Use 1 to 100 for quota thresholds. Warning must be lower than critical."
+        );
         ensure!(
             !ui.show_metrics.is_empty()
                 && ui.show_metrics.len() <= 4

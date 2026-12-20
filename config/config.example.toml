@@ -35,3 +35,11 @@ hide_models = false
 
 [update]
 auto_download = false
+
+# Optional. Uses the signed-in Codex CLI and its official usage service.
+[quota]
+enabled = false
+refresh_interval_seconds = 300
+history_days = 30
+warning_percent = 70
+critical_percent = 90

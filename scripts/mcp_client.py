@@ -101,12 +101,15 @@ async def check(exe, root):
                 "get_usage_timeseries",
                 "get_session_usage",
                 "get_collection_status",
+                "get_codex_quota_status",
             }
             assert all(
                 x.annotations.readOnlyHint and not x.annotations.destructiveHint for x in listing.tools
             )
             one = cli("summary")
             await compare_totals(client, app, one, "Asia/Tokyo")
+            quota = await ask(client, "get_codex_quota_status")
+            assert quota["status"] == "unavailable" and quota["weekly"]["used_percent"] is None
             status = await ask(client, "get_collection_status")
             assert status["collection"]["events"] == 37 and not status["stale"]
             key = cli("sessions")[0]
@@ -156,7 +159,7 @@ async def check(exe, root):
             await compare_totals(client, app, cli("summary"), "UTC")
         app.key("?", "Keyboard shortcuts")
         print(
-            "PASS  all 5 tools, CLI totals, timezone reload, privacy, live append, reconnect, responsive TUI"
+            "PASS  all 6 tools, CLI totals, timezone reload, privacy, live append, reconnect, responsive TUI"
         )
     finally:
         if app.child.isalive():

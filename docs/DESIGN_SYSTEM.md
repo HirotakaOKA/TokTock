@@ -2,6 +2,16 @@
 
 The compact view puts today's total, the week so far, and the month so far in one frame. The last row of content shows the top two models for the week and the remaining share. Press `Enter` to open **Overview**.
 
+## Reading the Codex meter
+
+Version 0.2.0 uses the top edge of the compact frame for a single meter. The title, calendar totals, weekly model shares and right-hand scan time retain their roles. **Codex 7d** identifies the source and the length of the official window. **Week** below it remains a local calendar total. The meter stays independent of the filters.
+
+- One percentage drives both the number and the filled length. At a width of 25 cells the 68% reading fills exactly 17. Unicode uses eighths of a cell. ASCII uses `#` and `.` rounded to whole cells. Read the number for the exact percentage.
+- Below the warning threshold the meter uses the hint color. It turns amber with `!` at 70% and coral with `!!` at 90% by default. On light backgrounds the existing darker cyan, orange and red fills keep contrast. The marks and numbers work without color. Warnings never imply permission or denial.
+- Missing values have `--` and no fill. `OFF`, `UNKNOWN` and `STALE` are distinct. On narrow screens the scan time, long label, bar and lettering can give way to the percentage and state. The token rows are still present at 12 × 5 for the test totals.
+- **Overview** puts the account reading between totals and trend. Each supplied window has its own time and countdown. Narrow layouts wrap the time onto extra rows. `l` and the clickable **l Refresh** label request a fresh reading. The mouse target follows the current title after every resize.
+- The existing logo remains the only moving graphic. A visible countdown updates from the local clock while focused. An off-screen countdown needs no timer-driven redraw. Crossing a reset or age threshold updates freshness even in compact mode.
+
 ## The two logos
 
 At the default size of 76 columns by 5 rows, the two initial letters take three rows beside the totals. In **Overview**, the full wordmark uses a 61-column, eight-pixel-high pattern. A one-column, half-row offset creates its shadow. The block characters `▀`, `▄`, and `█` fit both layers into five text rows.
@@ -53,15 +63,19 @@ The history chart uses violet, blue, and cyan in order of height. **Overview** u
 
 In the 0.1.2 Linux terminal tests, the lowest measured contrast ratios on alphanumeric cells were 6.92 to 1 in dark truecolor and 6.35 to 1 in light truecolor. With the test terminal's 256-color palette the minima were 6.92 and 4.94 to 1. These results exclude decorative blocks and borders. The user's terminal defines the 16-color palette.
 
+For 0.2.0 we measured the percentage digits at 68%, 74% and 100% in the running compact view. Minimum contrast on the dark and light backgrounds was 7.90 to 1 and 6.59 to 1 in truecolor. It was 7.36 to 1 and 4.94 to 1 in the emulated 256-color palette. Monochrome ASCII kept all three number and punctuation states with default foreground and background.
+
 ## Interaction
 
 On terminals that report mouse movement, the pointer opens **Overview** when it enters the compact frame. The keyboard works independently of hover. Unpinned details close after eight idle seconds by default. Editing settings, entering dates, pinning the view, or losing focus suspends that countdown. In **Settings**, use the arrow keys or `Tab` to move. A failed save keeps your edits visible so you can correct them.
 
 ## Design and verification
 
-The 0.1.0 dashboard used similar gray text for labels and controls. Trend bars and model shares also looked alike. Version 0.1.1 introduced period colors, TT beside the counts, and the large wordmark in **Overview**. It reserved space for names and percentages before adding bars. The same measurements and lettering carry over to 0.1.2.
+The 0.1.0 dashboard used similar gray text for labels and controls. Trend bars and model shares also looked alike. Version 0.1.1 introduced period colors, TT beside the counts, and the large wordmark in **Overview**. It reserved space for names and percentages before adding bars. The same measurements and lettering carry over to 0.1.2 and 0.2.0.
 
 We used [UI/UX Pro Max 2.15.0](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill/tree/0e3b53b6ee21e4c5e7c2b8a0a2daf55238f98eb2) in a separate development folder. The pixel typography, contrast, and chart searches informed the stepped letters and the single-row share bar. The reduced and continuous motion guidance led to one moving element, a stop control, and static fallbacks.
+
+For 0.2.0 we searched the chart and UX catalogs again. The proportional chart guidance led to a single filled track with the percentage printed alongside it. The color-only accessibility check led to numeric and punctuation cues. The live badge guidance kept the summary in context while details stay one action away.
 
 ```sh
 s=.agents/skills/ui-ux-pro-max/scripts/search.py
@@ -72,6 +86,9 @@ python3 "$s" "vibrant playful color contrast" --domain style -n 2
 python3 "$s" "color independent identification" --domain ux -n 2
 python3 "$s" "proportions stacked percentage" --domain chart -n 2
 python3 "$s" "motion accessibility reduced continuous animation" --domain ux -n 3
+python3 "$s" "progress to goal percentage" --domain chart -n 2
+python3 "$s" "color not only" --domain ux -n 1
+python3 "$s" "live badge count" --domain ux -n 1
 ```
 
 See the [acceptance tests](ACCEPTANCE.md) for the terminal checks and [resource measurements](PERFORMANCE.md) for the cost of idle animation.

@@ -1024,20 +1024,11 @@ fn key_hints(keys: &[(&'static str, &'static str)], p: Palette) -> Text {
     Line::from(spans)
 }
 
-fn context(a: &App, p: Palette, width: usize) -> Text {
-    let tz = a.cfg.general.timezone.to_string();
-    let note = if a.pending_query {
-        "  Updating"
-    } else if a.scanning {
-        "  Scanning"
-    } else {
-        ""
-    };
-    let label = model_label(
-        &a.filter_name(),
-        width.saturating_sub(tz.width() + note.width() + 3),
-    );
-    text(format!("{label}   {tz}{note}"), p.muted)
+fn context(filter: &str, status: &str, p: Palette, width: usize) -> Text {
+    let status = clip(status, width);
+    let filter = model_label(filter, width.saturating_sub(status.width() + 3));
+    let gap = width - status.width() - filter.width();
+    text(format!("{filter}{}{status}", " ".repeat(gap)), p.muted)
 }
 
 fn hint(a: &App, p: Palette, w: usize) -> Text {
@@ -1201,14 +1192,27 @@ pub(super) fn draw(frame: &mut Frame, a: &mut App) -> Option<wordmark::Mark> {
     if !compact && area.height >= 3 {
         let mut menu = tabs(a.page, p, width);
         if area.height >= 7 && a.settings.is_none() && a.dates.is_none() && a.page != Page::Help {
-            let mut info = context(a, p, width);
-            let gap = width.saturating_sub(menu.width() + info.width());
-            if gap >= 3 {
-                menu.push_span(Span::raw(" ".repeat(gap)));
-                menu.spans.append(&mut info.spans);
+            let timezone = a.cfg.general.timezone.to_string();
+            let updating = format!("{timezone}  Updating");
+            let status = if a.scanning {
+                "scanning"
+            } else if a.pending_query {
+                &updating
+            } else {
+                &timezone
+            };
+            let filter = a.filter_name();
+            let remaining = width.saturating_sub(menu.width() + 3);
+            // Reserve enough room for any state before choosing the header row.
+            if remaining >= filter.width() + 3 + updating.width().max("scanning".width()) {
+                menu.push_span(Span::raw("   "));
+                menu.spans
+                    .extend(context(&filter, status, p, remaining).spans);
+                put_line(frame, &mut area, menu);
+            } else {
+                put_line(frame, &mut area, menu);
+                put_line(frame, &mut area, context(&filter, status, p, width));
             }
-            put_line(frame, &mut area, menu);
-            put_line(frame, &mut area, info);
         } else {
             put_line(frame, &mut area, menu);
         }

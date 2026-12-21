@@ -367,6 +367,33 @@ mod tests {
     }
 
     #[test]
+    fn scanning_replaces_timezone_without_moving_overview_rows() {
+        let mut app = sample_app();
+        app.page = Page::Summary;
+        for zone in ["Asia/Tokyo", "America/Argentina/Buenos_Aires"] {
+            app.cfg.general.timezone = zone.parse().unwrap();
+            for width in 22..=96 {
+                let locate = |body: &str, needle: &str| {
+                    body.lines().position(|line| line.contains(needle)).unwrap()
+                };
+                app.scanning = false;
+                app.pending_query = false;
+                let idle = screen(&mut app, width, 26);
+                let status_y = locate(&idle, zone.get(..8).unwrap());
+                let trend_y = locate(&idle, "Trend  ");
+                app.pending_query = true;
+                assert_eq!(locate(&screen(&mut app, width, 26), "Trend  "), trend_y);
+                app.scanning = true;
+                let scanning = screen(&mut app, width, 26);
+                assert_eq!(locate(&scanning, "scanning"), status_y);
+                assert_eq!(locate(&scanning, "Trend  "), trend_y);
+                assert!(!scanning.contains(zone.get(..8).unwrap()));
+                assert!(!scanning.contains("Updating"));
+            }
+        }
+    }
+
+    #[test]
     fn periods_and_percentages_take_priority_over_art_and_long_names() {
         let mut app = sample_app();
         app.cfg.ui.units = "exact".into();

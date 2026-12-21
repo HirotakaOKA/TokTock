@@ -96,6 +96,7 @@ pub(in crate::tui) struct Mark {
     palette: Palette,
     delay: Duration,
     duration: Duration,
+    length: Duration,
     amplitude: f32,
     vertical: f32,
     shadow: bool,
@@ -139,6 +140,7 @@ impl Mark {
             palette,
             delay: Duration::from_millis(pulse.character_delay_ms.into()),
             duration: Duration::from_millis(pulse.character_duration_ms.into()),
+            length: Duration::from_millis(pulse.length_ms(count as u32).into()),
             amplitude,
             vertical: pulse.vertical_amplitude * 2.0,
             shadow: pulse.shadow_enabled,
@@ -150,7 +152,7 @@ impl Mark {
     }
 
     pub fn length(self) -> Duration {
-        self.duration + self.delay * (self.count() - 1) as u32
+        self.length
     }
 
     fn depth(self, t: Duration, letter: usize) -> f32 {
@@ -164,9 +166,9 @@ impl Mark {
         (2.0 * x).sin() * x.sin().powi(2) * (8.0 / (3.0 * 3.0_f32.sqrt()))
     }
 
-    pub fn paint(self, target: &mut Buffer, t: Duration) {
+    pub fn paint(self, target: &mut Buffer, t: Duration, strength: f32) {
         for i in 0..self.count() {
-            let z = self.depth(t, i);
+            let z = self.depth(t, i) * strength;
             if z.abs() < 0.0001 {
                 continue;
             }
@@ -300,7 +302,7 @@ mod tests {
                     }
                     assert_eq!(actual, expected, "{theme} {color} compact={compact}");
                     for t in [Duration::ZERO, m.length(), Duration::from_secs(3600)] {
-                        m.paint(&mut actual, t);
+                        m.paint(&mut actual, t, 1.0);
                         assert_eq!(actual, expected);
                     }
                 }

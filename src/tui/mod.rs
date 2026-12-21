@@ -627,6 +627,16 @@ mod tests {
         time += Duration::from_millis(1290 * 200 + 215);
         clock.tick(&mut terminal, time).unwrap();
         assert_ne!(visible_buffer(&terminal), rest);
+        let deadline = clock.deadline();
+        app.cfg.ui.logo_animation.animate_unfocused = true;
+        app.focus(false);
+        present(&mut terminal, &mut clock, &mut app, time);
+        assert_eq!(clock.deadline(), deadline);
+        assert_ne!(visible_buffer(&terminal), rest);
+        time += Duration::from_millis(100);
+        clock.tick(&mut terminal, time).unwrap();
+        assert_ne!(visible_buffer(&terminal), rest);
+        app.cfg.ui.logo_animation.animate_unfocused = false;
         app.focus(false);
         present(&mut terminal, &mut clock, &mut app, time);
         assert!(clock.deadline().is_none());

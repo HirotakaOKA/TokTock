@@ -23,7 +23,7 @@ Version 0.2.1 animates the same violet, blue and cyan lettering. Each letter gro
 | Compact | 90% to 110% | 140 ms | 650 ms | 790 ms |
 | Overview | 92% to 108% | 90 ms | 750 ms | 1,290 ms |
 
-Press `4` and scroll past **Color depth**. Turn **Animate logo** off or **Reduce motion** on with `Space`, then save with `s`. **Play on startup** defaults to on. **Loop logo** defaults to off. A one-time pulse ends if the terminal reports focus loss or a resize. Subsequent data updates leave the logo still. When looping, motion resumes when the focused view has room again.
+Press `4` and scroll past **Color depth**. Turn **Animate logo** off or **Reduce motion** on with `Space`, then save with `s`. **Play on startup** defaults to on. **Loop logo** and **Animate unfocused** default to off. When looping, motion resumes when the view has room again and focus permits it. See [the logo settings](documentation.md#adjust-the-logo-colors-and-layout) for timing and focus controls.
 
 ASCII borders, `TERM=dumb`, monochrome, `NO_COLOR` and 16-color modes keep the logo still. ASCII uses `#` for the letters. Monochrome drops the shadow and keeps bold text, brackets, underlines and selection marks. The exact edges depend on how the terminal font draws half blocks. Use ASCII if you see gaps.
 
@@ -36,6 +36,10 @@ If you edit by hand, quit TokTock first. Add missing tables only once. To use th
 on_start = true
 loop = false
 reduced_motion = false
+animate_unfocused = false
+# period_ms = 5000
+# duration_ms = 1500
+jitter_percent = 0
 fps = 24
 renderer = "auto"
 
@@ -54,6 +58,7 @@ vertical_amplitude = 0.0
 ```
 
 - `animate_logo = false` in `[ui]` or `enabled = false` in `[ui.logo_animation]` disables motion. Either takes priority. Saving settings consolidates these switches into the older `animate_logo` key.
+- Omit `period_ms` and `duration_ms` for Auto. An explicit duration scales the spacing and length of each letter's movement proportionally. Jitter leaves the pulse duration fixed and reduces its strength from the configured maximum. With zero wait, only the strength varies. Strength also varies during one-time playback.
 - Use 20 to 30 frames per second. Both `auto` and `half_block` use the existing half blocks on supported terminals. Choose `existing` for the static drawing.
 - Set the scale amplitude from 0.0 to 0.15 in compact mode and 0.0 to 0.08 in **Overview**. Zero disables motion in that view. Use 50 to 500 ms between letters and 300 to 3,000 ms per letter.
 - Set `shadow_enabled = false` to keep the original shadow fixed. In **Overview**, `vertical_amplitude` accepts 0.0 to 0.8 text rows. Motion stays within the logo area. Compact mode requires zero.

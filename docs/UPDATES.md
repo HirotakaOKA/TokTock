@@ -78,6 +78,8 @@ To inspect a local release ZIP, compare `Get-FileHash .\TokTock-Windows-x64.zip 
 
 Quit the dashboard, scans, and MCP clients. Make a separate backup of the current home before you restore anything.
 
+For a build that predates the logo timing settings, remove `animate_unfocused`, `period_ms`, `duration_ms`, and `jitter_percent` from `[ui.logo_animation]` in the configuration copy for that build.
+
 **For 0.2.0 and earlier**, use the configuration you backed up before the upgrade. If you need to keep more recent edits, remove `[ui.logo_animation]` and both its subtables, including their entries, from the older copy of the configuration. Version 0.2.1 omits these tables when saving the default motion options. Version 0.2.0 understands `animate_logo = false` under `[ui]`.
 
 **Version 0.1.2 and earlier reject the `[quota]` section.** Restore your earlier configuration or remove that section and its entries from a backup copy for the older version. Leave `data/codex-quota.sqlite` in place. Versions 0.2.0 and 0.2.1 omit the section when every quota setting has its default value.

@@ -134,16 +134,22 @@ critical_percent = 90
 
 The violet T grows and recedes, followed by the cyan T. In **Overview**, the wave travels from the first T to the last K. The shadows move with the letters. Both logos settle back into their original shape. The totals, meter, chart and mouse targets stay in place.
 
-Press `4` and move to the switches below **Color depth**. Use `Space` to change a switch and `s` to save.
+Press `4` and move to the logo settings below **Color depth**. Use `Space` to toggle a switch, `Enter` to edit a value, and `s` to save.
 
-| Switch | Default | Effect |
+| Setting | Default | Effect |
 |---|---|---|
 | **Animate logo** | On | Turn it off to keep both logos still. |
 | **Reduce motion** | Off | Keep both logos still while retaining your other motion preferences. |
 | **Play on startup** | On | Turn it off to skip the opening pulse. Switching into either view still plays it. |
-| **Loop logo** | Off | Repeat the effect while the full logo is visible and the window has focus. |
+| **Loop logo** | Off | Repeat the effect while the full logo is visible. |
+| **Animate unfocused** | Off | Let the visible logo animate when the window loses focus. |
+| **Logo period (ms)** | Auto | Set the time between starts when looping. Auto starts the next pulse as soon as the current one ends. |
+| **Logo duration (ms)** | Auto | Set the length of a full pulse to at least 100 ms. Auto uses the timing for each logo. |
+| **Logo jitter (%)** | 0 | Vary the wait and strength once per pulse, from 0 to 100%. |
 
-An ordinary scan or quota update will never restart a finished pulse. A resize or loss of focus interrupts it. In loop mode, animation can resume once the logo fits and the terminal reports focus again. Some terminals do not report focus.
+The period must cover a full pulse in both views. For example, a 5,000 ms period and a 1,500 ms duration give a 3,500 ms wait. At 20% jitter, the wait varies from 2,800 to 4,200 ms and the strength varies independently from 80 to 100% of the configured strength. Every pulse still lasts 1,500 ms.
+
+An ordinary scan or quota update will never restart a finished pulse. A resize interrupts it. By default, losing focus also interrupts it on terminals that report focus. In loop mode, animation can resume once the logo fits and the window has focus or **Animate unfocused** is on.
 
 To turn animation off in `config/config.toml`, set `animate_logo = false` under the existing `[ui]` heading. The [display guide](DESIGN_SYSTEM.md#the-two-logos) covers timing and advanced controls. Check the [rollback instructions](UPDATES.md#restore-the-previous-version) before using custom settings with an older executable.
 

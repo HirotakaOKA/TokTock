@@ -159,6 +159,14 @@ pub struct LogoAnimation {
     pub on_start: bool,
     pub r#loop: bool,
     pub reduced_motion: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub animate_unfocused: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub period_ms: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u32>,
+    #[serde(skip_serializing_if = "LogoAnimation::no_jitter")]
+    pub jitter_percent: u8,
     pub fps: u8,
     pub renderer: LogoRenderer,
     #[serde(deserialize_with = "Pulse::read::<true, _>")]
@@ -182,6 +190,10 @@ impl Default for LogoAnimation {
             on_start: true,
             r#loop: false,
             reduced_motion: false,
+            animate_unfocused: false,
+            period_ms: None,
+            duration_ms: None,
+            jitter_percent: 0,
             fps: 24,
             renderer: LogoRenderer::Auto,
             compact: Pulse::defaults(true),
@@ -193,6 +205,35 @@ impl Default for LogoAnimation {
 impl LogoAnimation {
     fn is_default(&self) -> bool {
         *self == Self::default()
+    }
+
+    fn no_jitter(value: &u8) -> bool {
+        *value == 0
+    }
+
+    fn validate(self) -> Result<()> {
+        ensure!(
+            (20..=30).contains(&self.fps),
+            "Choose a logo speed of 20 to 30 frames per second."
+        );
+        self.compact.validate(true)?;
+        self.expanded.validate(false)?;
+        ensure!(
+            self.duration_ms.is_none_or(|ms| ms >= 100),
+            "Use a logo duration of at least 100 ms, or Auto."
+        );
+        let longest = self
+            .duration_ms
+            .unwrap_or_else(|| self.compact.length_ms(2).max(self.expanded.length_ms(7)));
+        ensure!(
+            self.period_ms.is_none_or(|ms| ms >= longest),
+            "The logo period must be at least {longest} ms for the current duration."
+        );
+        ensure!(
+            self.jitter_percent <= 100,
+            "Use logo jitter from 0 to 100%."
+        );
+        Ok(())
     }
 }
 
@@ -206,6 +247,10 @@ pub struct Pulse {
 }
 
 impl Pulse {
+    pub fn length_ms(self, letters: u32) -> u32 {
+        u32::from(self.character_duration_ms) + u32::from(self.character_delay_ms) * (letters - 1)
+    }
+
     fn defaults(compact: bool) -> Self {
         Self {
             scale_amplitude: if compact { 0.10 } else { 0.08 },
@@ -340,12 +385,7 @@ impl Config {
                     .all(|face| valid_status_emoji(face)),
             "Use one visible symbol per face, up to two terminal cells."
         );
-        ensure!(
-            (20..=30).contains(&ui.logo_animation.fps),
-            "Choose a logo speed of 20 to 30 frames per second."
-        );
-        ui.logo_animation.compact.validate(true)?;
-        ui.logo_animation.expanded.validate(false)?;
+        ui.logo_animation.validate()?;
         ensure!(
             (2..=3600).contains(&self.general.refresh_interval_seconds),
             "Refresh interval must be 2 to 3600 seconds."

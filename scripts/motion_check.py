@@ -243,7 +243,7 @@ def controls(exe):
         ui.observe(0.2)
         ui.child.send("4")
         ui.wait("Time zone")
-        ui.key("\x1b[F" + "\x1b[A" * 6, "> Reduce motion")
+        ui.key("\x1b[F" + "\x1b[A" * 10, "> Reduce motion")
         ui.key(" s", "Saved")
         ui.wait("demo-large")
         still(ui, "live reduced motion")
@@ -251,7 +251,7 @@ def controls(exe):
         assert options["loop"] and options["reduced_motion"] and options["fps"] == 30
         ui.key("\r", "Overview")
         still(ui, "reduced overview")
-        ui.key("4\x1b[F" + "\x1b[A" * 7, "> Animate logo")
+        ui.key("4\x1b[F" + "\x1b[A" * 11, "> Animate logo")
         ui.key(" s", "Saved")
         assert not tomllib.loads(config.read_text(encoding="utf-8"))["ui"]["animate_logo"]
     print("PASS focus, resize, entry, loop and live settings")

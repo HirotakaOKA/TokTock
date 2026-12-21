@@ -29,6 +29,9 @@ enum Input {
     Zone,
     ExtraIdleEmoji,
     ScanEmoji,
+    LogoPeriod,
+    LogoDuration,
+    LogoJitter,
     Refresh,
     Collapse,
     Limit,
@@ -208,7 +211,31 @@ fn rows(cfg: &Config) -> Vec<Row> {
         switch!(
             "Loop logo",
             ui.logo_animation.r#loop,
-            "Repeat the pulse while this view has focus"
+            "Repeat the pulse in this view"
+        ),
+        switch!(
+            "Animate unfocused",
+            ui.logo_animation.animate_unfocused,
+            "Keep the logo moving without window focus"
+        ),
+        Row(
+            "Logo period (ms)",
+            ui.logo_animation
+                .period_ms
+                .map_or("Auto".into(), |ms| ms.to_string()),
+            Text(LogoPeriod),
+        ),
+        Row(
+            "Logo duration (ms)",
+            ui.logo_animation
+                .duration_ms
+                .map_or("Auto".into(), |ms| ms.to_string()),
+            Text(LogoDuration),
+        ),
+        Row(
+            "Logo jitter (%)",
+            ui.logo_animation.jitter_percent.to_string(),
+            Text(LogoJitter),
         ),
         Row(
             "Database path",
@@ -273,6 +300,16 @@ fn label(value: &str) -> &str {
     }
 }
 
+fn motion_time(value: &str) -> Result<Option<u32>> {
+    let value = value.trim();
+    if value.is_empty() || value.eq_ignore_ascii_case("auto") {
+        return Ok(None);
+    }
+    Ok(Some(value.parse().map_err(|_| {
+        anyhow::anyhow!("Use whole milliseconds, or Auto.")
+    })?))
+}
+
 impl Input {
     fn apply(&self, cfg: &mut Config, value: &str) -> Result<()> {
         match self {
@@ -293,6 +330,14 @@ impl Input {
                     face
                 }
                 .into();
+            }
+            Self::LogoPeriod => cfg.ui.logo_animation.period_ms = motion_time(value)?,
+            Self::LogoDuration => cfg.ui.logo_animation.duration_ms = motion_time(value)?,
+            Self::LogoJitter => {
+                cfg.ui.logo_animation.jitter_percent = value
+                    .trim()
+                    .parse()
+                    .map_err(|_| anyhow::anyhow!("Use logo jitter from 0 to 100%."))?;
             }
             Self::Refresh => {
                 cfg.general.refresh_interval_seconds = value.trim().parse().unwrap_or(0)
@@ -481,6 +526,11 @@ impl Row {
             Control::Text(Input::Zone) => "Use an IANA name such as Asia/Tokyo",
             Control::Text(Input::ExtraIdleEmoji) => "Separate faces with spaces",
             Control::Text(Input::ScanEmoji) => "One face, or blank for default",
+            Control::Text(Input::LogoPeriod) if narrow => "Auto or loop interval",
+            Control::Text(Input::LogoPeriod) => "Time between starts, Auto for no wait",
+            Control::Text(Input::LogoDuration) if narrow => "Auto or pulse length",
+            Control::Text(Input::LogoDuration) => "One pulse, Auto for the original timing",
+            Control::Text(Input::LogoJitter) => "Vary wait and strength",
             Control::Text(Input::Refresh) => "2 to 3600 seconds",
             Control::Text(Input::Collapse) => "1 to 3600 seconds",
             Control::Text(Input::QuotaRefresh) => "30 to 3600 seconds",
@@ -824,6 +874,48 @@ mod tests {
         type_value(&mut editor, "");
         key(&mut editor, Enter);
         assert_eq!(save(&mut editor).ui.scan_emoji, Ui::SCAN_EMOJI);
+    }
+
+    #[test]
+    fn logo_timing_settings_validate_and_round_trip() {
+        let old: Config = toml::from_str("[ui.logo_animation]\nloop = true").unwrap();
+        assert!(old.ui.logo_animation.r#loop);
+        assert_eq!(old.ui.logo_animation.period_ms, None);
+        assert_eq!(old.ui.logo_animation.duration_ms, None);
+        assert_eq!(old.ui.logo_animation.jitter_percent, 0);
+        assert!(!old.ui.logo_animation.animate_unfocused);
+
+        let mut editor = Settings::new(&old);
+        focus(&mut editor, "Animate unfocused");
+        key(&mut editor, Enter);
+        for (label, invalid, valid) in [
+            ("Logo period (ms)", "1200", "5000"),
+            ("Logo duration (ms)", "99", "1500"),
+            ("Logo jitter (%)", "101", "20"),
+        ] {
+            focus(&mut editor, label);
+            key(&mut editor, Enter);
+            type_value(&mut editor, invalid);
+            key(&mut editor, Enter);
+            assert!(editor.editing() && editor.error.is_some());
+            type_value(&mut editor, valid);
+            key(&mut editor, Enter);
+            assert!(!editor.editing());
+        }
+        let cfg = save(&mut editor);
+        let options = cfg.ui.logo_animation;
+        assert!(options.animate_unfocused);
+        assert_eq!(options.period_ms, Some(5000));
+        assert_eq!(options.duration_ms, Some(1500));
+        assert_eq!(options.jitter_percent, 20);
+        let raw = toml::to_string(&cfg).unwrap();
+        assert_eq!(toml::from_str::<Config>(&raw).unwrap(), *cfg);
+
+        focus(&mut editor, "Logo period (ms)");
+        key(&mut editor, Enter);
+        type_value(&mut editor, "Auto");
+        key(&mut editor, Enter);
+        assert_eq!(save(&mut editor).ui.logo_animation.period_ms, None);
     }
 
     #[test]

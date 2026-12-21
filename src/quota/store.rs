@@ -16,21 +16,21 @@ use std::{
 const STORE: &str = "data/codex-quota.sqlite";
 const APP_ID: i64 = 0x54545154; // TTQT
 
-fn path(home: &Home) -> Result<PathBuf> {
+pub(super) fn local_database(home: &Home, name: &str) -> Result<PathBuf> {
     for suffix in ["-journal", "-wal", "-shm"] {
-        home.local(Path::new(&format!("{STORE}{suffix}")))?;
+        home.local(Path::new(&format!("{name}{suffix}")))?;
     }
-    home.local(Path::new(STORE))
+    home.local(Path::new(name))
 }
 
-fn open(file: &Path, write: bool) -> Result<Connection> {
+pub(super) fn connect(file: &Path, write: bool) -> Result<Connection> {
     let mode = if write {
         fs::create_dir_all(file.parent().expect("quota directory"))?;
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE
     } else {
         OpenFlags::SQLITE_OPEN_READ_ONLY
     };
-    let mut db = Connection::open_with_flags(
+    let db = Connection::open_with_flags(
         file,
         mode | OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_NOFOLLOW,
     )?;
@@ -39,6 +39,11 @@ fn open(file: &Path, write: bool) -> Result<Connection> {
     if !write {
         db.execute_batch("PRAGMA query_only=ON;")?;
     }
+    Ok(db)
+}
+
+fn open(file: &Path, write: bool) -> Result<Connection> {
+    let mut db = connect(file, write)?;
     let id: i64 = db.pragma_query_value(None, "application_id", |r| r.get(0))?;
     let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
     if write && id == 0 && version == 0 {
@@ -144,7 +149,7 @@ fn latest(db: &Connection, owner: &Owner) -> Result<Option<View>> {
 }
 
 pub(super) fn load(home: &Home, owner: &Owner) -> Result<Option<View>> {
-    let file = path(home)?;
+    let file = local_database(home, STORE)?;
     if !file.try_exists()? {
         return Ok(None);
     }
@@ -160,7 +165,7 @@ pub(super) fn save(
     now: i64,
     days: u16,
 ) -> Result<View> {
-    let file = path(home)?;
+    let file = local_database(home, STORE)?;
     let mut db = open(&file, true)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let fingerprint = blake3::hash(&serde_json::to_vec(snapshot)?);
@@ -215,7 +220,7 @@ pub(super) fn save(
 }
 
 pub(super) fn failure(home: &Home, owner: &Owner) -> Result<()> {
-    let file = path(home)?;
+    let file = local_database(home, STORE)?;
     if file.try_exists()? {
         let db = open(&file, true)?;
         db.execute(

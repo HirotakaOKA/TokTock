@@ -269,11 +269,19 @@ fn transactional_history_dedup_isolation_retention_and_failed_refresh() {
 fn settings_are_opt_in_and_existing_configs_remain_readable() {
     let mut cfg = Config::default();
     assert!(!cfg.quota.enabled);
+    assert!(!cfg.quota.account_usage);
     let s = toml::to_string(&cfg).unwrap();
     assert!(!s.contains("[quota]"));
     assert_eq!(toml::from_str::<Config>(&s).unwrap(), cfg);
     cfg.quota.enabled = true;
     cfg.validate().unwrap();
+    assert!(!toml::to_string(&cfg).unwrap().contains("account_usage"));
+    cfg.quota.account_usage = true;
+    assert!(
+        toml::to_string(&cfg)
+            .unwrap()
+            .contains("account_usage = true")
+    );
     for (refresh, days, warn, critical) in [
         (29, 1, 15, 80),
         (3601, 1, 70, 90),
@@ -283,6 +291,7 @@ fn settings_are_opt_in_and_existing_configs_remain_readable() {
     ] {
         cfg.quota = Quota {
             enabled: true,
+            account_usage: false,
             refresh_interval_seconds: refresh,
             history_days: days,
             warning_percent: warn,
@@ -290,6 +299,47 @@ fn settings_are_opt_in_and_existing_configs_remain_readable() {
         };
         assert!(cfg.validate().is_err());
     }
+}
+
+#[test]
+fn account_usage_preserves_nullable_counts_and_validates_days() {
+    let mut response = json!({
+        "summary":{"lifetimeTokens":null,"peakDailyTokens":0},
+        "dailyUsageBuckets":[
+            {"startDate":"2026-07-02","tokens":null},
+            {"startDate":"2026-07-01","tokens":0}
+        ]
+    });
+    let view = AccountView {
+        usage: Some(account::Usage::read(response.clone()).unwrap()),
+        captured_at: Some(100),
+        issue: None,
+    };
+    let cfg = Quota {
+        account_usage: true,
+        ..Quota::default()
+    };
+    let now = Timestamp::from_second(100).unwrap();
+    let value = view.json(cfg, now);
+    assert_eq!(value["status"], "available");
+    assert_eq!(value["summary"]["peak_daily_tokens"], 0);
+    assert!(value["summary"]["lifetime_tokens"].is_null());
+    assert_eq!(value["daily_usage_buckets"][0]["tokens"], 0);
+    assert!(value["daily_usage_buckets"][1]["tokens"].is_null());
+    assert_eq!(view.status(cfg, 1000), Status::Stale);
+    assert!(view.json(Quota::default(), now)["daily_usage_buckets"].is_null());
+    response["dailyUsageBuckets"][0]["startDate"] = json!("2026-07-01");
+    assert!(account::Usage::read(response.clone()).is_err());
+    response["dailyUsageBuckets"][0]["startDate"] = json!("2026-02-29");
+    assert!(account::Usage::read(response.clone()).is_err());
+    response["dailyUsageBuckets"] = Value::Null;
+    response["summary"]["peakDailyTokens"] = json!(-1);
+    assert!(account::Usage::read(response).is_err());
+    let no_values = AccountView {
+        usage: Some(account::Usage::read(json!({"summary":{}, "dailyUsageBuckets":null})).unwrap()),
+        ..view
+    };
+    assert_eq!(no_values.status(cfg, 100), Status::Unavailable);
 }
 
 #[test]

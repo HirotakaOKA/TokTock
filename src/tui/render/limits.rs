@@ -98,7 +98,7 @@ pub(super) fn header(a: &mut App, p: Palette, title: &mut Text, status: &mut Tex
             room = space;
         }
         title.spans.extend(compact(a, p, room, now).spans);
-    } else if a.cfg.quota.enabled
+    } else if a.cfg.quota.online()
         && matches!(a.page, Page::Summary | Page::Diagnostics)
         && room >= 12
     {
@@ -261,6 +261,88 @@ pub(super) fn details(a: &App, p: Palette, w: usize, now: i64) -> Vec<Text> {
         lines.push(text(clip(message, w), p.warning));
     }
     lines
+}
+
+pub(super) fn online_details(
+    a: &App,
+    p: Palette,
+    w: usize,
+    now: i64,
+    lines: &mut Vec<Text>,
+) -> std::ops::Range<usize> {
+    let start = lines.len();
+    let clock_rows = if a.cfg.quota.enabled {
+        lines.extend(details(a, p, w, now));
+        start + 1..lines.len()
+    } else {
+        start..start
+    };
+    if a.cfg.quota.account_usage {
+        account_details(a, p, w, now, lines);
+    }
+    clock_rows
+}
+
+fn account_details(a: &App, p: Palette, w: usize, now: i64, lines: &mut Vec<Text>) {
+    let view = &a.quota.account;
+    let cfg = a.cfg.quota;
+    let state = match view.status(cfg, now) {
+        Status::Stale => "  STALE",
+        Status::Error => "  ERROR",
+        Status::Unavailable if a.quota.fetching => "  READING",
+        Status::Unavailable => "  UNKNOWN",
+        Status::Available => "",
+    };
+    let lifetime = view
+        .usage
+        .as_ref()
+        .and_then(|data| data.summary.lifetime_tokens);
+    let amount = |tokens: Option<u64>| tokens.map_or_else(|| "--".into(), |n| n.to_string());
+    let mut line = |label: String, style| {
+        if label.width() <= w {
+            lines.push(text(label, style));
+        } else {
+            let mut part = String::new();
+            for word in label.split_whitespace() {
+                if !part.is_empty() && part.width() + word.width() + 1 > w {
+                    lines.push(text(std::mem::take(&mut part), style));
+                }
+                if !part.is_empty() {
+                    part.push(' ');
+                }
+                part.push_str(&clip(word, w));
+            }
+            lines.push(text(part, style));
+        }
+    };
+    line(
+        format!("Codex account usage{state}"),
+        p.secondary.add_modifier(Modifier::BOLD),
+    );
+    line(format!("Lifetime tokens {}", amount(lifetime)), p.secondary);
+    if let Some(data) = &view.usage
+        && let [first, ..] = data.days()
+        && let Some(last) = data.days().last()
+    {
+        line(
+            format!("{}  {} tokens", last.start_date, amount(last.tokens)),
+            p.secondary,
+        );
+        if first.start_date != last.start_date {
+            line(
+                format!("Daily buckets {} to {}", first.start_date, last.start_date),
+                p.muted,
+            );
+        }
+    }
+    line("App Server / service-reported".into(), p.muted);
+    line("CLI, Cloud, ChatGPT scope unverified".into(), p.muted);
+    if view.captured_at.is_some() {
+        line(format!("Read {}", stamp(a, view.captured_at)), p.muted);
+    }
+    if let Some(issue) = view.message(cfg) {
+        line(issue.into(), p.warning);
+    }
 }
 
 #[cfg(test)]

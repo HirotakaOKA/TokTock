@@ -58,6 +58,7 @@ Each tool accepts a JSON object. Unknown fields are invalid.
 | `get_session_usage` | Required `session_key` and optional `provider` | `session` with totals, data quality, parent and child details, known times, and undated usage |
 | `get_collection_status` | `{}` | `collection` with the latest scan, changes, read failures, malformed or unsupported records, duplicate counts, and undated usage |
 | `get_codex_quota_status` | `{}` | Current account's saved `weekly` and `short_term` limits, `captured_at`, status and permission fields |
+| `get_codex_account_usage` | `{}` | Current account's saved token summary, daily buckets, source, coverage and freshness |
 
 ### Codex quota
 
@@ -75,6 +76,22 @@ With the feature off, the tool returns `unavailable` without starting Codex. Wit
 | `timezone` | Display setting. `period_start_utc`, `period_end_utc`, `last_scan_utc` and `data_quality` are null for this tool. |
 
 For a 68% reading, `remaining_percent` is 32. The countdown is the nonnegative difference between the supplied reset and the current UTC second. A passed reset marks the reading stale. It cannot restore capacity. The same applies to failed refreshes, clock rollback or a reading three refresh intervals old. If scope verification fails, TokTock hides all values even if a previous reading exists.
+
+### Codex account usage
+
+Call `{"name":"get_codex_account_usage","arguments":{}}` through `tools/call`. [Enable Codex account usage](documentation.md#read-codex-account-usage) and open the dashboard or run `.\toktock.exe quota --refresh` to populate the cache. The MCP tool reads the cache after verifying the active user and workspace. It accepts no account selector, date filter or refresh flag. With the switch off, it returns `unavailable` without starting Codex. The tool never requests a fresh usage reading.
+
+| Field | Meaning |
+|---|---|
+| `source`, `method`, `precision`, `scope` | `codex_app_server`, `account/usage/read`, `service_reported` and `codex_account`. Values use the service's counting rules. |
+| `coverage` | The `codex_cli`, `codex_cloud` and `chatgpt_chat` fields are null because inclusion in the token aggregate is unverified. |
+| `summary` | Nullable `lifetime_tokens`, `peak_daily_tokens`, `longest_running_turn_sec`, `current_streak_days` and `longest_streak_days`. |
+| `daily_usage_buckets` | Null if absent, otherwise rows ordered by `start_date`. A row's `tokens` may be null. Zero is an explicit reported value. |
+| `first_bucket_date`, `last_bucket_date` | First and last reported bucket dates, inclusive. Gaps may occur inside the range. The service's date strings keep their original calendar dates. |
+| `captured_at`, `as_of_utc` | Last successful capture and query time in UTC. `timezone`, `period_start_utc`, `period_end_utc`, `last_scan_utc` and `data_quality` are null. |
+| `status`, `stale`, `message` | `available` when a usable reading is current, `stale` after a failed refresh or three refresh intervals, and `unavailable` or `error` when no usable reading can be shown. A future capture time also makes the result stale. |
+
+Each capture replaces the previous snapshot for that user and workspace. Adding the buckets to the lifetime count or to local log totals can count the same usage twice. The server publishes no thread estimates or task and model breakdowns in this tool.
 
 ### Filters and time ranges
 

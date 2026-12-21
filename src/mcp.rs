@@ -33,9 +33,10 @@ enum Kind {
     Session,
     Status,
     Quota,
+    AccountUsage,
 }
 
-const TOOLS: [(&str, Kind, &str); 6] = [
+const TOOLS: [(&str, Kind, &str); 7] = [
     (
         "get_usage_summary",
         Kind::Summary,
@@ -66,6 +67,11 @@ const TOOLS: [(&str, Kind, &str); 6] = [
         Kind::Quota,
         "Read saved Codex 7-day and 5-hour limits. When enabled, Codex CLI may verify the workspace online. This tool never refreshes limits or controls tasks.",
     ),
+    (
+        "get_codex_account_usage",
+        Kind::AccountUsage,
+        "Read saved Codex account token usage reported by App Server. Coverage of CLI, Cloud and ChatGPT chats is unverified. When enabled, Codex CLI may verify the workspace online. This tool never refreshes usage.",
+    ),
 ];
 
 fn schema(kind: Kind) -> JsonObject {
@@ -74,7 +80,7 @@ fn schema(kind: Kind) -> JsonObject {
         ("type".into(), json!("object")),
         ("additionalProperties".into(), json!(false)),
     ]);
-    if !matches!(kind, Kind::Status | Kind::Quota) {
+    if !matches!(kind, Kind::Status | Kind::Quota | Kind::AccountUsage) {
         fields.insert(
             "provider".into(),
             json!({"type":"string","enum":["codex","claude_code"]}),
@@ -139,16 +145,25 @@ fn schema(kind: Kind) -> JsonObject {
 struct Server(Home, quota::Verifier);
 
 impl Server {
-    async fn limits(&self, args: JsonObject) -> Answer<Value> {
+    async fn codex(&self, kind: Kind, args: JsonObject) -> Answer<Value> {
         if !args.is_empty() {
             return Err(INVALID);
         }
         let cfg = self.0.read().map_err(|_| "Check the TokTock settings.")?;
-        let view = if cfg.quota.enabled {
+        let account = kind == Kind::AccountUsage;
+        let enabled = if account {
+            cfg.quota.account_usage
+        } else {
+            cfg.quota.enabled
+        };
+        let view = if enabled {
             self.1.read(&self.0).await
         } else {
-            quota::query(&self.0, cfg.quota, false)
+            quota::query(&self.0, Default::default(), false)
         };
+        if account {
+            return Ok(view.account.json(cfg.quota, Timestamp::now()));
+        }
         let mut data = view.json(cfg.quota, Timestamp::now());
         data["timezone"] = json!(cfg.general.timezone);
         for key in [
@@ -218,8 +233,8 @@ impl ServerHandler for Server {
             }))
         };
         let args = request.arguments.unwrap_or_default();
-        let response = if kind == Kind::Quota {
-            self.limits(args).await
+        let response = if matches!(kind, Kind::Quota | Kind::AccountUsage) {
+            self.codex(kind, args).await
         } else {
             execute(&self.0, kind, args, now)
         };
@@ -304,7 +319,7 @@ fn parse(kind: Kind, mut args: JsonObject, cfg: &Config, now: Timestamp) -> Answ
             .transpose()?
     };
     let query = match kind {
-        Kind::Quota => return Err(INVALID),
+        Kind::Quota | Kind::AccountUsage => return Err(INVALID),
         Kind::Status => Query::Status,
         Kind::Session => {
             let key = text(&mut args, "session_key")?.ok_or(INVALID)?;

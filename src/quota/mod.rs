@@ -1,4 +1,5 @@
 //! Official Codex quota windows. These are independent of local token accounting.
+mod account;
 mod client;
 mod protocol;
 mod store;
@@ -9,6 +10,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+pub use account::AccountView;
 pub use worker::{Monitor, Verifier, query};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,6 +102,7 @@ pub struct View {
     pub ordinary_allowed: Option<bool>,
     pub reached: Option<&'static str>,
     pub fetching: bool,
+    pub account: AccountView,
     issue: Option<Issue>,
 }
 
@@ -107,6 +110,7 @@ impl View {
     fn missing(issue: Issue) -> Self {
         Self {
             issue: Some(issue),
+            account: AccountView::missing(issue),
             ..Self::default()
         }
     }

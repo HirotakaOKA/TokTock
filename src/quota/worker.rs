@@ -1,4 +1,4 @@
-use super::{Issue, Result, View, client::Client, store};
+use super::{AccountView, Issue, Result, View, account, client::Client, protocol::Owner, store};
 use crate::config::{Home, Quota};
 use jiff::Timestamp;
 use std::{
@@ -15,35 +15,70 @@ use tokio::sync::{oneshot, watch};
 fn read(
     home: &Home,
     client: &mut Client,
-    refresh: Option<Quota>,
+    cfg: Quota,
+    refresh: bool,
     mut publish: impl FnMut(View),
 ) -> Result<View> {
     let owner = client.owner()?;
-    let cached = store::load(home, &owner).map_err(|_| Issue::Storage)?;
-    client.check()?;
-    let Some(cfg) = refresh else {
-        return Ok(cached.unwrap_or_default());
+    let mut view = if cfg.enabled {
+        store::load(home, &owner)
+            .map(|value| value.unwrap_or_default())
+            .unwrap_or_else(|_| View::missing(Issue::Storage))
+    } else {
+        View::missing(Issue::Disabled)
     };
-    let mut view = cached.unwrap_or_default();
+    if cfg.account_usage {
+        view.account =
+            account::load(home, &owner).unwrap_or_else(|_| AccountView::missing(Issue::Storage));
+    }
+    client.check()?;
+    if !refresh {
+        return Ok(view);
+    }
     let Ok(_lock) = home.lock("data/quota.lock") else {
         // A concurrent reader owns this refresh. Keep only the verified cache
         // and do not mark the other process's in-flight update as a failure.
-        view.issue = Some(Issue::Busy);
+        if cfg.enabled {
+            view.issue = Some(Issue::Busy);
+        }
+        if cfg.account_usage {
+            view.account.issue = Some(Issue::Busy);
+        }
         return Ok(view);
     };
     view.fetching = true;
     publish(view.clone());
-    match client.read(&owner) {
+    let account_view = std::mem::take(&mut view.account);
+    if cfg.enabled && view.issue != Some(Issue::Storage) {
+        view = refresh_limits(home, client, &owner, view, cfg)?;
+    }
+    view.account = if cfg.account_usage && account_view.issue != Some(Issue::Storage) {
+        refresh_account(home, client, &owner, account_view, cfg)?
+    } else {
+        account_view
+    };
+    view.fetching = false;
+    Ok(view)
+}
+
+fn refresh_limits(
+    home: &Home,
+    client: &mut Client,
+    owner: &Owner,
+    mut view: View,
+    cfg: Quota,
+) -> Result<View> {
+    match client.read(owner) {
         Ok(data) => {
             client.check()?;
-            store::save(
+            Ok(store::save(
                 home,
-                &owner,
+                owner,
                 &data,
                 Timestamp::now().as_second(),
                 cfg.history_days,
             )
-            .map_err(|_| Issue::Storage)
+            .unwrap_or_else(|_| View::missing(Issue::Storage)))
         }
         Err(
             err @ (Issue::Network
@@ -53,21 +88,57 @@ fn read(
             | Issue::Timeout
             | Issue::Closed),
         ) => {
-            if !client.stopping() {
-                store::failure(home, &owner).map_err(|_| Issue::Storage)?;
-            }
+            let persist_failed = !client.stopping() && store::failure(home, owner).is_err();
             // Do not show an old owner's values after a lost connection or an identity change.
             if matches!(err, Issue::Timeout | Issue::Closed) {
                 return Err(err);
             }
-            if client.owner()? != owner {
+            if client.owner()? != *owner {
                 return Err(Issue::Changed);
             }
             view.fetching = false;
-            view.issue = Some(err);
+            view.issue = Some(if persist_failed { Issue::Storage } else { err });
             Ok(view)
         }
         Err(err) => Err(err),
+    }
+}
+
+fn refresh_account(
+    home: &Home,
+    client: &mut Client,
+    owner: &Owner,
+    mut view: AccountView,
+    cfg: Quota,
+) -> Result<AccountView> {
+    let result = client.read_account();
+    if let Err(issue @ (Issue::Timeout | Issue::Closed | Issue::Changed)) = &result {
+        if !client.stopping() && *issue != Issue::Changed {
+            let _ = account::failure(home, owner);
+        }
+        return Err(*issue);
+    }
+    if client.owner()? != *owner {
+        return Err(Issue::Changed);
+    }
+    client.check()?;
+    match result {
+        Ok(usage) => Ok(account::save(
+            home,
+            owner,
+            usage,
+            Timestamp::now().as_second(),
+            cfg.history_days,
+        )
+        .unwrap_or_else(|_| AccountView::missing(Issue::Storage))),
+        Err(issue) => {
+            view.issue = Some(if account::failure(home, owner).is_ok() {
+                issue
+            } else {
+                Issue::Storage
+            });
+            Ok(view)
+        }
     }
 }
 
@@ -75,7 +146,8 @@ fn cycle(
     home: &Home,
     pipe: &mut Option<Client>,
     stop: &Arc<AtomicBool>,
-    refresh: Option<Quota>,
+    cfg: Quota,
+    refresh: bool,
     publish: impl FnMut(View),
 ) -> View {
     let result = (|| {
@@ -83,7 +155,7 @@ fn cycle(
             *pipe = Some(Client::open(home.root(), stop.clone())?);
         }
         let client = pipe.as_mut().ok_or(Issue::Closed)?;
-        let view = read(home, client, refresh, publish)?;
+        let view = read(home, client, cfg, refresh, publish)?;
         client.check()?;
         Ok(view)
     })();
@@ -92,7 +164,7 @@ fn cycle(
         Err(e) => {
             // Retire an interrupted exchange. A completed negative local identity check
             // can reuse the MCP pipe without ever retaining an owner's cached values.
-            if refresh.is_some()
+            if refresh
                 || !matches!(
                     e,
                     Issue::SignedOut | Issue::Identity | Issue::Provider | Issue::Unsupported
@@ -107,16 +179,10 @@ fn cycle(
 
 /// Single-shot CLI. A disabled configuration never starts Codex, even on manual refresh.
 pub fn query(home: &Home, cfg: Quota, refresh: bool) -> View {
-    if !cfg.enabled {
+    if !cfg.online() {
         return View::missing(Issue::Disabled);
     }
-    cycle(
-        home,
-        &mut None,
-        &Arc::default(),
-        refresh.then_some(cfg),
-        |_| {},
-    )
+    cycle(home, &mut None, &Arc::default(), cfg, refresh, |_| {})
 }
 
 fn retry(failures: u32) -> Duration {
@@ -162,10 +228,10 @@ impl Monitor {
         if let Some(w) = &mut self.worker {
             w.updates.borrow_and_update();
             *w.control.settings.lock().unwrap() = Some(cfg);
-            w.control.stop.store(!cfg.enabled, Ordering::Release);
-            w.control.manual.store(cfg.enabled, Ordering::Release);
+            w.control.stop.store(!cfg.online(), Ordering::Release);
+            w.control.manual.store(cfg.online(), Ordering::Release);
             w.join.thread().unpark();
-        } else if cfg.enabled {
+        } else if cfg.online() {
             let control = Arc::new(Control::default());
             *control.settings.lock().unwrap() = Some(cfg);
             let (publisher, updates) = watch::channel(View {
@@ -187,7 +253,7 @@ impl Monitor {
             });
         }
         View {
-            fetching: cfg.enabled,
+            fetching: cfg.online(),
             ..View::default()
         }
     }
@@ -228,7 +294,7 @@ fn collect(home: Home, control: Arc<Control>, updates: watch::Sender<View>) {
         let Some(cfg) = *control.settings.lock().unwrap() else {
             return;
         };
-        if !cfg.enabled {
+        if !cfg.online() {
             pipe = None;
             failures = 0;
             publish(View::default());
@@ -257,16 +323,24 @@ fn collect(home: Home, control: Arc<Control>, updates: watch::Sender<View>) {
         }
         // Keep the request claimed through scope verification as well as the usage read.
         control.manual.store(true, Ordering::Release);
-        let result = cycle(&home, &mut pipe, &control.stop, Some(cfg), publish);
+        let result = cycle(&home, &mut pipe, &control.stop, cfg, true, publish);
         control.manual.store(false, Ordering::Release);
         if *control.settings.lock().unwrap() != Some(cfg) {
             due = Instant::now();
             continue;
         }
         let finished = Instant::now();
-        if let Some(error) = result.issue
-            && !(error == Issue::Unavailable && result.captured_at.is_some())
-        {
+        let issue = if cfg.enabled {
+            result
+                .issue
+                .filter(|e| !(*e == Issue::Unavailable && result.captured_at.is_some()))
+        } else {
+            result
+                .account
+                .issue
+                .filter(|e| !matches!(e, Issue::Unavailable | Issue::Unsupported))
+        };
+        if let Some(error) = issue {
             failures = failures.saturating_add(1);
             let delay = match error {
                 Issue::Changed if failures == 1 => Duration::from_millis(500),
@@ -331,8 +405,9 @@ impl VerifyWorker {
                     if pipe.as_ref().is_some_and(|c| c.check().is_err()) {
                         pipe = None;
                     }
-                    let value = if home.read().is_ok_and(|c| c.quota.enabled) {
-                        cycle(&home, &mut pipe, &cancel, None, |_| {})
+                    let cfg = home.read().map(|c| c.quota).unwrap_or_default();
+                    let value = if cfg.online() {
+                        cycle(&home, &mut pipe, &cancel, cfg, false, |_| {})
                     } else {
                         pipe = None;
                         View::missing(Issue::Disabled)

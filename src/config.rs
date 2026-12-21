@@ -26,6 +26,8 @@ pub struct Config {
 #[serde(default, deny_unknown_fields)]
 pub struct Quota {
     pub enabled: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub account_usage: bool,
     pub refresh_interval_seconds: u64,
     pub history_days: u16,
     pub warning_percent: u8,
@@ -36,6 +38,7 @@ impl Default for Quota {
     fn default() -> Self {
         Self {
             enabled: false,
+            account_usage: false,
             refresh_interval_seconds: 300,
             history_days: 30,
             warning_percent: 70,
@@ -45,6 +48,10 @@ impl Default for Quota {
 }
 
 impl Quota {
+    pub fn online(self) -> bool {
+        self.enabled || self.account_usage
+    }
+
     fn is_default(&self) -> bool {
         *self == Self::default()
     }

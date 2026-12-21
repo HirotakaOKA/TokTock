@@ -26,12 +26,14 @@ def calls_for_week(summary, session):
         "get_session_usage": {"session_key": session["session_key"]},
         "get_collection_status": {},
         "get_codex_quota_status": {},
+        "get_codex_account_usage": {},
     }
 
 
 def check_results(replies, summary, session):
-    assert len(replies) == 6
+    assert len(replies) == 7
     assert replies["get_codex_quota_status"]["status"] == "unavailable"
+    assert replies["get_codex_account_usage"]["daily_usage_buckets"] is None
     assert replies["get_usage_summary"]["totals"] == summary["week"]
     assert replies["get_usage_summary"]["by_provider"] == summary["week_by_provider"]
     assert replies["get_usage_by_model"]["by_model"] == summary["week_by_model"]
@@ -132,10 +134,10 @@ def verify_clients(root, env, toktock, codex, claude, summary, session, *, proje
     command(*codex, "mcp", "add", "toktock", "--", *toktock, "mcp")
     assert "toktock" in command(*codex, "mcp", "list")
     check_results(codex_mcp(codex, root, env, project or str(root), calls), summary, session)
-    print("PASS Codex called all six tools and matched the CLI, without a model turn")
+    print("PASS Codex called all seven tools and matched the CLI, without a model turn")
     if probe:
         check_results(probe(calls), summary, session)
-        print("PASS Claude Code called all six tools and matched the CLI through local synthetic responses")
+        print("PASS Claude Code called all seven tools and matched the CLI through local synthetic responses")
     command(*codex, "mcp", "remove", "toktock")
     command(*claude, "mcp", "remove", "--scope", "local", "toktock")
     print("PASS removed both disposable registrations")

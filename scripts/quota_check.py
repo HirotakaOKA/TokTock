@@ -1,7 +1,7 @@
 """Offline quota integration tests. Use an extracted Windows ZIP or the native executable."""
 
 import argparse
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 import datetime as dt
 import hashlib
 import json
@@ -20,6 +20,8 @@ from smoke import Portable, VERSION, mcp  # noqa: E402
 
 USAGE = "account/rateLimits/read"
 TOOL = "get_codex_quota_status"
+ACCOUNT_USAGE = "account/usage/read"
+ACCOUNT_TOOL = "get_codex_account_usage"
 PRIVATE = ("private-user", "private-other", "workspace-north", "workspace-south", "@example.invalid",
            "synthetic-private-secret", "rateLimitsByLimitId", "sessionId", "account_key")
 
@@ -38,6 +40,9 @@ def prepare(root, exe, stub):
     else:
         home = root / "portable"
         home.mkdir()
+        if os.name == "nt":
+            # The ConPTY bridge launches the binary directly, using its portable home.
+            exe = Path(shutil.copyfile(exe, home / "toktock.exe"))
         source = Path(__file__).resolve().parents[1] / "tests/fixtures/codex/records.jsonl"
         sessions = root / "cx/sessions"
         sessions.mkdir(parents=True)
@@ -64,9 +69,10 @@ def prepare(root, exe, stub):
     return app
 
 
-def configure(app, seconds=300, extra=""):
+def configure(app, seconds=300, extra="", *, limits=True):
     app.cfg.parent.mkdir(exist_ok=True)
-    app.cfg.write_text(f"[quota]\nenabled=true\nrefresh_interval_seconds={seconds}\n{extra}", encoding="ascii")
+    enabled = str(limits).lower()
+    app.cfg.write_text(f"[quota]\nenabled={enabled}\nrefresh_interval_seconds={seconds}\n{extra}", encoding="ascii")
 
 
 def count(app, method=USAGE):
@@ -216,6 +222,83 @@ def exercise(app):
         print("PASS linked SQLite sidecars rejected before any usage read")
 
 
+def exercise_account(app):
+    db = app.home / "data/codex-account-usage.sqlite"
+    assert not db.exists() and count(app, ACCOUNT_USAGE) == 0
+    rate_reads = count(app)
+    configure(app, extra='account_usage=true\n[ui]\nstart_view="summary"\nanimate_logo=false', limits=False)
+    before = digest(app.db)
+    mode(app, "healthy")
+    for _ in range(2):
+        command(app, "quota", "--refresh")
+    assert count(app) == rate_reads and count(app, ACCOUNT_USAGE) == 2
+    with closing(sqlite3.connect(db)) as connection:
+        assert connection.execute("SELECT count(*) FROM account_usage").fetchone() == (1,)
+        assert connection.execute("SELECT source, precision, scope FROM account_usage").fetchone() == (
+            "codex_app_server", "service_reported", "codex_account",
+        )
+    cached = digest(db)
+    assert digest(app.db) == before
+    result = command(app, "tui", "--once")
+    assert "Codex account usage" in result and "5607640207" in result
+    assert "service-reported" in result and "5h " not in result
+    before = digest(app.db)
+
+    def get(rpc, i):
+        data = rpc("tools/call", dict(name=ACCOUNT_TOOL, arguments={}), i)["structuredContent"]
+        safe(json.dumps(data))
+        return data
+
+    with mcp(app) as rpc:
+        data = get(rpc, 2)
+        assert data["status"] == "available" and data["summary"]["lifetime_tokens"] == 5607640207
+        assert data["summary"]["peak_daily_tokens"] is None and data["summary"]["current_streak_days"] == 0
+        assert [day["tokens"] for day in data["daily_usage_buckets"]] == [300, 0, None]
+        assert data["coverage"] == {"codex_cli": None, "codex_cloud": None, "chatgpt_chat": None}
+        assert data["first_bucket_date"] == "2026-07-01" and data["last_bucket_date"] == "2026-07-03"
+        assert data["timezone"] is None and data["period_start_utc"] is None
+        for i, name in enumerate(("south", "other", "logout"), 3):
+            mode(app, name)
+            data = get(rpc, i)
+            assert data["status"] == "unavailable" and data["summary"]["lifetime_tokens"] is None
+        mode(app, "healthy")
+        assert get(rpc, 6)["status"] == "available"
+    assert digest(db) == cached and count(app, ACCOUNT_USAGE) == 2
+
+    mode(app, "account-race")
+    command(app, "quota", "--refresh")
+    assert digest(db) == cached
+    configure(app, extra="account_usage=true")
+    mode(app, "account-unsupported")
+    limits = json.loads(command(app, "quota", "--refresh"))
+    check_limits(limits, 68, 23, "available")
+    mode(app, "healthy")
+    with mcp(app) as rpc:
+        assert get(rpc, 2)["status"] == "stale"
+
+    mode(app, "method-removed")
+    check_limits(json.loads(command(app, "quota", "--refresh")), 68, 23, "stale")
+    mode(app, "healthy")
+    with mcp(app) as rpc:
+        assert get(rpc, 2)["status"] == "available"
+
+    mode(app, "account-empty")
+    command(app, "quota", "--refresh")
+    with mcp(app) as rpc:
+        data = get(rpc, 2)
+        assert data["status"] == "available" and data["daily_usage_buckets"] is None
+        assert data["summary"]["lifetime_tokens"] is None
+        assert data["summary"]["current_streak_days"] == 0
+    assert digest(app.db) == before
+    configure(app)
+    starts = count(app, "start")
+    with mcp(app) as rpc:
+        assert get(rpc, 2)["status"] == "unavailable"
+    assert count(app, "start") == starts
+    mode(app, "healthy")
+    print("PASS account opt-in, TUI and MCP, null versus zero, replacement, owner isolation and quota independence")
+
+
 def track_windows_child(app, handles):
     # Register while the identity pipe is live. Check the process handle at MCP EOF
     # before TemporaryDirectory tries to remove the child's working directory.
@@ -313,6 +396,32 @@ def windows_ui(app):
     assert count(app, "start") == starts + 1
     print("PASS packaged Windows console, compact, pinned, keyboard refresh and reuse")
 
+    configure(app, extra="account_usage=true", limits=False)
+    mode(app, "healthy")
+    with ExitStack() as cleanup:
+        ui = Interactive(console_helper(app), cleanup)
+        try:
+            ui.expect("Enter Details")
+            ui.send(" ")
+            ui.expect("5607640207")
+            mode(app, "account-empty")
+            reads = count(app, ACCOUNT_USAGE)
+            ui.send("l")
+            # Ratatui can redraw only the token digits, omitting the unchanged label.
+            db = app.home / "data/codex-account-usage.sqlite"
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline:
+                with closing(sqlite3.connect(db)) as connection:
+                    (payload,) = connection.execute("SELECT payload FROM account_usage").fetchone()
+                if count(app, ACCOUNT_USAGE) > reads and json.loads(payload)["summary"]["lifetime_tokens"] is None:
+                    break
+                time.sleep(0.03)
+            else:
+                raise AssertionError("the keyboard refresh did not replace the account reading")
+        finally:
+            ui.quit()
+    print("PASS Windows console account-only Overview and keyboard refresh")
+
 
 def windows_soak(app, seconds):
     import ctypes as c
@@ -360,6 +469,7 @@ if __name__ == "__main__":
             windows_soak(target, args.windows_soak)
         else:
             exercise(target)
+            exercise_account(target)
             if args.windows_ui:
                 windows_ui(target)
         if os.name == "nt":

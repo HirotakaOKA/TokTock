@@ -25,6 +25,7 @@ fn run(root: &Path) {
     let mut initialized = false;
     let mut n = 0;
     let mut reads = 0;
+    let mut account_reads = 0;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -42,7 +43,10 @@ fn run(root: &Path) {
         } else {
             "workspace-north"
         };
-        let user = if mode == "other" || mode == "race" && reads > 0 {
+        let user = if mode == "other"
+            || mode == "race" && reads > 0
+            || mode == "account-race" && account_reads > 0
+        {
             "private-other"
         } else {
             "private-user"
@@ -195,6 +199,34 @@ fn run(root: &Path) {
                             "rateLimits":{"primary":{"usedPercent":99,"windowDurationMins":300},"secondary":null}}})
                         );
                     }
+                }
+            }
+            "account/usage/read" => {
+                assert!(params.is_null());
+                account_reads += 1;
+                if mode == "account-unsupported" {
+                    println!(
+                        "{}",
+                        json!({"id":id,"error":{"code":-32601,"message":"synthetic-private-secret"}})
+                    );
+                } else {
+                    reply(
+                        id,
+                        json!({
+                            "summary": {
+                                "lifetimeTokens": if mode == "account-empty" { None } else { Some(5_607_640_207_u64) },
+                                "peakDailyTokens":null, "currentStreakDays":0,
+                            },
+                            "dailyUsageBuckets": if mode == "account-empty" { Value::Null } else {
+                                json!([
+                                    {"startDate":"2026-07-03","tokens":null},
+                                    {"startDate":"2026-07-01","tokens":300},
+                                    {"startDate":"2026-07-02","tokens":0}
+                                ])
+                            },
+                            "threadUsage":{"ignored":"synthetic-private-secret"},
+                        }),
+                    );
                 }
             }
             _ => panic!("unexpected RPC"),

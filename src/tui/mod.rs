@@ -154,7 +154,7 @@ fn once(home: &Home, cfg: Config) -> Result<()> {
     scan::scan(home, &cfg, false)?;
     let mut app = App::new(cfg, false);
     app.data = Some(snapshot(home, &app.cfg, app.selection.clone())?);
-    if app.cfg.quota.enabled {
+    if app.cfg.quota.online() {
         app.quota = quota::query(home, app.cfg.quota, false);
     }
     app.cfg.ui.color = "mono".into();
@@ -227,6 +227,7 @@ pub fn run(home: Home, config_only: bool, single: bool) -> Result<()> {
                 worker::Event::Saved(cfg) => {
                     let prior = a.cfg.quota;
                     let changed = prior.enabled != cfg.quota.enabled
+                        || prior.account_usage != cfg.quota.account_usage
                         || prior.refresh_interval_seconds != cfg.quota.refresh_interval_seconds
                         || prior.history_days != cfg.quota.history_days;
                     if matches!(a.saved(*cfg), Effect::Quit) {
@@ -252,7 +253,7 @@ pub fn run(home: Home, config_only: bool, single: bool) -> Result<()> {
             a.update = Some(msg);
             repaint = true;
         }
-        if !config_only && a.cfg.quota.enabled {
+        if !config_only && a.cfg.quota.online() {
             if let Some(view) = limits.poll() {
                 a.quota = view;
                 repaint = true;
@@ -261,7 +262,9 @@ pub fn run(home: Home, config_only: bool, single: bool) -> Result<()> {
             if second != limit_tick {
                 repaint |= (a.focused && a.countdown_visible)
                     || a.quota.status(a.cfg.quota, second)
-                        != a.quota.status(a.cfg.quota, limit_tick);
+                        != a.quota.status(a.cfg.quota, limit_tick)
+                    || a.quota.account.status(a.cfg.quota, second)
+                        != a.quota.account.status(a.cfg.quota, limit_tick);
                 limit_tick = second;
             }
         }
@@ -315,7 +318,7 @@ pub fn run(home: Home, config_only: bool, single: bool) -> Result<()> {
             Effect::Query => reader.request(&mut a),
             Effect::Save(cfg) => command(&worker, Command::Save(cfg), &mut a),
             Effect::RefreshLimits => {
-                if a.cfg.quota.enabled {
+                if a.cfg.quota.online() {
                     a.notice = None;
                     limits.refresh();
                 } else {

@@ -82,6 +82,8 @@ Quit the dashboard, scans, and MCP clients. Make a separate backup of the curren
 
 **Version 0.1.2 and earlier reject the `[quota]` section.** Restore your earlier configuration or remove that section and its entries from a backup copy for the older version. Leave `data/codex-quota.sqlite` in place. Versions 0.2.0 and 0.2.1 omit the section when every quota setting has its default value.
 
+When rolling back to a build that predates Codex account usage, remove `account_usage` from the `[quota]` section in the configuration copy for that build. Keep `data/codex-account-usage.sqlite` for builds that support it.
+
 For 0.1.1 or 0.1.0, also remove any `animate_logo` entry under `[ui]`. Version 0.1.2 and later omit the entry when animation is on, the default.
 
 For an installation made with `update apply`, run the following commands in the application folder without `--home`.

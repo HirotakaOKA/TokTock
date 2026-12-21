@@ -56,6 +56,12 @@ TokTock hides stored readings when it cannot verify the current user and workspa
 
 The tested protocol is Codex CLI 0.172.0-alpha.2. It uses experimental account and workspace fields. If a version or plan omits the identifiers, a provider is overridden, or an API key or alternate endpoint is selected in the environment, readings can be unavailable. Use a trusted native CLI installation or the supported Windows x64 npm layout. Relative paths, the current directory and the portable folder are skipped when finding the executable. TokTock never asks you to paste a token. See [protocol details](LOG_FORMAT_RESEARCH.md#codex-account-limits-investigated-for-020).
 
+## Read Codex account usage
+
+In **Settings** (`4`), turn on **Codex account usage** with `Space`, then save with `s`. The switch starts off and uses the same managed ChatGPT login as **Codex limits**. Account usage was verified with Codex CLI 0.179.0. Open **Overview** (`1`) for the lifetime token count and latest dated bucket. Press `l` or run `.\toktock.exe quota --refresh` to refresh. The [read-only MCP tool](MCP_CONTRACT.md#codex-account-usage) returns the summary and all reported daily buckets from the latest saved reading.
+
+These values come from the official App Server and use the service's counting rules. TokTock keeps the supplied dates and records missing values as unknown. The inclusion of CLI, Cloud and regular ChatGPT activity is unverified. **Today**, **Week**, **Month** and other local-log totals continue to use only local records. [App Server token usage](https://learn.chatgpt.com/docs/app-server#7-token-usage-chatgpt)
+
 ## Keyboard and mouse controls
 
 These shortcuts apply outside **Settings** and text fields.
@@ -73,7 +79,7 @@ These shortcuts apply outside **Settings** and text fields.
 | Change grouping | `b` cycles through model, provider, agent, and project. Agent groups distinguish parent and child activity. |
 | Filter | `p` changes the provider and clears the model filter. `m` cycles through up to 100 recent models. |
 | Clear filters | `0` shows all providers and models and resets the range, interval, period, and grouping. |
-| Refresh Codex limits | `l` requests a reading if online checks are on. |
+| Refresh Codex readings | `l` refreshes the enabled Codex limits and account usage. |
 | Refresh logs | `r` checks for changes. `R` rereads the files, including previously scanned lines. |
 | Return or quit | `Esc` returns to the compact view. `q` exits. |
 
@@ -100,8 +106,9 @@ Press `Enter` to edit text. Use `Ctrl+U` to clear the field, `Enter` to accept t
 | Collapse delay | 1 to 3,600 seconds. The default is 8. |
 | Visible metrics | Use `Space` to show or hide a period or the share row. Reorder visible items with `Left` and `Right`. Keep at least one period visible. |
 | Codex limits | Off by default. This switch is separate from collecting local Codex logs. |
+| Codex account usage | Off by default. Reads account token usage independently of Codex limits and local logs. |
 | Quota refresh (s) | 30 to 3,600 seconds. The default is 300. |
-| Quota history (d) | 1 to 3,650 days. The default is 30. A successful save removes readings last seen before the cutoff. |
+| Quota history (d) | 1 to 3,650 days. The default is 30. A successful save removes old readings in the relevant cache. The account usage cache keeps the latest reading for each verified user and workspace. |
 | Quota warning (%) and Quota critical (%) | Whole percentages from 1 to 100, with warning below critical. The defaults are 70 and 90. |
 | Model limit | 1 to 50. The default is 5. |
 
@@ -112,6 +119,7 @@ If you edit `config/config.toml` directly, the optional section below shows the 
 ```toml
 [quota]
 enabled = false
+account_usage = false
 refresh_interval_seconds = 300
 history_days = 30
 warning_percent = 70
@@ -175,6 +183,7 @@ The default home is the folder containing `toktock.exe`, regardless of the worki
 | `config/config.toml` | UTF-8 settings created at first launch, including any log paths you enter |
 | `data/usage.sqlite3` | Usage, timestamps, model names, hashed identifiers, scan positions, and metadata for reconciliation |
 | `data/codex-quota.sqlite` | Official quota readings by hashed account and workspace, independent of the token database. Disabling checks keeps the file. |
+| `data/codex-account-usage.sqlite` | Latest account token summary and daily buckets by hashed user and workspace. Disabling account usage keeps the file. |
 | `logs/diagnostics.json` | Last scan status if diagnostic logging is enabled. Turning it off leaves the existing file in place. |
 | `updates/` | Staged ZIP and executable backups for optional updates |
 
@@ -195,7 +204,7 @@ Run these commands from the extracted application folder.
 | `.\toktock.exe doctor --json` | Check settings, detected folder counts, database integrity, and the last scan. A missing database stays uninitialized. |
 | `.\toktock.exe summary` | Read stored totals for today, this week, and this month, weekly shares, and quality as JSON. No scan runs. |
 | `.\toktock.exe sessions --limit 20` | List session keys and totals as JSON. The limit is 1 to 100. An optional `--provider` filters the list. |
-| `.\toktock.exe quota` | Verify the active account and read cached limits as JSON. Add `--refresh` to ask Codex for a fresh reading. The default offline setting prevents both operations. |
+| `.\toktock.exe quota` | Read cached limits as JSON. Add `--refresh` to refresh the Codex readings enabled in Settings. With both switches off, the command works offline. |
 | `.\toktock.exe mcp` | Start the [read-only MCP server](MCP_CONTRACT.md) over standard input and output. |
 | `.\toktock.exe update --help` | Show [update and rollback commands](UPDATES.md). |
 | `.\toktock.exe rebuild` | Scan into a new database, verify it, and switch the configured path on success. |

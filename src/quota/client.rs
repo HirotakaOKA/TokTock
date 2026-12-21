@@ -1,6 +1,7 @@
 //! One bounded JSON-lines pipe. The child and its reader belong to the worker.
 use super::{
     Issue, Result,
+    account::{METHOD, Usage},
     protocol::{self, Owner, Snapshot},
 };
 use notify::{EventKindMask, RecommendedWatcher, RecursiveMode, Watcher};
@@ -43,6 +44,8 @@ fn resolve(path: &OsStr, cwd: &Path, portable: &Path) -> Option<PathBuf> {
         #[cfg(windows)]
         let names = [
             "codex.exe",
+            "node_modules/@openai/codex/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe",
+            "node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe",
             "node_modules/@openai/codex/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/codex/codex.exe",
             "node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/codex/codex.exe",
             "node_modules/@openai/codex/vendor/x86_64-pc-windows-msvc/codex/codex.exe",
@@ -379,6 +382,10 @@ impl Client {
             return Err(Issue::Changed);
         }
         Ok(snapshot)
+    }
+
+    pub fn read_account(&mut self) -> Result<Usage> {
+        Usage::read(self.call(METHOD, Value::Null)?)
     }
 }
 

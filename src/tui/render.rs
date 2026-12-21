@@ -457,7 +457,7 @@ fn overview(
     w: usize,
     h: usize,
     now: i64,
-    clock_rows: &mut std::ops::Range<usize>,
+    clock_rows: &mut Option<std::ops::Range<usize>>,
 ) -> (Vec<Text>, usize) {
     let mut lines = Vec::new();
     let banner = w >= wordmark::WIDTH + 4 && h >= wordmark::HEIGHT + 14;
@@ -466,10 +466,8 @@ fn overview(
     }
     let logo_rows = lines.len();
     lines.extend(cards(a, d, p, w, h, false).0);
-    if a.cfg.quota.enabled {
-        let at = lines.len();
-        lines.extend(limits::details(a, p, w, now));
-        *clock_rows = at + 1..lines.len();
+    if a.cfg.quota.online() {
+        *clock_rows = Some(limits::online_details(a, p, w, now, &mut lines));
     } else {
         lines.push(Line::default());
     }
@@ -916,7 +914,7 @@ fn help(p: Palette, w: usize) -> Vec<Text> {
         ("g", "Change the trend interval"),
         ("c", "Enter start and end dates"),
         ("r / R", "Scan changes / verify all files"),
-        ("l", "Refresh Codex limits (enable in Settings)"),
+        ("l", "Refresh enabled Codex account readings"),
         ("7d / 5h", "Codex usage, independent of Week totals"),
         ("Settings", "Tab Move  Enter Edit"),
         ("s", "Save settings"),
@@ -1176,7 +1174,7 @@ pub(super) fn draw(frame: &mut Frame, a: &mut App) -> Option<wordmark::Mark> {
         Line::default()
     };
     if !compact
-        && (!a.cfg.quota.enabled || !matches!(a.page, Page::Summary | Page::Diagnostics))
+        && (!a.cfg.quota.online() || !matches!(a.page, Page::Summary | Page::Diagnostics))
         && w >= status.width() + 17
     {
         title.push(Span::styled(
@@ -1230,7 +1228,7 @@ pub(super) fn draw(frame: &mut Frame, a: &mut App) -> Option<wordmark::Mark> {
         put_line(frame, &mut area, text(format!("{dates}_"), p.selected));
     }
     let height = area.height as usize;
-    let mut clock_rows = 0..0;
+    let mut clock_rows = None;
     let (mut lines, logo_rows) = match (&a.data, a.page) {
         (_, Page::Help) => (help(p, width), 0),
         (None, _) if a.failure.is_some() => (
@@ -1267,22 +1265,20 @@ pub(super) fn draw(frame: &mut Frame, a: &mut App) -> Option<wordmark::Mark> {
     };
     // A slow first import, changed filter or damaged token index must not hide
     // the independently verified account reading.
-    if a.page == Page::Summary && a.cfg.quota.enabled && clock_rows.is_empty() {
-        let at = lines.len();
-        lines.extend(limits::details(a, p, width, now));
-        clock_rows = at + 1..lines.len();
+    if a.page == Page::Summary && a.cfg.quota.online() && clock_rows.is_none() {
+        clock_rows = Some(limits::online_details(a, p, width, now, &mut lines));
     }
     a.scroll = if compact || a.page == Page::Trend {
         0
     } else {
         a.scroll.min(lines.len().saturating_sub(height))
     };
-    a.countdown_visible = clock_rows.end > a.scroll
-        && clock_rows.start < a.scroll + height
-        && [a.quota.weekly, a.quota.short_term]
-            .iter()
-            .flatten()
-            .any(|w| w.resets_at.is_some_and(|s| s > now));
+    a.countdown_visible = clock_rows.is_some_and(|rows| {
+        !rows.is_empty() && rows.end > a.scroll && rows.start < a.scroll + height
+    }) && [a.quota.weekly, a.quota.short_term]
+        .iter()
+        .flatten()
+        .any(|w| w.resets_at.is_some_and(|s| s > now));
     frame.render_widget(Paragraph::new(lines).scroll((a.scroll as u16, 0)), area);
     let ui = &a.cfg.ui;
     let options = ui.logo_animation;

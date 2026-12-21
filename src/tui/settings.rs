@@ -148,6 +148,11 @@ fn rows(cfg: &Config) -> Vec<Row> {
             quota.enabled,
             "Use Codex CLI online to read usage limits"
         ),
+        switch!(
+            "Codex account usage",
+            quota.account_usage,
+            "Use Codex CLI online to read account token totals"
+        ),
         Row(
             "Quota refresh (s)",
             cfg.quota.refresh_interval_seconds.to_string(),

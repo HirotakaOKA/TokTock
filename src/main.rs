@@ -50,10 +50,7 @@ enum Action {
     },
     #[command(about = "Show cached Codex limits as JSON after checking the signed-in workspace")]
     Quota {
-        #[arg(
-            long,
-            help = "Read from Codex now. Requires Codex limits to be enabled in Settings"
-        )]
+        #[arg(long, help = "Refresh the Codex account readings enabled in Settings")]
         refresh: bool,
     },
     #[command(about = "Sync usage from local logs")]

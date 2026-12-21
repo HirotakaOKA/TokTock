@@ -23,7 +23,7 @@ On first launch, TokTock creates `config` and `data` beside the executable. It s
 
 ## Read the dashboard
 
-Try 76 columns by 5 rows for the compact view. The bar segments follow the same order as the model names. Read the percentages for shares too small to fill a cell. At 70 columns by 23 rows or larger, **Overview** has room for the full TOKTOCK logo.
+Try 76 columns by 5 rows for the compact view. The bar segments follow the same order as the model names. Read the percentages for shares too small to fill a cell. At 70 columns by 23 rows or larger, **Overview** has room for the full TOKTOCK logo. A face beside the time zone switches to 🧐 during log scans.
 
 | Task | Keys |
 |---|---|

@@ -9,6 +9,7 @@ use crate::{
 use jiff::{SignedDuration as Duration, Timestamp};
 use ratatui::{
     Frame,
+    buffer::CellWidth,
     layout::Rect,
     style::{Modifier, Style},
     symbols::border,
@@ -1024,11 +1025,25 @@ fn key_hints(keys: &[(&'static str, &'static str)], p: Palette) -> Text {
     Line::from(spans)
 }
 
-fn context(filter: &str, status: &str, p: Palette, width: usize) -> Text {
-    let status = clip(status, width);
-    let filter = model_label(filter, width.saturating_sub(status.width() + 3));
-    let gap = width - status.width() - filter.width();
-    text(format!("{filter}{}{status}", " ".repeat(gap)), p.muted)
+const STATUS_PREFIX_WIDTH: usize = 3;
+
+fn context(filter: &str, timezone: &str, emoji: &str, p: Palette, width: usize) -> Text {
+    let show_emoji = width >= timezone.width() + STATUS_PREFIX_WIDTH;
+    let timezone = clip(timezone, width);
+    let status_width = timezone.width() + usize::from(show_emoji) * STATUS_PREFIX_WIDTH;
+    let filter = model_label(filter, width.saturating_sub(status_width + 3));
+    let gap = width - status_width - filter.width();
+    let mut spans = vec![Span::styled(
+        format!("{filter}{}", " ".repeat(gap)),
+        p.muted,
+    )];
+    if show_emoji {
+        let padding = STATUS_PREFIX_WIDTH - usize::from(emoji.cell_width());
+        spans.push(Span::styled(emoji.to_owned(), p.muted));
+        spans.push(Span::styled(" ".repeat(padding), p.muted));
+    }
+    spans.push(Span::styled(timezone, p.muted));
+    Line::from(spans)
 }
 
 fn hint(a: &App, p: Palette, w: usize) -> Text {
@@ -1193,25 +1208,22 @@ pub(super) fn draw(frame: &mut Frame, a: &mut App) -> Option<wordmark::Mark> {
         let mut menu = tabs(a.page, p, width);
         if area.height >= 7 && a.settings.is_none() && a.dates.is_none() && a.page != Page::Help {
             let timezone = a.cfg.general.timezone.to_string();
-            let updating = format!("{timezone}  Updating");
-            let status = if a.scanning {
-                "scanning"
-            } else if a.pending_query {
-                &updating
-            } else {
-                &timezone
-            };
+            let emoji = a.scan_status_emoji(p.ascii);
             let filter = a.filter_name();
             let remaining = width.saturating_sub(menu.width() + 3);
-            // Reserve enough room for any state before choosing the header row.
-            if remaining >= filter.width() + 3 + updating.width().max("scanning".width()) {
+            let status_width = timezone.width() + STATUS_PREFIX_WIDTH;
+            if remaining >= filter.width() + 3 + status_width {
                 menu.push_span(Span::raw("   "));
                 menu.spans
-                    .extend(context(&filter, status, p, remaining).spans);
+                    .extend(context(&filter, &timezone, emoji, p, remaining).spans);
                 put_line(frame, &mut area, menu);
             } else {
                 put_line(frame, &mut area, menu);
-                put_line(frame, &mut area, context(&filter, status, p, width));
+                put_line(
+                    frame,
+                    &mut area,
+                    context(&filter, &timezone, emoji, p, width),
+                );
             }
         } else {
             put_line(frame, &mut area, menu);

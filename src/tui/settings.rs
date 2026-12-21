@@ -27,6 +27,8 @@ struct Edit {
 
 enum Input {
     Zone,
+    ExtraIdleEmoji,
+    ScanEmoji,
     Refresh,
     Collapse,
     Limit,
@@ -182,6 +184,12 @@ fn rows(cfg: &Config) -> Vec<Row> {
         choice!("Theme", theme, THEMES),
         choice!("Border", border, BORDERS),
         choice!("Color depth", color, COLORS),
+        Row(
+            "Extra idle emoji",
+            ui.extra_idle_emoji.join(" "),
+            Text(ExtraIdleEmoji),
+        ),
+        Row("Scan emoji", ui.scan_emoji.clone(), Text(ScanEmoji)),
         switch!(
             "Animate logo",
             ui.animate_logo,
@@ -273,6 +281,18 @@ impl Input {
                     .trim()
                     .parse()
                     .map_err(|_| anyhow::anyhow!("Unknown time zone. Try Asia/Tokyo."))?
+            }
+            Self::ExtraIdleEmoji => {
+                cfg.ui.extra_idle_emoji = value.split_whitespace().map(str::to_owned).collect();
+            }
+            Self::ScanEmoji => {
+                let face = value.trim();
+                cfg.ui.scan_emoji = if face.is_empty() {
+                    Ui::SCAN_EMOJI
+                } else {
+                    face
+                }
+                .into();
             }
             Self::Refresh => {
                 cfg.general.refresh_interval_seconds = value.trim().parse().unwrap_or(0)
@@ -459,6 +479,8 @@ impl Row {
         match self.2 {
             Control::Text(Input::Zone) if narrow => "e.g. Asia/Tokyo",
             Control::Text(Input::Zone) => "Use an IANA name such as Asia/Tokyo",
+            Control::Text(Input::ExtraIdleEmoji) => "Separate faces with spaces",
+            Control::Text(Input::ScanEmoji) => "One face, or blank for default",
             Control::Text(Input::Refresh) => "2 to 3600 seconds",
             Control::Text(Input::Collapse) => "1 to 3600 seconds",
             Control::Text(Input::QuotaRefresh) => "30 to 3600 seconds",
@@ -765,6 +787,43 @@ mod tests {
         assert_eq!(original, Config::default());
         assert!(matches!(key(&mut editor, Esc), Action::Cancel));
         assert!(matches!(key(&mut editor, Char('q')), Action::Quit));
+    }
+
+    #[test]
+    fn status_emoji_settings_survive_save_and_validate_whole_faces() {
+        let original: Config = toml::from_str("[ui]\nstart_view = \"summary\"").unwrap();
+        assert!(original.ui.extra_idle_emoji.is_empty());
+        assert_eq!(original.ui.scan_emoji, Ui::SCAN_EMOJI);
+        let mut editor = Settings::new(&original);
+
+        focus(&mut editor, "Extra idle emoji");
+        key(&mut editor, Enter);
+        type_value(&mut editor, "🙂😐");
+        key(&mut editor, Enter);
+        assert!(editor.editing());
+        type_value(&mut editor, "☺ 👩‍💻");
+        key(&mut editor, Enter);
+        focus(&mut editor, "Scan emoji");
+        key(&mut editor, Enter);
+        type_value(&mut editor, "🤓");
+        key(&mut editor, Enter);
+
+        let temp = tempfile::tempdir().unwrap();
+        let home = crate::config::Home::at(temp.path().to_owned()).unwrap();
+        let initial = home.init().unwrap();
+        home.save(&save(&mut editor), &initial).unwrap();
+        let mut saved = home.read().unwrap();
+        assert_eq!(saved.ui.extra_idle_emoji, ["☺", "👩‍💻"]);
+        assert_eq!(saved.ui.scan_emoji, "🤓");
+        for invalid in ["☺☺", "\x1b", " ", "\u{200d}"] {
+            saved.ui.scan_emoji = invalid.into();
+            assert!(saved.validate().is_err(), "{invalid:?}");
+        }
+        focus(&mut editor, "Scan emoji");
+        key(&mut editor, Enter);
+        type_value(&mut editor, "");
+        key(&mut editor, Enter);
+        assert_eq!(save(&mut editor).ui.scan_emoji, Ui::SCAN_EMOJI);
     }
 
     #[test]

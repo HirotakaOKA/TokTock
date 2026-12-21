@@ -25,6 +25,8 @@ granularity = "auto"
 units = "auto"
 border = "rounded"
 color = "auto"
+extra_idle_emoji = []  # Additional faces, for example ["🤓", "☺"]
+scan_emoji = "🧐"
 
 # Optional. Delete this section and its subtables before returning to 0.2.0.
 # The older animate_logo switch above still takes precedence when false.

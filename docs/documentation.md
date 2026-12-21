@@ -102,6 +102,8 @@ Press `Enter` to edit text. Use `Ctrl+U` to clear the field, `Enter` to accept t
 | Setting | Values |
 |---|---|
 | Time zone | An IANA name such as `Asia/Tokyo`, `America/New_York`, or `UTC`. Saving recalculates calendar boundaries. |
+| Extra idle emoji | Add faces separated by spaces. TokTock chooses a face at startup and after each scan. |
+| Scan emoji | One face shown during a scan. Clear the field to restore `🧐`. |
 | Refresh interval | 2 to 3,600 seconds. The default is 15. |
 | Collapse delay | 1 to 3,600 seconds. The default is 8. |
 | Visible metrics | Use `Space` to show or hide a period or the share row. Reorder visible items with `Left` and `Right`. Keep at least one period visible. |
@@ -113,6 +115,8 @@ Press `Enter` to edit text. Use `Ctrl+U` to clear the field, `Enter` to accept t
 | Model limit | 1 to 50. The default is 5. |
 
 You can also choose the starting view, grouping, provider, trend range, interval, and display units. Saving restores the configured defaults for the view's filters and range.
+
+In the detailed view, the face changes beside the time zone. If the terminal is too narrow for both, TokTock shows the time zone first. ASCII borders use `:)` while idle and `:o` during scans. The default idle faces are 🙂 😒 🥺 😑 😐 🤑 🥳 🫪. To add faces directly in `config/config.toml`, set `extra_idle_emoji = ["🤓", "☺"]` in the existing `[ui]` section. To override the scan face, set `scan_emoji` in the same section. Each entry must be a single visible symbol that fits in at most two terminal cells.
 
 If you edit `config/config.toml` directly, the optional section below shows the defaults. Edit an existing section in place. The dashboard omits this section when all values match the defaults.
 

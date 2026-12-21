@@ -170,7 +170,7 @@ fn command(worker: &Worker, cmd: Command, a: &mut App) {
     if !worker.request(cmd) {
         a.failure = Some("Collection stopped. Restart TokTock.".into());
         a.saving = false;
-        a.scanning = false;
+        a.set_scanning(false);
     }
 }
 
@@ -211,16 +211,16 @@ pub fn run(home: Home, config_only: bool, single: bool) -> Result<()> {
         }
         while let Some(update) = worker.next_event() {
             match update {
-                worker::Event::Started => a.scanning = true,
+                worker::Event::Started => a.set_scanning(true),
                 worker::Event::Scanned(status) => {
-                    a.scanning = false;
+                    a.set_scanning(false);
                     a.failure = None;
                     if status.last_scan_utc.is_some() {
                         reader.request(&mut a)
                     }
                 }
                 worker::Event::Failed(message) => {
-                    a.scanning = false;
+                    a.set_scanning(false);
                     a.failure = Some(message);
                 }
                 worker::Event::Watching(on) => a.watching = on,
@@ -327,7 +327,7 @@ pub fn run(home: Home, config_only: bool, single: bool) -> Result<()> {
             }
             Effect::Scan(verify) => {
                 if !a.scanning {
-                    a.scanning = true;
+                    a.set_scanning(true);
                     command(&worker, Command::Scan { verify }, &mut a)
                 }
             }
@@ -367,30 +367,105 @@ mod tests {
     }
 
     #[test]
-    fn scanning_replaces_timezone_without_moving_overview_rows() {
+    fn changing_scan_emoji_keeps_the_timezone_and_overview_in_place() {
+        use crate::config::Ui;
+
         let mut app = sample_app();
         app.page = Page::Summary;
-        for zone in ["Asia/Tokyo", "America/Argentina/Buenos_Aires"] {
+        let locate = |body: &str, needle: &str| {
+            body.lines()
+                .enumerate()
+                .find_map(|(row, line)| {
+                    line.split_once(needle)
+                        .map(|(prefix, _)| (row, prefix.width()))
+                })
+                .unwrap_or_else(|| panic!("{needle} is missing from:\n{body}"))
+        };
+        let modes = [
+            (None, "rounded", "Asia/Tokyo"),
+            (
+                Some("長いモデル名-version-with-suffix"),
+                "rounded",
+                "America/Argentina/Buenos_Aires",
+            ),
+            (None, "ascii", "Asia/Tokyo"),
+        ];
+        for (model, border, zone) in modes {
+            app.selection.model = model.map(str::to_owned);
+            app.data.as_mut().unwrap().selection = app.selection.clone();
+            app.cfg.ui.border = border.into();
             app.cfg.general.timezone = zone.parse().unwrap();
+            let zone_prefix = &zone[..8];
+            let ascii = palette::Palette::new(&app.cfg.ui).ascii;
             for width in 22..=96 {
-                let locate = |body: &str, needle: &str| {
-                    body.lines().position(|line| line.contains(needle)).unwrap()
-                };
-                app.scanning = false;
+                app.set_scanning(false);
+                app.failure = None;
                 app.pending_query = false;
                 let idle = screen(&mut app, width, 26);
-                let status_y = locate(&idle, zone.get(..8).unwrap());
-                let trend_y = locate(&idle, "Trend  ");
-                app.pending_query = true;
-                assert_eq!(locate(&screen(&mut app, width, 26), "Trend  "), trend_y);
-                app.scanning = true;
-                let scanning = screen(&mut app, width, 26);
-                assert_eq!(locate(&scanning, "scanning"), status_y);
-                assert_eq!(locate(&scanning, "Trend  "), trend_y);
-                assert!(!scanning.contains(zone.get(..8).unwrap()));
-                assert!(!scanning.contains("Updating"));
+                let expected = (locate(&idle, zone_prefix), locate(&idle, "Trend  ").0);
+                for face in Ui::IDLE_EMOJI.into_iter().chain(["☺", "👩‍💻"]) {
+                    app.idle_emoji = face.into();
+                    let body = screen(&mut app, width, 26);
+                    assert_eq!(
+                        (locate(&body, zone_prefix), locate(&body, "Trend  ").0),
+                        expected,
+                        "{width} columns, {zone}, {face}"
+                    );
+                    if width == 96 {
+                        assert!(body.contains(if ascii { ":)" } else { face }));
+                    }
+                }
+                app.set_scanning(true);
+                for face in [Ui::SCAN_EMOJI, "☺"] {
+                    app.cfg.ui.scan_emoji = face.into();
+                    app.pending_query = true;
+                    let body = screen(&mut app, width, 26);
+                    assert_eq!(
+                        (locate(&body, zone_prefix), locate(&body, "Trend  ").0),
+                        expected
+                    );
+                    assert!(!body.contains("scanning") && !body.contains("Updating"));
+                    if width == 96 {
+                        assert!(body.contains(if ascii { ":o" } else { face }));
+                    }
+                }
+                app.set_scanning(false);
+                app.failure = Some("Fixture scan failed".into());
+                let failed = screen(&mut app, width, 26);
+                assert_eq!(
+                    (locate(&failed, zone_prefix), locate(&failed, "Trend  ").0),
+                    expected
+                );
             }
         }
+    }
+
+    #[test]
+    fn idle_emoji_is_held_until_scanning_finishes_and_can_use_added_faces() {
+        use crate::config::Ui;
+
+        let mut cfg = Config::default();
+        cfg.ui.extra_idle_emoji.push("🤓".into());
+        fastrand::seed(42);
+        let mut app = App::new(cfg, false);
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..128 {
+            let current = app.scan_status_emoji(false).to_owned();
+            seen.insert(current.clone());
+            app.set_scanning(false);
+            assert_eq!(app.scan_status_emoji(false), current);
+            app.set_scanning(true);
+            assert_eq!(app.scan_status_emoji(false), Ui::SCAN_EMOJI);
+            app.set_scanning(false);
+        }
+        assert_eq!(
+            seen,
+            Ui::IDLE_EMOJI
+                .into_iter()
+                .chain(["🤓"])
+                .map(str::to_owned)
+                .collect()
+        );
     }
 
     #[test]

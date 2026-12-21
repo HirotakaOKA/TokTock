@@ -56,6 +56,7 @@ pub struct App {
     pub notice: Option<String>,
     pub saving: bool,
     pub scanning: bool,
+    pub(super) idle_emoji: String,
     pub pending_query: bool,
     pub watching: bool,
     pub update: Option<String>,
@@ -90,6 +91,7 @@ impl App {
             notice: None,
             saving: false,
             scanning: false,
+            idle_emoji: Self::choose_idle_emoji(&cfg.ui),
             pending_query: false,
             watching: false,
             update: None,
@@ -103,6 +105,33 @@ impl App {
             cfg,
         }
     }
+
+    fn choose_idle_emoji(ui: &Ui) -> String {
+        let defaults = Ui::IDLE_EMOJI;
+        let choice = fastrand::usize(..defaults.len() + ui.extra_idle_emoji.len());
+        if choice < defaults.len() {
+            defaults[choice].into()
+        } else {
+            ui.extra_idle_emoji[choice - defaults.len()].clone()
+        }
+    }
+
+    pub(super) fn set_scanning(&mut self, scanning: bool) {
+        if self.scanning && !scanning {
+            self.idle_emoji = Self::choose_idle_emoji(&self.cfg.ui);
+        }
+        self.scanning = scanning;
+    }
+
+    pub(super) fn scan_status_emoji(&self, ascii: bool) -> &str {
+        match (ascii, self.scanning) {
+            (true, false) => ":)",
+            (true, true) => ":o",
+            (false, true) => &self.cfg.ui.scan_emoji,
+            (false, false) => &self.idle_emoji,
+        }
+    }
+
     fn visit(&mut self, page: Page) -> Effect {
         if page == Page::Settings {
             self.previous = self.page;
@@ -121,6 +150,9 @@ impl App {
         Effect::Draw
     }
     pub fn saved(&mut self, cfg: Config) -> Effect {
+        if cfg.ui.extra_idle_emoji != self.cfg.ui.extra_idle_emoji {
+            self.idle_emoji = Self::choose_idle_emoji(&cfg.ui);
+        }
         self.cfg = cfg;
         self.selection = Selection::new(&self.cfg);
         self.saving = false;

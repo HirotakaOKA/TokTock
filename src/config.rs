@@ -1,6 +1,7 @@
 use crate::clock::Zone;
 use crate::domain::Provider;
 use anyhow::{Context, Result, bail, ensure};
+use ratatui::buffer::CellWidth;
 use serde::{Deserialize, Serialize};
 use std::{
     env,
@@ -8,6 +9,7 @@ use std::{
     io::{ErrorKind, Read, Write},
     path::{Component, Path, PathBuf},
 };
+use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -142,6 +144,10 @@ pub struct Ui {
     pub units: String,
     pub border: String,
     pub color: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub extra_idle_emoji: Vec<String>,
+    #[serde(skip_serializing_if = "Ui::default_scan_emoji")]
+    pub scan_emoji: String,
     #[serde(skip_serializing_if = "LogoAnimation::is_default")]
     pub logo_animation: LogoAnimation,
 }
@@ -274,11 +280,20 @@ impl Default for Ui {
             units: "auto".into(),
             border: "rounded".into(),
             color: "auto".into(),
+            extra_idle_emoji: Vec::new(),
+            scan_emoji: Self::SCAN_EMOJI.into(),
         }
     }
 }
 
 impl Ui {
+    pub const IDLE_EMOJI: [&'static str; 8] = ["🙂", "😒", "🥺", "😑", "😐", "🤑", "🥳", "🫪"];
+    pub const SCAN_EMOJI: &'static str = "🧐";
+
+    fn default_scan_emoji(face: &str) -> bool {
+        face == Self::SCAN_EMOJI
+    }
+
     pub const THEMES: &'static [&'static str] = &["dark", "light", "mono"];
     pub const VIEWS: &'static [&'static str] =
         &["compact", "summary", "trend", "models", "diagnostics"];
@@ -290,6 +305,12 @@ impl Ui {
     pub const UNITS: &'static [&'static str] = &["auto", "exact", "k", "m"];
     pub const BORDERS: &'static [&'static str] = &["rounded", "plain", "ascii"];
     pub const COLORS: &'static [&'static str] = &["auto", "truecolor", "256", "16", "mono"];
+}
+
+fn valid_status_emoji(face: &str) -> bool {
+    !face.chars().any(|ch| ch.is_control() || ch.is_whitespace())
+        && face.graphemes(true).next() == Some(face)
+        && (1..=2).contains(&face.cell_width())
 }
 
 fn local_source(path: &Path) -> bool {
@@ -311,6 +332,14 @@ fn valid_path_text(path: &Path) -> bool {
 impl Config {
     pub fn validate(&self) -> Result<()> {
         let ui = &self.ui;
+        ensure!(
+            valid_status_emoji(&ui.scan_emoji)
+                && ui
+                    .extra_idle_emoji
+                    .iter()
+                    .all(|face| valid_status_emoji(face)),
+            "Use one visible symbol per face, up to two terminal cells."
+        );
         ensure!(
             (20..=30).contains(&ui.logo_animation.fps),
             "Choose a logo speed of 20 to 30 frames per second."

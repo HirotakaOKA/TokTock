@@ -136,12 +136,14 @@ def console_helper(app, mode="--bridge"):
 def exercise(app):
     with ExitStack() as stack:
         ui = Interactive(console_helper(app, "--driver"), stack)
-        ui.expect("Month")
+        ui.expect("Enter Details")
         try:
             send(app.cwd, "outside")
             stays_hidden(ui, "[1Overview]", 1)
             send(app.cwd, "inside")
             ui.expect("[1Overview]")
+            # The header can arrive before the compact footer has been erased.
+            ui.expect("Auto-collapse")
             print("PASS  Windows movement outside and inside the widget")
             send(app.cwd, "blur")
             stays_hidden(ui, "Enter Details", 9)

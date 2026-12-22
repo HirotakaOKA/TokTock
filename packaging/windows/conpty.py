@@ -185,7 +185,7 @@ class Interactive:
             except queue.Empty:
                 break
             if chunk is None:
-                break
+                raise RuntimeError(f"console closed before displaying {token!r}")
             byte_count += len(chunk)
             self.stream.feed(chunk)
             self.output_after_input = False

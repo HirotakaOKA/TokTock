@@ -324,5 +324,5 @@ if __name__ == "__main__":
         build_pair(tools, args.wine is not None)
         if args.console:
             with tempfile.TemporaryDirectory() as ui_root:
-                check_ui(Portable(Path(ui_root), args.archive), tools)
+                check_ui(Portable(Path(ui_root), args.archive), tools, bridge=True)
         exercise(Portable(root, args.archive, args.wine), tools)

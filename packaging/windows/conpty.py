@@ -171,7 +171,12 @@ class Interactive:
             plain = re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", data.replace(b"\r", b"").replace(b"\n", b""))
             if b"".join(token.encode().split()) in b"".join(plain.split()):
                 return
-        raise TimeoutError(f"did not observe {token!r} in {len(data)} console bytes")
+        rc = dword()
+        check(exit_code(self.process.process, byref(rc)))
+        raise TimeoutError(
+            f"did not observe {token!r}; console process exit code {rc.value}, "
+            f"{len(data)} bytes, tail {bytes(data[-160:])!r}"
+        )
 
     def quit(self):
         self.send("q")
@@ -184,8 +189,10 @@ class Interactive:
 
 
 def exercise(app, check_resize=True):
+    from console_events import console_helper
+
     with ExitStack() as cleanup:
-        ui = Interactive(app, cleanup)
+        ui = Interactive(console_helper(app), cleanup)
         ui.expect("Month")
         ui.send("2")
         ui.expect("Daily")

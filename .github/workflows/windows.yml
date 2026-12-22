@@ -68,11 +68,11 @@ jobs:
       - name: Measure the installed TUI on 100 synthetic sessions
         run: |
           . ./packaging/windows/use-current-test-owner.ps1
-          python packaging/windows/performance.py --repeats 5 --seconds 60 --interval 2
+          python packaging/windows/performance.py --console-bridge --repeats 5 --seconds 60 --interval 2
       - name: Open settings during the first import and resume all 1,000 files after exit
         run: |
           . ./packaging/windows/use-current-test-owner.ps1
-          python packaging/windows/performance.py --busy --repeats 1
+          python packaging/windows/performance.py --console-bridge --busy --repeats 1
       - name: Test opt-in staging, a second executable, damaged downloads and rollback offline
         run: |
           . ./packaging/windows/use-current-test-owner.ps1

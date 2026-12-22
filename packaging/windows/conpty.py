@@ -4,10 +4,11 @@ from contextlib import ExitStack
 import ctypes as c
 from ctypes import wintypes as w
 import queue
-import re
 import subprocess
 import threading
 import time
+
+import pyte
 
 
 class Coord(c.Structure):
@@ -96,6 +97,9 @@ class Interactive:
         self.input = handle()
         self.output = handle()
         self.chunks = queue.Queue()
+        self.screen = pyte.Screen(92, 26)
+        self.stream = pyte.ByteStream(self.screen)
+        self.output_after_input = False
         with ExitStack() as child:
             read_end, write_end = handle(), handle()
             check(pipe(byref(read_end), byref(self.input), None, 0))
@@ -151,31 +155,45 @@ class Interactive:
         self.chunks.put(None)
 
     def send(self, text):
+        self.output_after_input = True
         raw = text.encode()
         n = dword()
         check(write(self.input, raw, len(raw), byref(n), None))
         if n.value != len(raw):
             raise RuntimeError("partial console write")
 
+    def resize(self, width, height):
+        console_result(resize(self.console, Coord(width, height)))
+        self.screen.resize(lines=height, columns=width)
+        self.output_after_input = True
+
     def expect(self, token, seconds=8):
-        data = bytearray()
+        byte_count = 0
         deadline = time.monotonic() + seconds
-        while time.monotonic() < deadline:
+        needle = "".join(token.split())
+        while True:
+            # ConPTY sends cursor movements and cell deltas. Match the visible
+            # screen, including cells unchanged by the latest repaint.
+            if not self.output_after_input and any(
+                needle in "".join(row.split()) for row in self.screen.display
+            ):
+                return
+            if time.monotonic() >= deadline:
+                break
             try:
                 chunk = self.chunks.get(timeout=max(0.01, deadline - time.monotonic()))
             except queue.Empty:
                 break
             if chunk is None:
                 break
-            data.extend(chunk)
-            plain = re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", data.replace(b"\r", b"").replace(b"\n", b""))
-            if b"".join(token.encode().split()) in b"".join(plain.split()):
-                return
+            byte_count += len(chunk)
+            self.stream.feed(chunk)
+            self.output_after_input = False
         rc = dword()
         check(exit_code(self.process.process, byref(rc)))
         raise TimeoutError(
             f"did not observe {token!r}; console process exit code {rc.value}, "
-            f"{len(data)} bytes, tail {bytes(data[-160:])!r}"
+            f"{byte_count} bytes; first visible rows {self.screen.display[:5]!r}"
         )
 
     def quit(self):
@@ -199,11 +217,11 @@ def exercise(app, check_resize=True):
         ui.send("4")
         ui.expect("Time zone")
         if check_resize:
-            console_result(resize(ui.console, Coord(50, 12)))
+            ui.resize(50, 12)
         ui.send("\x1b")
         ui.expect("Trend")
         if check_resize:
-            console_result(resize(ui.console, Coord(92, 26)))
+            ui.resize(92, 26)
             print("PASS  ConPTY resize calls")
         ui.send("d")
         ui.expect("Collection status")

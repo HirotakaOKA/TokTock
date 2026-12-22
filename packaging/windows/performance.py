@@ -1,4 +1,4 @@
-"""Measure the extracted executable on Windows x64, using only Python 3.11+ and the Win32 API."""
+"""Measure the extracted executable on Windows x64, using Python, pyte and the Win32 API."""
 
 import argparse
 from contextlib import ExitStack, contextmanager
@@ -79,8 +79,8 @@ def trial(app, count, seconds, interval, bridge, settle_ms):
             if settle_ms:
                 time.sleep(settle_ms / 1000)
             for key, marker in [
-                ("1", "Asia/Tokyo"),
-                ("2", "Daily"),
+                ("1", "[1Overview]"),
+                ("2", "[2Trend]"),
                 ("d", "Collection status"),
                 ("?", "Keyboard shortcuts"),
             ]:

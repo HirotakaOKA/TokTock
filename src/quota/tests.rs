@@ -540,6 +540,16 @@ fn quota_forecast_breaks_on_missing_windows_gaps_and_clock_reversal() {
     view.history[1] = vec![obs(Some(42), 0), obs(Some(40), 600), obs(Some(40), 1200)];
     assert_eq!(view.forecast(cfg, now, false).evidence, Evidence::Ready);
 
+    view.history[1] = vec![forecast::Sample {
+        first: now - 1800,
+        last: now,
+        window: Some(window(42)),
+    }];
+    assert_eq!(
+        view.forecast(cfg, now, false).evidence,
+        Evidence::InsufficientHistory
+    );
+
     let exact = View {
         captured_at: Some(now),
         short_term: Some(Window {

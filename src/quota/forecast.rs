@@ -89,12 +89,15 @@ fn paces(
             || sample.last > newer_at
             || newer_at - sample.last > max_gap
             || value > newer_used
+            || (sample.last == newer_at && value != newer_used)
         {
             break;
         }
-        // Bound how far an old flat row can extend into either lookback.
+        // An older coalesced row may hide outages between its two endpoints.
+        let linked = sample.last - sample.first <= max_gap;
+        let endpoints = [Some(sample.last), linked.then_some(sample.first)];
         for (rate, lookback) in rates.iter_mut().zip(lookbacks) {
-            for at in [sample.last, sample.first] {
+            for at in endpoints.into_iter().flatten() {
                 let span = captured - at;
                 if at >= cycle_start && (lookback / 3..=lookback).contains(&span) {
                     *rate = Some(Pace {
@@ -104,6 +107,9 @@ fn paces(
                     });
                 }
             }
+        }
+        if !linked {
+            break;
         }
         newer_at = sample.first;
         newer_used = value;

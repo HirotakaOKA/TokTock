@@ -266,14 +266,14 @@ pub(super) fn save(
         [&owner.key],
         |r| Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,Vec<u8>>(2)?,r.get::<_,bool>(3)?,r.get::<_,i64>(4)?)),
     ).optional()?;
+    let max_gap = 3 * cfg.refresh_interval_seconds as i64;
     if let Some((id, last, digest, failed, first)) = previous
         && digest == fingerprint.as_bytes()
         && now >= last
-        && now - last < 3 * cfg.refresh_interval_seconds as i64
+        && now.saturating_sub(last) < max_gap
+        && now.saturating_sub(first) <= max_gap
         && (!failed || now == last)
-        && (!cfg.adaptive_forecast
-            || (now.div_euclid(3600) == last.div_euclid(3600)
-                && now - first <= (3 * cfg.refresh_interval_seconds as i64).min(1800)))
+        && (!cfg.adaptive_forecast || now.div_euclid(3600) == last.div_euclid(3600))
     {
         if last != now || failed {
             tx.execute(

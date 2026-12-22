@@ -333,9 +333,10 @@ fn key(code: u16, character: bool, mods: KeyModifiers, pending: &mut Option<u16>
     Some(Event::Key(KeyEvent::new(c, mods)))
 }
 
-fn compact(app: &super::App, fields: u8) -> Vec<Line<'static>> {
+fn compact(app: &super::App, fields: u8, tight: bool) -> Vec<Line<'static>> {
     use crate::quota::{Arrival, Evidence};
     let p = Palette::with_native_color(&app.cfg.ui, true);
+    let mut headings = Vec::new();
     let mut lines = Vec::new();
     let line = |s: String, style: Style| Line::styled(s, style);
     if !app.cfg.quota.enabled {
@@ -355,14 +356,24 @@ fn compact(app: &super::App, fields: u8) -> Vec<Line<'static>> {
             Evidence::ResetDue => "   RESET DUE",
             _ => "",
         };
-        lines.push(line(
+        let heading = line(
             format!(
                 "{label}   {} used    {} left{status}",
                 pct(f.used_percent),
                 pct(f.remaining_percent)
             ),
             p.secondary,
-        ));
+        );
+        if tight {
+            headings.push(heading);
+        } else {
+            lines.push(heading);
+        }
+        let prefix = if tight {
+            if weekly { "7d " } else { "5h " }
+        } else {
+            ""
+        };
         let mut timing = Vec::new();
         if fields & 1 != 0
             && let Some(seconds) = window.and_then(|w| w.remaining_seconds(now))
@@ -381,7 +392,7 @@ fn compact(app: &super::App, fields: u8) -> Vec<Line<'static>> {
             ));
         }
         if !timing.is_empty() {
-            lines.push(line(timing.join("  •  "), p.base));
+            lines.push(line(format!("{prefix}{}", timing.join("  •  ")), p.base));
         }
         if fields & 4 != 0 {
             let arrival = |value| match value {
@@ -402,7 +413,7 @@ fn compact(app: &super::App, fields: u8) -> Vec<Line<'static>> {
             };
             lines.push(line(
                 format!(
-                    "Cap {}   /   100% {}",
+                    "{prefix}Cap {}   /   100% {}",
                     arrival(f.cap_arrival),
                     arrival(f.service_arrival)
                 ),
@@ -424,11 +435,12 @@ fn compact(app: &super::App, fields: u8) -> Vec<Line<'static>> {
                 None
             };
             if let Some(alert) = alert {
-                lines.push(line(alert.into(), p.warning));
+                lines.push(line(format!("{prefix}{alert}"), p.warning));
             }
         }
     }
-    lines
+    headings.extend(lines);
+    headings
 }
 
 struct Desktop {
@@ -865,8 +877,12 @@ impl Desktop {
                     self.motion.sync(f, &self.rt.app, mark, now);
                 } else {
                     f.render_widget(
-                        Paragraph::new(compact(&self.rt.app, profile.compact_fields))
-                            .wrap(Wrap { trim: true }),
+                        Paragraph::new(compact(
+                            &self.rt.app,
+                            profile.compact_fields,
+                            cols < 44 || rows < 10,
+                        ))
+                        .wrap(Wrap { trim: true }),
                         f.area(),
                     );
                 }
@@ -1089,6 +1105,31 @@ fn launch(home: Home) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_shows_both_limits_before_details_when_space_is_tight() {
+        let mut cfg = crate::config::Config::default();
+        cfg.quota.enabled = true;
+        let mut app = super::super::App::new(cfg, false);
+        let now = Timestamp::now().as_second();
+        app.quota.captured_at = Some(now);
+        app.quota.weekly = Some(crate::quota::Window {
+            used_percent: Some(68),
+            window_duration_mins: Some(10_080),
+            resets_at: Some(now + 3600),
+        });
+        app.quota.short_term = Some(crate::quota::Window {
+            used_percent: Some(80),
+            window_duration_mins: Some(300),
+            resets_at: Some(now + 1200),
+        });
+        let lines = compact(&app, 15, true);
+        assert_eq!(lines[0].to_string(), "7d   68% used    32% left");
+        assert_eq!(lines[1].to_string(), "5h   80% used    20% left");
+        assert!(lines[2].to_string().starts_with("7d Reset in"));
+        assert_eq!(compact(&app, 0, true).len(), 2);
+    }
+
     #[test]
     fn monitor_restore_handles_unplugged_and_negative_monitors() {
         let window = RECT {

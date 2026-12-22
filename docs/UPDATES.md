@@ -106,6 +106,7 @@ If installation fails, TokTock tries to put the original executable back. A powe
 2. Check that the **Windows portable** workflow passed on that exact `main` commit. The workflow builds and tests the native x64 executable and records the tested ZIP and checksum as an Actions artifact. A pull request can test the same package path.
 3. Create the canonical stable tag `vMAJOR.MINOR.PATCH` for that commit and push the tag. Its version must match `Cargo.toml`. Treat release tags as immutable.
 4. Run `python packaging/windows/publish.py RUN_ID` with the successful **main** workflow run ID. The command checks the tag target, branch protection, run and package. It verifies the files uploaded to a draft before making it a release. The workflow itself uses read-only permissions.
+   If the CLI cannot download the Actions archive, download that run’s original artifact ZIP through GitHub and pass `--artifact-zip PATH`. The publisher still checks it against the selected run’s digest, size and manifest.
 5. If a check fails after creating a draft, inspect that draft and the run before retrying. Leave any failed draft unpublished. Preserve existing tags and releases.
 
 6. For a public repository, open the public release and re-download the ZIP and checksum without GitHub credentials. Compare the published bytes with the tested artifact, check the extracted Windows x64 executable's version, and record the public release URL. A draft or Actions artifact does not complete a distribution request.

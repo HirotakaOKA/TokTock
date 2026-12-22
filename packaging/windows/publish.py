@@ -146,7 +146,7 @@ def unpack(outer, meta):
     return payload
 
 
-def download(run_id, commit):
+def download(run_id, commit, artifact_zip=None):
     endpoint = f"/actions/runs/{run_id}"
     attempt = check_run(api(endpoint), run_id, commit)
     matches = [a for a in api(endpoint + "/artifacts")["artifacts"] if a["name"] == f"{ARCHIVE}-{commit}"]
@@ -158,7 +158,12 @@ def download(run_id, commit):
         and 0 < item["size_in_bytes"] <= LIMIT + 1024 * 1024,
         "artifact version or size mismatch",
     )
-    data = api(f"/actions/artifacts/{int(item['id'])}/zip", binary=True)
+    if artifact_zip is None:
+        data = api(f"/actions/artifacts/{int(item['id'])}/zip", binary=True)
+    else:
+        # A separately downloaded Actions archive must match the same live metadata.
+        with artifact_zip.open("rb") as file:
+            data = file.read(item["size_in_bytes"] + 1)
     return unpack(data, item), attempt
 
 
@@ -187,7 +192,7 @@ def check_assets(release, expected, draft):
         )
 
 
-def publish(run_id):
+def publish(run_id, artifact_zip=None):
     require(run_id > 0 and not output("git", "status", "--porcelain"), "check run ID and clean checkout")
     require(re.fullmatch(r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", TAG),
             "a stable vMAJOR.MINOR.PATCH version is required")
@@ -195,7 +200,7 @@ def publish(run_id):
     commit = output("git", "rev-parse", "HEAD")
     visibility = protected_main(commit)
     tag_ref = check_tag(commit)
-    contents, attempt = download(run_id, commit)
+    contents, attempt = download(run_id, commit, artifact_zip)
     endpoint = "/releases?per_page=100"
     require(not any(r["tag_name"] == TAG for r in api(endpoint)), "release already exists")
     protected_main(commit, visibility)
@@ -242,4 +247,6 @@ def publish(run_id):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run_id", type=int, help="GitHub Actions run ID of the tested Windows build")
-    publish(parser.parse_args().run_id)
+    parser.add_argument("--artifact-zip", type=Path, help="pre-downloaded, intact Actions artifact ZIP")
+    args = parser.parse_args()
+    publish(args.run_id, args.artifact_zip)

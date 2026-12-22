@@ -6,6 +6,7 @@ from pathlib import Path
 import posixpath
 import re
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
@@ -171,6 +172,18 @@ class Publish(unittest.TestCase):
         self.assertTrue(self.published)
         self.assertIn(sha(self.files[ZIP]), output.call_args.args[0])
         self.assertEqual(self.downloads, [False, False, True, True])
+
+    def test_pre_downloaded_actions_archive_is_checked_against_live_digest(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive_path = Path(directory) / "actions.zip"
+            archive_path.write_bytes(self.outer[:-1] + b"x")
+            with self.assertRaisesRegex(RuntimeError, "artifact digest"):
+                publish.publish(7, archive_path)
+            self.assertFalse(self.created)
+
+            archive_path.write_bytes(self.outer)
+            publish.publish(7, archive_path)
+            self.assertTrue(self.published)
 
     def after_draft(self, change):
         def created(*args):

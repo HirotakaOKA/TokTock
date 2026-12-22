@@ -59,6 +59,9 @@ class Documentation(unittest.TestCase):
     def test_portable_markdown_links_resolve_with_original_archive_paths(self):
         docs = portable_docs()
         self.assertEqual(set(docs), set(DOCS))
+        self.assertNotIn(b"docs/images/toktock-overview.png", docs["README.md"])
+        self.assertEqual((ROOT / "docs/images/toktock-overview.png").read_bytes()[:8],
+                         b"\x89PNG\r\n\x1a\n")
         for path, body in docs.items():
             for link in re.findall(rb"\]\(([^)#\s]+\.md)(?:#[^)]*)?\)", body):
                 target = link.decode("utf-8")
@@ -73,8 +76,8 @@ class Publish(unittest.TestCase):
     def setUp(self):
         self.repo = dict(
             full_name=REPO,
-            private=True,
-            visibility="private",
+            private=False,
+            visibility="public",
             archived=False,
             default_branch="main",
             permissions=dict(push=True),
@@ -115,9 +118,12 @@ class Publish(unittest.TestCase):
         self.created = self.published = False
         self.main = COMMIT
         self.downloads = []
-        self.tags = []
+        self.protected = True
+        self.tag = dict(ref=f"refs/tags/{TAG}", object=dict(type="commit", sha=COMMIT))
+        self.tag_object = dict(type="commit", sha=COMMIT)
+        self.local_branch = "main"
         self.addCleanup(patch.stopall)
-        patch.object(publish, "output", side_effect=lambda *args: COMMIT if "HEAD" in args else "").start()
+        patch.object(publish, "output", side_effect=lambda *args: COMMIT if "HEAD" in args else self.local_branch if "branch" in args else "").start()
         patch.object(publish, "api", side_effect=self.api).start()
         patch.object(publish, "gh", side_effect=self.gh).start()
 
@@ -126,6 +132,7 @@ class Publish(unittest.TestCase):
         self.assertEqual(args[args.index("--repo") + 1], "github.com/" + REPO)
         self.assertEqual(args[args.index("--target") + 1], COMMIT)
         self.assertIn("--draft", args)
+        self.assertIn("--verify-tag", args)
         self.assertEqual({Path(p).name: Path(p).read_bytes() for p in args[-2:]}, self.files)
         self.created = True
 
@@ -145,11 +152,12 @@ class Publish(unittest.TestCase):
             self.downloads.append(self.published)
         return {
             "": self.repo,
-            "/commits/main": dict(sha=self.main),
+            "/branches/main": dict(protected=self.protected, commit=dict(sha=self.main)),
             "/actions/runs/7": self.run_info,
             "/actions/runs/7/artifacts": dict(artifacts=[self.item]),
             "/actions/artifacts/36/zip": self.outer,
-            f"/git/matching-refs/tags/{TAG}": self.tags,
+            f"/git/ref/tags/{TAG}": self.tag,
+            f"/git/tags/{'f' * 40}": dict(object=self.tag_object),
             "/releases?per_page=100": [self.release] if self.created else [],
             "/releases/latest": self.release,
             f"/commits/{TAG}": dict(sha=COMMIT),
@@ -174,14 +182,17 @@ class Publish(unittest.TestCase):
         self.assertTrue(self.created)
         self.assertFalse(self.published)
 
-    def test_repo_becomes_public_after_drafting(self):
-        self.after_draft(lambda: self.repo.update(private=False, visibility="public"))
+    def test_repo_visibility_changes_after_drafting(self):
+        self.after_draft(lambda: self.repo.update(private=True, visibility="private"))
 
     def test_main_moves_after_drafting(self):
         self.after_draft(lambda: setattr(self, "main", "d" * 40))
 
-    def test_tag_appears_after_drafting(self):
-        self.after_draft(lambda: self.tags.append(TAG))
+    def test_tag_moves_after_drafting(self):
+        self.after_draft(lambda: self.tag["object"].update(sha="b" * 40))
+
+    def test_protection_removed_after_drafting(self):
+        self.after_draft(lambda: setattr(self, "protected", False))
 
     def test_run_restarts_after_drafting(self):
         self.after_draft(lambda: self.run_info.update(status="in_progress", conclusion=None))
@@ -212,10 +223,10 @@ class Publish(unittest.TestCase):
                 publish.publish(7)
         self.assertFalse(self.created)
 
-    def test_public_or_unwritable_repo_refused(self):
+    def test_unknown_visibility_or_unwritable_repo_refused(self):
         for key, value in [
-            ("visibility", "public"),
-            ("private", False),
+            ("visibility", "internal"),
+            ("private", True),
             ("archived", True),
             ("permissions", {"push": False}),
             ("full_name", "different/project"),
@@ -247,9 +258,30 @@ class Publish(unittest.TestCase):
             publish.publish(7)
         self.assertFalse(self.created)
 
-    def test_existing_tag_not_replaced(self):
-        self.tags = [TAG]
-        with self.assertRaises(RuntimeError):
+    def test_tag_missing_or_on_other_commit(self):
+        for tag in ({}, dict(ref=f"refs/tags/{TAG}", object=dict(type="commit", sha="d" * 40))):
+            self.tag = tag
+            with self.assertRaisesRegex(RuntimeError, "tag"):
+                publish.publish(7)
+        self.assertFalse(self.created)
+
+    def test_annotated_tag_on_main(self):
+        self.tag["object"].update(type="tag", sha="f" * 40)
+        publish.publish(7)
+        self.assertTrue(self.published)
+
+    def test_unprotected_main_and_local_feature_branch_refused(self):
+        self.protected = False
+        with self.assertRaisesRegex(RuntimeError, "protection"):
+            publish.publish(7)
+        self.protected = True
+        self.local_branch = "feature"
+        with self.assertRaisesRegex(RuntimeError, "check out main"):
+            publish.publish(7)
+        self.assertFalse(self.created)
+
+    def test_tag_must_have_stable_version(self):
+        with patch.object(publish, "TAG", "v0.2.1-rc.1"), self.assertRaisesRegex(RuntimeError, "stable"):
             publish.publish(7)
         self.assertFalse(self.created)
 

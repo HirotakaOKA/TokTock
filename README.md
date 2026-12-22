@@ -1,5 +1,19 @@
 # TokTock
 
+<!-- github-preview:start -->
+```text
+TTTTT  OOO   K   K  TTTTT  OOO    CCC  K   K
+  T   O   O  K  K     T   O   O  C    K  K
+  T   O   O  KKK      T   O   O  C    KKK
+  T   O   O  K  K     T   O   O  C    K  K
+  T    OOO   K   K    T    OOO    CCC  K   K
+```
+
+![TokTock Overview with daily, weekly and monthly token totals, Codex limits, a daily trend and model shares](docs/images/toktock-overview.png)
+
+*TokTock 0.2.1 Overview in a Linux terminal with synthetic local logs and a mock Codex App Server.*
+<!-- github-preview:end -->
+
 TokTock shows how many tokens Codex CLI and Claude Code used on this PC. The compact dashboard shows **Today**, **Week**, and **Month** together, with this week's model shares below. Press `Enter` to see the trend and cache breakdown.
 
 **Version 0.2.1 is a portable preview for Windows x64.** The two Ts pulse in turn. In **Overview**, a single wave moves across TOKTOCK. Both settle back into their original shape. The optional seven-day Codex meter still uses your existing Codex CLI. No Codex executable or credentials come with the ZIP.
@@ -8,9 +22,9 @@ If you use 0.2.0 or an earlier version, follow the [offline upgrade steps](docs/
 
 ## Start on Windows
 
-You can run TokTock without administrator rights or a separate runtime.
+You can run TokTock without administrator rights or a separate runtime. When a release is available, download the portable ZIP and its checksum from [GitHub Releases](https://github.com/HirotakaOKA/TokTock/releases).
 
-1. In PowerShell, run `Get-FileHash .\TokTock-0.2.1-Windows-x64.zip -Algorithm SHA256` in the download folder.
+1. In PowerShell, run `Get-FileHash .\TokTock-Windows-x64.zip -Algorithm SHA256` in the download folder.
 2. Compare the hash with the first value in the accompanying `.sha256` file from your trusted source. **If the values differ, leave the ZIP closed.**
 3. Extract the ZIP into a local folder that only you can write to. Avoid `Program Files` and shared folders.
 4. Open PowerShell in the extracted `TokTock-Windows-x64` folder and run the command below.
@@ -53,7 +67,7 @@ For a light terminal, select the light theme in **Settings**. If the borders loo
 - When a Codex response omits the model, TokTock checks the turn settings. Press `3` to see how often it did so. Usage with an unknown model still counts.
 - TokTock stores usage, times, and model names in an unencrypted SQLite database. Settings can include paths you entered. It keeps conversation text and tool output out of the database. Keep the application folder private.
 - Normal collection works offline. The optional [read-only MCP server](docs/MCP_CONTRACT.md) shares results with registered clients. A client can forward them to an external model.
-- [Automatic update downloads](docs/UPDATES.md) are off by default. They require GitHub CLI access to private releases in `HirotakaOKA/TokTock`. TokTock stages a verified ZIP for you to install manually.
+- [Automatic update downloads](docs/UPDATES.md) are off by default. They use GitHub CLI to read releases in `HirotakaOKA/TokTock`. TokTock stages a verified ZIP for you to install manually.
 
 ## Test results for 0.2.1
 
@@ -69,6 +83,10 @@ We used 100 synthetic sessions and 1,000 responses in Codex Cloud. The dashboard
 Under Wine the first switch to **Overview** took 273 ms. It was the only switch above 100 ms. Both resting logos matched the previous version. With regular scans delayed and the pulses over, neither view sent any terminal output in a 25-second Linux sample. See the [test record](docs/ACCEPTANCE.md) and [performance notes](docs/PERFORMANCE.md).
 
 The 0.2.0 tests verified the official Codex CLI handshake while signed out. We have not verified the numbers against a signed-in account, your logs, native Windows or Windows Terminal.
+
+## Release builds
+
+Each stable release supplies `TokTock-Windows-x64.zip` with `toktock.exe` and a matching `TokTock-Windows-x64.zip.sha256`. The assets come from the successful Windows build for the version tag on protected `main`. See the [release procedure](docs/UPDATES.md#publish-a-windows-release).
 
 ## More guides
 

@@ -907,10 +907,12 @@ impl Desktop {
                     TranslateMessage(&msg);
                     DispatchMessageW(&msg);
                 }
-                while let Some(input) = INBOX.with_borrow_mut(|q| q.pop_front()) {
-                    if !self.input(input)? {
-                        return Ok(());
-                    }
+            }
+            // PeekMessage can dispatch sent messages without returning a posted
+            // message, for example during an external resize.
+            while let Some(input) = INBOX.with_borrow_mut(|q| q.pop_front()) {
+                if !self.input(input)? {
+                    return Ok(());
                 }
             }
             let now = Instant::now();

@@ -287,6 +287,9 @@ fn restore(hwnd: HWND, p: Profile) {
             ..target
         },
     );
+    // A synchronous DPI notification during these moves describes the old
+    // rectangle. The explicit profile size already accounts for the new DPI.
+    INBOX.with_borrow_mut(|queue| queue.retain(|message| !matches!(message, Message::Dpi(_))));
 }
 
 fn key(code: u16, character: bool, mods: KeyModifiers, pending: &mut Option<u16>) -> Option<Event> {

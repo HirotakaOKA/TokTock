@@ -1,13 +1,6 @@
 # TokTock
 
 <!-- github-preview:start -->
-```text
-████ ▄██▄ █ ▄▀ ████ ▄██▄ ▄███ █ ▄▀
- ██  █  █ ██    ██  █  █ █    ██
- ██  █  █ █▀▄   ██  █  █ █    █▀▄
- ██  ▀██▀ █  █  ██  ▀██▀ ▀███ █  █
-```
-
 ![TokTock Overview with daily, weekly and monthly token totals, Codex limits, a daily trend and model shares](docs/images/toktock-overview.png)
 
 *TokTock 0.2.1 Overview in a Linux terminal with synthetic local logs and a mock Codex App Server.*
@@ -33,6 +26,8 @@ You can run TokTock without administrator rights or a separate runtime. When a r
 ```
 
 On first launch, TokTock creates `config` and `data` beside the executable. It scans existing logs under `.codex\sessions` and `.claude\projects` in your user profile. The first scan can take time. Later scans process changes. While open, the dashboard watches for file changes and checks every 15 seconds by default.
+
+Use `.\toktock.exe desktop` for the standalone Windows window. The desktop shares the existing dashboard and settings and adds compact and overlay modes. See [desktop controls](docs/documentation.md#open-a-standalone-window-on-windows).
 
 ## Read the dashboard
 

@@ -39,6 +39,9 @@ enum Action {
         #[arg(long, help = "Print a single dashboard snapshot as plain text")]
         once: bool,
     },
+    #[cfg(windows)]
+    #[command(about = "Open a standalone desktop window")]
+    Desktop,
     #[command(about = "Edit settings in this terminal")]
     Config,
     #[command(about = "Start a read-only MCP server over stdio for usage queries")]
@@ -96,6 +99,8 @@ fn run() -> Result<()> {
     let home = Home::detect(cli.home)?;
     match cli.command.unwrap_or(Action::Tui { once: false }) {
         Action::Tui { once } => tui::run(home, false, once)?,
+        #[cfg(windows)]
+        Action::Desktop => tui::desktop(home)?,
         Action::Config => tui::run(home, true, false)?,
         Action::Mcp => toktock::mcp::serve(home)?,
         Action::Update { action } => println!("{}", update::run(&home, action)?),

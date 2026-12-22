@@ -50,6 +50,17 @@ jobs:
         run: |
           . ./packaging/windows/use-current-test-owner.ps1
           python packaging/windows/smoke.py --console
+      - name: Exercise the standalone desktop from the portable ZIP
+        run: |
+          . ./packaging/windows/use-current-test-owner.ps1
+          python packaging/windows/desktop_check.py
+      - name: Save the standalone screenshot when a hosted desktop renders it
+        if: ${{ hashFiles('dist/TokTock-desktop-synthetic.png') != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: TokTock-desktop-synthetic-${{ github.sha }}
+          path: dist/TokTock-desktop-synthetic.png
+          if-no-files-found: error
       - name: Exercise quota refresh, account isolation and read-only MCP against an offline fixture
         run: |
           . ./packaging/windows/use-current-test-owner.ps1

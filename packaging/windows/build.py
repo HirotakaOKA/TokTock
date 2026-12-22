@@ -66,6 +66,7 @@ def verify_imports(names):
         "bcryptprimitives.dll",
         "crypt32.dll",
         "dbghelp.dll",
+        "gdi32.dll",
         "kernel32.dll",
         "kernelbase.dll",
         "msvcrt.dll",

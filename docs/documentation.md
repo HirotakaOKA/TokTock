@@ -292,3 +292,16 @@ Earlier development builds used Rust 1.100.1. Run `cargo test --locked` in the s
 | MCP arguments and results | `src/mcp.rs` |
 | Windows checks and updates | `src/windows.rs`, `src/update/` |
 | Synthetic examples, tests, and packaging | `tests/`, `scripts/`, `packaging/windows/` |
+
+## Open a standalone window on Windows
+
+From the extracted folder, run `.\toktock.exe desktop`. You can also create a Windows shortcut whose target is `"C:\path\to\toktock.exe" desktop`. The desktop command detaches from its launch console. Use `.\toktock.exe tui` for the terminal version, and `.\toktock.exe mcp` for the existing stdio server. All three use the same portable settings and data.
+
+- **F6** or the title bar **Menu** opens window options. Drag the title bar to move and drag an edge to resize. Lock position and size to keep the window in place.
+- **F7** selects Standard. It uses the existing dashboard, views, keyboard controls, and logo motion. **F8** selects Compact. Its options control which quota countdown, pace, prediction, and alert lines appear beside the separate weekly and five-hour readings. Enable Codex limits in Standard Settings to see readings.
+- **F9** selects Overlay. It stays above standard windows. Toggle click-through or non-activating clicks independently. Click-through ignores all pointer input. Non-activating clicks keep the current application's keyboard focus.
+- **Ctrl+Alt+F9** hides or shows the window. **Ctrl+Alt+F10** restores input in Overlay or puts it back into click-through mode. If either shortcut is unavailable, the options that could make the window unreachable stay disabled. TokTock registers those two shortcuts with Windows and does not monitor other applications' keystrokes.
+- Adjust the font and cycle whole-window, background and text/graph opacity from Menu. **Clear background** keeps the title bar and characters visible. You can make glyphs translucent separately.
+- The desktop window saves geometry and options for each mode in `config/desktop.toml` and restores the last mode. It moves an off-screen window into a connected monitor's work area. Leave this file in place to keep your choices. The terminal does not depend on this file.
+
+One desktop window can use a portable folder at a time. Token collection, quota readings, updates, and MCP continue to follow the existing offline and opt-in rules.

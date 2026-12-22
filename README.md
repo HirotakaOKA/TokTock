@@ -2,11 +2,10 @@
 
 <!-- github-preview:start -->
 ```text
-TTTTT  OOO   K   K  TTTTT  OOO    CCC  K   K
-  T   O   O  K  K     T   O   O  C    K  K
-  T   O   O  KKK      T   O   O  C    KKK
-  T   O   O  K  K     T   O   O  C    K  K
-  T    OOO   K   K    T    OOO    CCC  K   K
+████ ▄██▄ █ ▄▀ ████ ▄██▄ ▄███ █ ▄▀
+ ██  █  █ ██    ██  █  █ █    ██
+ ██  █  █ █▀▄   ██  █  █ █    █▀▄
+ ██  ▀██▀ █  █  ██  ▀██▀ ▀███ █  █
 ```
 
 ![TokTock Overview with daily, weekly and monthly token totals, Codex limits, a daily trend and model shares](docs/images/toktock-overview.png)
@@ -16,9 +15,9 @@ TTTTT  OOO   K   K  TTTTT  OOO    CCC  K   K
 
 TokTock shows how many tokens Codex CLI and Claude Code used on this PC. The compact dashboard shows **Today**, **Week**, and **Month** together, with this week's model shares below. Press `Enter` to see the trend and cache breakdown.
 
-**Version 0.2.1 is a portable preview for Windows x64.** The two Ts pulse in turn. In **Overview**, a single wave moves across TOKTOCK. Both settle back into their original shape. The optional seven-day Codex meter still uses your existing Codex CLI. No Codex executable or credentials come with the ZIP.
+**Version 0.3.0 is portable on Windows x64.** Press `5` for Codex demand forecasts and `6` for local token activity. Codex limits use your existing Codex CLI. No Codex executable or credentials come with the ZIP.
 
-If you use 0.2.0 or an earlier version, follow the [offline upgrade steps](docs/UPDATES.md#upgrade-from-an-offline-zip) to keep your settings and database.
+If you use an earlier version, follow the [offline upgrade steps](docs/UPDATES.md#upgrade-from-an-offline-zip) to keep your settings and database.
 
 ## Start on Windows
 

@@ -877,25 +877,17 @@ impl Desktop {
             " TokTock  |  {}{}",
             mode.name(),
             if mode == Mode::Overlay && profile.passive && self.hotkeys {
-                "  |  F10 restores input"
+                "  |  Ctrl+Alt+F10 restores input"
             } else if !self.hotkeys {
                 "  |  Hotkeys unavailable"
             } else {
                 ""
             }
         );
-        let width = (size.0 / cw).max(1) as usize;
-        let label = " [Menu]   [X]";
-        let title = format!(
-            "{:<width$}{}",
-            &caption[..caption.len().min(width.saturating_sub(label.len()))],
-            label,
-            width = width.saturating_sub(label.len())
-        );
         surface.draw(
             hwnd,
             self.terminal.backend().buffer(),
-            &title,
+            &caption,
             profile,
             self.rt.app.cfg.ui.theme == "light",
         )

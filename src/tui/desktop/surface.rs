@@ -1,4 +1,4 @@
-use super::{preferences::Profile, wide};
+use super::{CLOSE_CELLS, MENU_CELLS, preferences::Profile, wide};
 use anyhow::{Result, ensure};
 use ratatui::{
     buffer::Buffer,
@@ -112,7 +112,7 @@ fn font(points: i32, dpi: u32, bold: bool) -> HFONT {
             OUT_DEFAULT_PRECIS.into(),
             CLIP_DEFAULT_PRECIS.into(),
             ANTIALIASED_QUALITY.into(),
-            0,
+            u32::from(FIXED_PITCH | FF_MODERN),
             family.as_ptr(),
         )
     }
@@ -325,15 +325,12 @@ impl Surface {
         self.out.pixels()[..(title_height.min(height) * width) as usize].fill(pixel(bar, 255));
         self.mask.pixels().fill(0);
         let mut text = Vec::new();
-        self.glyph(
-            0,
-            0,
-            width,
-            title_height.min(height),
-            header,
-            true,
-            &mut text,
-        );
+        let close = (width - cw * CLOSE_CELLS).max(0);
+        let menu = (close - cw * MENU_CELLS).max(0);
+        let bottom = title_height.min(height);
+        self.glyph(0, 0, menu, bottom, header, true, &mut text);
+        self.glyph(menu, 0, close, bottom, " [Menu]", true, &mut text);
+        self.glyph(close, 0, width, bottom, " [X]", true, &mut text);
         for y in 0..body.area.height {
             let mut x = 0;
             while x < body.area.width {

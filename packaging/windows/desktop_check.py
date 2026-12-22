@@ -145,8 +145,10 @@ def verify(app):
         observe(lambda: app.db.is_file(), "desktop did not start the shared collector")
         before = window_rect(window)
         new_size = (max(650,before[2]-80),max(450,before[3]-50))
-        require(resize(window,None,before[0],before[1],*new_size,0x0014), "resize failed")
-        observe(lambda: window_rect(window)[2:] == new_size,"client resizing failed")
+        standard = (before[0] + 10, before[1] + 10, *new_size)
+        require(resize(window, None, *standard, 0x0014), "move and resize failed")
+        observe(lambda: window_rect(window) == standard, "client geometry did not change")
+
         def finished():
             try:
                 collection = app.json("doctor", "--json")["collection"]
@@ -155,6 +157,8 @@ def verify(app):
                 return None
         report = observe(finished, "desktop synthetic scan did not complete")
         require(report["total_tokens"] == 2727, "desktop and CLI disagree on the synthetic usage")
+        change(window, 0x102, ord("1"))  # WM_CHAR opens Overview through the shared key handler.
+        change(window, 0x102, ord(" "))  # Pin the page before capturing or measuring it.
         out = ROOT / "dist" / "TokTock-desktop-synthetic.png"
         capture = screen_png(window,out)
         print(f"Desktop screenshot captured: {capture}")
@@ -174,6 +178,10 @@ def verify(app):
         observe(lambda: style(window,-20) & 8, "Overlay is not topmost")
         change(window,0x312,2)    # WM_HOTKEY from the registered interaction shortcut
         observe(lambda: style(window,-20) & 0x8000020 == 0x8000020, "Overlay did not enter non-activating click-through")
+        left, top, _, _ = window_rect(window)
+        center = ((top + 15) & 65535) << 16 | ((left + 45) & 65535)
+        require(send(window, 0x84, 0, center) == -1, "click-through hit test was not transparent")
+        require(send(window, 0x21, 0, 0) == 3, "passive overlay can activate on click")
         change(window,0x312,1)
         observe(lambda: not visible(window), "global mode did not hide the overlay")
         change(window,0x312,2)
@@ -191,11 +199,13 @@ def verify(app):
         require(window_rect(window)[0] > -200000, "off-screen restore failed")
         require(style(window,-20) & 8, "overlay mode was not restored")
         change(window, 0x100, 0x76)  # F7
-        observe(lambda: window_rect(window)[2:] == new_size, "Standard geometry was not restored")
+        observe(lambda: window_rect(window) == standard, "Standard geometry was not restored")
     with ExitStack() as stack:
         terminal = Interactive(console_helper(app),stack)
         terminal.expect("Enter Details")
         term_startup = (time.perf_counter()-terminal.started)*1000
+        terminal.send(" ")
+        terminal.expect("[1Overview]")
         handle = open_process(0x100000|0x0400|0x0010, False,
                               int((app.cwd/"tui.pid").read_text(encoding="ascii")))
         require(handle,"could not measure terminal process")

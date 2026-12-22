@@ -3,6 +3,8 @@ name: Windows portable
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -10,7 +12,9 @@ permissions:
 
 jobs:
   portable:
-    if: github.repository == 'HirotakaOKA/TokTock' && github.event.repository.private && github.ref == 'refs/heads/main'
+    if: >-
+      github.repository == 'HirotakaOKA/TokTock' &&
+      (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')
     runs-on: windows-2025
     timeout-minutes: 50
     env:
@@ -31,7 +35,9 @@ jobs:
       - name: Check platform-specific code
         run: cargo clippy --locked --all-targets --target x86_64-pc-windows-msvc -- -D warnings
       - name: Test collection, restart, UI, MCP and update rules
-        run: cargo test --locked --target x86_64-pc-windows-msvc
+        run: |
+          . ./packaging/windows/use-current-test-owner.ps1
+          cargo test --locked --target x86_64-pc-windows-msvc
       - name: Check release gates with local fixtures
         run: python packaging/windows/test_publish.py
       - name: Build Windows x64 with a static CRT and bundled SQLite
@@ -39,23 +45,38 @@ jobs:
       - name: Verify release checks against the actual package without contacting GitHub
         run: python packaging/windows/test_publish.py --package
       - name: Test the extracted ZIP from a different working directory
-        run: python packaging/windows/smoke.py --console
+        run: |
+          . ./packaging/windows/use-current-test-owner.ps1
+          python packaging/windows/smoke.py --console
       - name: Exercise quota refresh, account isolation and read-only MCP against an offline fixture
         run: |
+          . ./packaging/windows/use-current-test-owner.ps1
           cargo build --locked --offline --target x86_64-pc-windows-msvc --example quota_fixture
           python scripts/quota_check.py dist/TokTock-Windows-x64.zip target/x86_64-pc-windows-msvc/debug/examples/quota_fixture.exe --windows-ui
       - name: Send movement and focus records to the isolated test console
-        run: python packaging/windows/console_events.py
+        run: |
+          . ./packaging/windows/use-current-test-owner.ps1
+          python packaging/windows/console_events.py
       - name: Compare repeated and corrected records with the source totals
-        run: python scripts/replay_check.py target/x86_64-pc-windows-msvc/release/toktock.exe --seeds 4
+        run: |
+          . ./packaging/windows/use-current-test-owner.ps1
+          python scripts/replay_check.py target/x86_64-pc-windows-msvc/release/toktock.exe --seeds 4
       - name: Query the installed server during incremental collection
-        run: python packaging/windows/parallel_mcp.py
+        run: |
+          . ./packaging/windows/use-current-test-owner.ps1
+          python packaging/windows/parallel_mcp.py
       - name: Measure the installed TUI on 100 synthetic sessions
-        run: python packaging/windows/performance.py --repeats 5 --seconds 60 --interval 2
+        run: |
+          . ./packaging/windows/use-current-test-owner.ps1
+          python packaging/windows/performance.py --repeats 5 --seconds 60 --interval 2
       - name: Open settings during the first import and resume all 1,000 files after exit
-        run: python packaging/windows/performance.py --busy --repeats 1
+        run: |
+          . ./packaging/windows/use-current-test-owner.ps1
+          python packaging/windows/performance.py --busy --repeats 1
       - name: Test opt-in staging, a second executable, damaged downloads and rollback offline
-        run: python packaging/windows/update_check.py --console
+        run: |
+          . ./packaging/windows/use-current-test-owner.ps1
+          python packaging/windows/update_check.py --console
       - name: Store only the tested package and checksum
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

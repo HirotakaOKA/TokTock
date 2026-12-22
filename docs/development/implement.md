@@ -49,10 +49,7 @@ For this update, the user stopped poteto-mode after the initial work. The remain
 
 Wine での検証と Windows 上での合格判定を区別する。Windows Terminal での対話、実機、実ログの検証状況は別に報告する。
 
-1. 既存の指定リポジトリが空で非公開、かつ書き込み権限を確認できた場合に限り、新規の main を通常の push で作る。以降の修正でも既存ブランチやタグを強制更新しない。
-2. `.github/workflows/windows.yml` は指定リポジトリの非公開 main 用。処理の最後に、試験済み ZIP とチェックサムだけを Actions の成果物として保管する。
-3. Windows のワークフローでビルドと展開試験に合格したら、該当の main をチェックアウトし、変更のない状態で `python packaging/windows/publish.py RUN_ID` を実行する。RUN_ID には同じコミットで成功した Windows の実行番号を指定する。これは GitHub 上でリリースを作成するコマンド。試験には `python packaging/windows/test_publish.py` を使う。
-4. 下書きから配布物をダウンロードして Windows の成果物と照合する。非公開の main、試験の成功、実行 ID と再実行の回数、タグの有無を再確認してから確定する。確定後もタグ先と配布ファイルの内容を検査する。途中で失敗したら先に GitHub 上の状態を確認し、既存の配布物を上書きしない。
+[Windows のリリース手順](../UPDATES.md#publish-a-windows-release) に従う。PR と main の Windows CI は試験済み ZIP とチェックサムを Actions の成果物として保管する。リリースには保護された main の成功したビルドと、同じコミットを指す正式版タグが必要。メンテナーが `packaging/windows/publish.py` を実行する。
 
 ## Git の履歴を復元する
 

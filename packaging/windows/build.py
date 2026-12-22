@@ -181,6 +181,14 @@ def portable_docs():
         if path == guide_path:
             continue
         body = (ROOT / path).read_bytes()
+        if path == "README.md":
+            # The GitHub screenshot is kept outside the portable payload.
+            before, marker, after = body.partition(b"<!-- github-preview:start -->")
+            if marker:
+                _, end, rest = after.partition(b"<!-- github-preview:end -->")
+                if not end:
+                    raise ValueError("Missing README preview end marker")
+                body = before.rstrip() + b"\n\n" + rest.lstrip()
         if path.startswith("docs/"):
             guide = guide.replace(b"](" + Path(path).name.encode(), b"](" + path.encode())
             entries[path] = body.replace(b"](documentation.md", b"](../documentation.md")

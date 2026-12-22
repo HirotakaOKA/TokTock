@@ -1,10 +1,11 @@
-"""Publish the exact archive from a successful run on private main. No local build is uploaded."""
+"""Publish the exact archive from a successful run on protected main. No local build is uploaded."""
 
 import argparse
 from io import BytesIO
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 from zipfile import ZipFile
@@ -54,18 +55,34 @@ def api(path, *args, method="GET", binary=False):
     return data if binary else json.loads(data)
 
 
-def private_main(commit):
+def protected_main(commit, expected_visibility=None):
     info = api("")
+    visibility = info["visibility"]
     require(
         info["full_name"] == REPO
-        and info["private"]
-        and info["visibility"] == "private"
+        and visibility in {"public", "private"}
+        and info["private"] == (visibility == "private")
+        and (expected_visibility is None or expected_visibility == visibility)
         and not info["archived"]
         and info["default_branch"] == "main"
         and info["permissions"]["push"],
-        "private writable repository required",
+        "expected a writable repository with unchanged visibility",
     )
-    require(api("/commits/main")["sha"] == commit, "HEAD differs from remote main")
+    branch = api("/branches/main")
+    require(branch["protected"], "enable protection for main before publishing")
+    require(branch["commit"]["sha"] == commit, "HEAD differs from remote main")
+    return visibility
+
+
+def check_tag(commit):
+    ref = api(f"/git/ref/tags/{TAG}")
+    require(ref.get("ref") == f"refs/tags/{TAG}", "release tag is missing")
+    obj = ref["object"]
+    # Resolve either a lightweight or a standard annotated tag.
+    if obj["type"] == "tag":
+        obj = api(f"/git/tags/{obj['sha']}")["object"]
+    require(obj["type"] == "commit" and obj["sha"] == commit, "release tag does not match main")
+    return ref["object"]
 
 
 def check_run(run, run_id, commit):
@@ -80,7 +97,7 @@ def check_run(run, run_id, commit):
         and run["run_attempt"] > 0
         and run["status"] == "completed"
         and run["conclusion"] == "success",
-        "a successful Windows build for this private main commit is required",
+        "a successful Windows build for this main commit is required",
     )
     return run["run_attempt"]
 
@@ -172,13 +189,16 @@ def check_assets(release, expected, draft):
 
 def publish(run_id):
     require(run_id > 0 and not output("git", "status", "--porcelain"), "check run ID and clean checkout")
+    require(re.fullmatch(r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", TAG),
+            "a stable vMAJOR.MINOR.PATCH version is required")
+    require(output("git", "branch", "--show-current") == "main", "check out main")
     commit = output("git", "rev-parse", "HEAD")
-    private_main(commit)
+    visibility = protected_main(commit)
+    tag_ref = check_tag(commit)
     contents, attempt = download(run_id, commit)
-    require(not api(f"/git/matching-refs/tags/{TAG}"), "existing tag or tag prefix")
     endpoint = "/releases?per_page=100"
     require(not any(r["tag_name"] == TAG for r in api(endpoint)), "release already exists")
-    private_main(commit)
+    protected_main(commit, visibility)
     with tempfile.TemporaryDirectory() as directory:
         for name, data in contents.items():
             (Path(directory) / name).write_bytes(data)
@@ -193,6 +213,7 @@ def publish(run_id):
             "--repo",
             "github.com/" + REPO,
             "--draft",
+            "--verify-tag",
             "--target",
             commit,
             "--title",
@@ -208,14 +229,14 @@ def publish(run_id):
     check_assets(drafts[0], contents, True)
     current = check_run(api(f"/actions/runs/{run_id}"), run_id, commit)
     require(current == attempt, "the Windows job was rerun during staging")
-    private_main(commit)
-    require(not api(f"/git/matching-refs/tags/{TAG}"), "tag changed while drafting")
+    protected_main(commit, visibility)
+    require(check_tag(commit) == tag_ref, "tag changed while drafting")
     api(f"/releases/{release_id}", "-F", "draft=false", "-f", "make_latest=true", method="PATCH")
     latest = api("/releases/latest")
-    require(latest["id"] == release_id and api(f"/commits/{TAG}")["sha"] == commit, "unexpected latest tag")
+    require(latest["id"] == release_id and check_tag(commit) == tag_ref, "unexpected latest tag")
     check_assets(latest, contents, False)
-    private_main(commit)
-    print(f"Verified private {REPO} {TAG} {commit} run {run_id} SHA-256 {sha(contents[ZIP])}")
+    protected_main(commit, visibility)
+    print(f"Verified {REPO} {TAG} {commit} run {run_id} SHA-256 {sha(contents[ZIP])}")
 
 
 if __name__ == "__main__":

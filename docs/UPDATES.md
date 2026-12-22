@@ -19,13 +19,13 @@ If you use `--home`, replace step 5 with a backup of the entire custom home. Pas
 
 You can follow the same steps for 0.1.0 and 0.1.1. To switch back, quit the new copy and open the old one. If both copies use the same settings, follow the [configuration rollback instructions](#restore-the-previous-version) first.
 
-## Set up GitHub CLI for private releases
+## Set up GitHub CLI for release downloads
 
-Use this option when you have read access to private releases in `HirotakaOKA/TokTock`. The updater accepts only `TokTock-Windows-x64.zip`. The offline ZIP includes the version in its name.
+Use this option when you have read access to releases in `HirotakaOKA/TokTock`. The updater accepts only `TokTock-Windows-x64.zip`. The offline ZIP includes the version in its name.
 
 1. Install [GitHub CLI](https://cli.github.com/) in a trusted local folder. Add its absolute path to `PATH`. TokTock skips relative entries and the current working directory when it looks for `gh.exe`.
 2. Check that the operating system's credential store is available. [GitHub CLI can fall back to a plain text file](https://cli.github.com/manual/gh_auth_login) if the store is unavailable.
-3. If you need to sign in, run `gh auth login --hostname github.com --web`. Use an account that can read the private repository.
+3. If you need to sign in, run `gh auth login --hostname github.com --web`. Use an account with access to the repository.
 
 GitHub CLI manages your credentials. TokTock never requests a token, saves one, or puts one on a command line. It passes only selected system and user environment settings to `gh`. It excludes `GH_TOKEN`, `GITHUB_TOKEN`, log folder overrides, and proxy variables. Downloads can fail if you rely on those variables for authentication or network access. See the [GitHub CLI environment reference](https://cli.github.com/manual/gh_help_environment).
 
@@ -98,3 +98,12 @@ For an installation made with `update apply`, run the following commands in the 
 Rollback works offline. It checks `updates/backup-<SHA-256>.bin` against `updates/previous.sha256` and restores only the previous executable. Your settings and database stay in place. If the older executable cannot open a migrated database, use your backup of the complete folder or [restore the earlier database](documentation.md#restore-a-database-after-a-migration).
 
 If installation fails, TokTock tries to put the original executable back. A power failure between file moves can leave `toktock.exe` missing. Recover the saved folder you copied before the update. If you recover an executable separately, verify it against a trusted hash from before the update. If you cannot verify it, leave it untouched and extract a trusted ZIP into a new folder.
+
+
+## Publish a Windows release
+
+1. Enable branch protection for `main`. Land the release version on `main` and check out that branch with a clean working tree. Use a maintainer's GitHub CLI login with Actions read and repository contents write access.
+2. Check that the **Windows portable** workflow passed on that exact `main` commit. The workflow builds and tests the native x64 executable and records the tested ZIP and checksum as an Actions artifact. A pull request can test the same package path.
+3. Create the canonical stable tag `vMAJOR.MINOR.PATCH` for that commit and push the tag. Its version must match `Cargo.toml`. Treat release tags as immutable.
+4. Run `python packaging/windows/publish.py RUN_ID` with the successful **main** workflow run ID. The command checks the tag target, branch protection, run and package. It verifies the files uploaded to a draft before making it a release. The workflow itself uses read-only permissions.
+5. If a check fails after creating a draft, inspect that draft and the run before retrying. Leave any failed draft unpublished. Preserve existing tags and releases.

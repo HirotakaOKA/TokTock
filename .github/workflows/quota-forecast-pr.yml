@@ -30,7 +30,12 @@ jobs:
           cargo test --locked quota::
           cargo test --locked dashboard::
       - name: Full regression suite
+        if: runner.os != 'Windows'
         run: cargo test --locked
+      - name: Full Windows regression suite
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./packaging/windows/test-current-user.ps1
       - name: CLI, MCP and TUI in a PTY
         if: runner.os == 'Linux'
         run: |

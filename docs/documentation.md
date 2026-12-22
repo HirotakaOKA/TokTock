@@ -36,6 +36,17 @@ Press `Enter` for **Overview** or `2` for a larger **Trend** chart. Select an in
 
 Press `4`, select **Codex limits** below **Shares**, press `Space`, then `s`. This allows the official CLI to connect for account verification and quota checks. It does not enable update downloads. Turn the same switch off to stop checks. Use the same TokTock home in the dashboard, CLI and MCP.
 
+Press `5` for **Demand**. Set independent **7d voluntary cap (%)** and **5h voluntary cap (%)** in Settings. A cap of 25% reserves 75% of the named window. The official maximum remains 100% for each window.
+
+- The Demand view shows the official reading and reset, elapsed time, budget to the cap, and conditional arrival times. `pp/h` means percentage points per hour. The short and medium lookbacks are up to 30 minutes and 3 hours for 5h, and 6 and 24 hours for 7d. Each needs observations at least one third of the requested span apart. The estimate uses the medium pace when supported and otherwise uses the short pace.
+- The projection starts at the last official reading. The displayed unused budget and its average pace use the last observed usage and the time left now. The pace cut and demand index include the estimated time since that reading. A reported restriction, a reached voluntary cap, and a projected crossing have separate labels. Overview shows the main alerts without interrupting input.
+- Enable **Adaptive forecast** to evaluate low, typical and high scenarios from the latest 28 days of comparable UTC weekday/hour observations and the live pace. Each future hour needs observations on at least three dates and an hour of total coverage. Any unsupported hour falls back to the basic forecast. The scenarios are conditional. A positive **Demand plan (min)** allocates each window’s voluntary budget to a continuous work block starting now. The plan reports caps separately and assesses only the portion before each confirmed reset.
+
+Press `6` for **Activity**. The heatmap shows 364 local calendar days, in Monday-to-Sunday rows. `p` and `m` apply provider and model filters. `?` marks days with no matching records. This is local log coverage. The Codex account total has its own coverage on Overview. Press `1` or `2` to return.
+
+On Overview, Left/Right opens Trend and changes its range. Trend shows the selected range, date bounds, effective interval and filter. Left/Right changes the aggregation period on Breakdown. Demand and Activity keep their own time scope.
+
+
 - **Codex 7d** shows the percentage **used** in the official seven-day window. At 0% the track is empty. At 100% it is full. A narrow terminal can show a shorter bar or just the number. The meter is independent of **Week**, log folders, model and provider filters.
 - Open **Overview** with `Enter` or hover. **Read** shows the last successful capture. **Reset** and the countdown come from the time Codex supplied. Times use the time zone in **Settings**, initially `Asia/Tokyo`. **5h** appears only when Codex supplies a five-hour window. Scroll if the lines do not fit. Press `Space` to keep the view open.
 - A single `!` or double `!!` next to a percentage marks your warning or critical threshold. Only Codex can say whether ordinary usage is allowed or a limit was reached. Neither the color nor the countdown determines that.

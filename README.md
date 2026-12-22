@@ -2,11 +2,10 @@
 
 <!-- github-preview:start -->
 ```text
-TTTTT  OOO   K   K  TTTTT  OOO    CCC  K   K
-  T   O   O  K  K     T   O   O  C    K  K
-  T   O   O  KKK      T   O   O  C    KKK
-  T   O   O  K  K     T   O   O  C    K  K
-  T    OOO   K   K    T    OOO    CCC  K   K
+████ ▄██▄ █ ▄▀ ████ ▄██▄ ▄███ █ ▄▀
+ ██  █  █ ██    ██  █  █ █    ██
+ ██  █  █ █▀▄   ██  █  █ █    █▀▄
+ ██  ▀██▀ █  █  ██  ▀██▀ ▀███ █  █
 ```
 
 ![TokTock Overview with daily, weekly and monthly token totals, Codex limits, a daily trend and model shares](docs/images/toktock-overview.png)

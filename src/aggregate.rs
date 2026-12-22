@@ -2,7 +2,7 @@ use crate::clock::{Zone, ceil_ms};
 use crate::domain::{Provider, valid_model};
 use anyhow::{Context, Result, ensure};
 use jiff::{SignedDuration as Duration, Timestamp, ToSpan, civil::Date};
-use rusqlite::{Connection, Params};
+use rusqlite::Connection;
 use serde::Serialize;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -98,7 +98,15 @@ const USAGE: &str = "FROM usage WHERE time_ms >= ?1 AND time_ms < ?2
                     AND (?4 IS NULL OR model = ?4)
                     AND (?5 IS NULL OR session_key = ?5)";
 
-fn bindings(range: Window, filter: &Filter) -> Result<impl Params + '_> {
+type UsageBindings<'a> = (
+    i64,
+    i64,
+    Option<&'static str>,
+    Option<&'a str>,
+    Option<&'a str>,
+);
+
+fn bindings(range: Window, filter: &Filter) -> Result<UsageBindings<'_>> {
     Window::new(range.start, range.end)?;
     if let Some(model) = &filter.model {
         ensure!(valid_model(model), "invalid model");
@@ -224,6 +232,17 @@ pub fn timeseries(
     filter: &Filter,
     granularity: Granularity,
 ) -> Result<Vec<Bucket>> {
+    timeseries_project(db, range, tz, filter, granularity, None)
+}
+
+pub(crate) fn timeseries_project(
+    db: &Connection,
+    range: Window,
+    tz: &Zone,
+    filter: &Filter,
+    granularity: Granularity,
+    project: Option<&str>,
+) -> Result<Vec<Bucket>> {
     let params = bindings(range, filter)?;
     let mut series = Vec::new();
     let mut start = range.start;
@@ -246,8 +265,18 @@ pub fn timeseries(
         start = end;
     }
 
-    let mut stmt = db.prepare_cached(&format!("SELECT time_ms, total {USAGE}"))?;
-    let mut rows = stmt.query(params)?;
+    let predicate = if project.is_some() {
+        " AND project_key=?6"
+    } else {
+        ""
+    };
+    let mut stmt = db.prepare_cached(&format!("SELECT time_ms, total {USAGE}{predicate}"))?;
+    let mut rows = if let Some(key) = project {
+        let (from, to, provider, model, session) = params;
+        stmt.query((from, to, provider, model, session, key))?
+    } else {
+        stmt.query(params)?
+    };
     while let Some(row) = rows.next()? {
         let time: i64 = row.get(0)?;
         let i = series.partition_point(|b| ceil_ms(b.end) <= time);

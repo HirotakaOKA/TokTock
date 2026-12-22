@@ -17,6 +17,8 @@ pub enum Page {
     Models,
     Settings,
     Diagnostics,
+    Demand,
+    Activity,
     Help,
 }
 
@@ -144,10 +146,13 @@ impl App {
         }
         self.dates = None;
         self.page = page;
+        let activity = page == Page::Activity || page == Page::Settings && self.selection.activity;
+        let changed = self.selection.activity != activity;
+        self.selection.activity = activity;
         self.scroll = 0;
         self.selected = usize::MAX;
         self.notice = None;
-        Effect::Draw
+        if changed { Effect::Query } else { Effect::Draw }
     }
     pub fn saved(&mut self, cfg: Config) -> Effect {
         if cfg.ui.extra_idle_emoji != self.cfg.ui.extra_idle_emoji {
@@ -302,6 +307,8 @@ impl App {
             Char('1') => self.visit(Page::Summary),
             Char('2') => self.visit(Page::Trend),
             Char('3') => self.visit(Page::Models),
+            Char('6') => self.visit(Page::Activity),
+            Char('5') => self.visit(Page::Demand),
             Char('4') => self.visit(Page::Settings),
             Char('d' | 'D') => self.visit(Page::Diagnostics),
             Char('?') | F(1) => self.visit(Page::Help),
@@ -310,11 +317,33 @@ impl App {
                 self.notice = None;
                 Effect::Scan(ev.code == Char('R'))
             }
+            Char('o') if self.page == Page::Activity => {
+                if let Some(d) = &self.data
+                    && d.selection == self.selection
+                {
+                    let next = self
+                        .selection
+                        .activity_project
+                        .as_ref()
+                        .and_then(|key| {
+                            d.activity_projects
+                                .iter()
+                                .position(|candidate| key == candidate)
+                        })
+                        .map_or(0, |index| index + 1);
+                    self.selection.activity_project = d.activity_projects.get(next).cloned();
+                    self.query()
+                } else {
+                    Effect::None
+                }
+            }
             Char('p') => {
+                self.selection.activity_project = None;
                 self.selection.next_provider();
                 self.query()
             }
             Char('m') => {
+                self.selection.activity_project = None;
                 if let Some(d) = &self.data {
                     self.selection.next_model(&d.models)
                 }
@@ -332,13 +361,14 @@ impl App {
                 self.query()
             }
             Char('c') => {
-                self.visit(Page::Trend);
+                let effect = self.visit(Page::Trend);
                 self.dates = Some(String::new());
-                Effect::Draw
+                effect
             }
             Char('0') => {
                 self.selection = Selection::new(&self.cfg);
                 self.selection.provider = None;
+                self.selection.activity = self.page == Page::Activity;
                 self.query()
             }
             Tab | BackTab => {
@@ -349,6 +379,11 @@ impl App {
                     (Page::Models, true) | (Page::Summary, false) => Page::Diagnostics,
                     _ => Page::Summary,
                 })
+            }
+            Left | Right | Char('[' | ']')
+                if matches!(self.page, Page::Demand | Page::Activity) =>
+            {
+                Effect::None
             }
             Left | Right | Char('[' | ']') => {
                 let delta = if matches!(ev.code, Left | Char('[')) {

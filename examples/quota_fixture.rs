@@ -159,6 +159,13 @@ fn run(root: &Path) {
                     json!({"usedPercent":used,"windowDurationMins":10080,"resetsAt":reset});
                 let mut short =
                     json!({"usedPercent":23,"windowDurationMins":300,"resetsAt":now+9045});
+                if mode == "forecast" {
+                    let fixed: Value =
+                        serde_json::from_slice(&fs::read(root.join("forecast.json")).unwrap())
+                            .unwrap();
+                    weekly = fixed["weekly"].clone();
+                    short = fixed["short"].clone();
+                }
                 if matches!(mode, "weekly" | "weekly-secondary") {
                     short = Value::Null;
                 }

@@ -21,7 +21,7 @@ fn read(
 ) -> Result<View> {
     let owner = client.owner()?;
     let mut view = if cfg.enabled {
-        store::load(home, &owner)
+        store::load(home, &owner, cfg)
             .map(|value| value.unwrap_or_default())
             .unwrap_or_else(|_| View::missing(Issue::Storage))
     } else {
@@ -71,14 +71,10 @@ fn refresh_limits(
     match client.read(owner) {
         Ok(data) => {
             client.check()?;
-            Ok(store::save(
-                home,
-                owner,
-                &data,
-                Timestamp::now().as_second(),
-                cfg.history_days,
+            Ok(
+                store::save(home, owner, &data, Timestamp::now().as_second(), cfg)
+                    .unwrap_or_else(|_| View::missing(Issue::Storage)),
             )
-            .unwrap_or_else(|_| View::missing(Issue::Storage)))
         }
         Err(
             err @ (Issue::Network

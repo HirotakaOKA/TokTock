@@ -1,6 +1,6 @@
 //! Compact and expanded views share the same used percentage and display thresholds.
 use super::*;
-use crate::quota::{Status, Window};
+use crate::quota::{Arrival, Evidence, Forecast, Status, Window};
 
 fn tone(a: &App, p: Palette, pct: Option<u8>) -> (Style, &'static str) {
     let cfg = a.cfg.quota;
@@ -99,7 +99,7 @@ pub(super) fn header(a: &mut App, p: Palette, title: &mut Text, status: &mut Tex
         }
         title.spans.extend(compact(a, p, room, now).spans);
     } else if a.cfg.quota.online()
-        && matches!(a.page, Page::Summary | Page::Diagnostics)
+        && matches!(a.page, Page::Summary | Page::Diagnostics | Page::Demand)
         && room >= 12
     {
         let label = if a.quota.fetching {
@@ -263,6 +263,266 @@ pub(super) fn details(a: &App, p: Palette, w: usize, now: i64) -> Vec<Text> {
     lines
 }
 
+fn alert(f: Forecast) -> Option<&'static str> {
+    if f.evidence == Evidence::Stale || f.evidence == Evidence::ResetDue {
+        Some("Awaiting fresh reading")
+    } else if f.used_percent == Some(100) {
+        Some("Reported usage at 100%")
+    } else if matches!(f.service_arrival, Arrival::BeforeReset(_)) {
+        Some("Projected to reach 100%")
+    } else if f.cap_reached && f.cap_percent < 100 {
+        Some("Voluntary cap reached")
+    } else if matches!(f.cap_arrival, Arrival::BeforeReset(_)) {
+        Some("Projected to reach cap")
+    } else if f.recent_acceleration {
+        Some("Recent usage accelerated")
+    } else {
+        None
+    }
+}
+
+fn forecast_arrival(a: &App, arrival: Arrival) -> String {
+    match arrival {
+        Arrival::Unknown => "unknown".into(),
+        Arrival::Reached => "reached at last reading".into(),
+        Arrival::BeforeReset(t) => stamp(a, Some(t)),
+        Arrival::NotBeforeReset => "not before reset".into(),
+    }
+}
+
+pub(super) fn demand(a: &App, p: Palette, w: usize, now: i64) -> Vec<Text> {
+    let cfg = a.cfg.quota;
+    let v = &a.quota;
+    if !cfg.enabled {
+        return vec![text("Enable Codex limits in Settings (4).", p.muted)];
+    }
+    let mut lines = details(a, p, w, now);
+    let mut add = |line: String, style| {
+        let mut row = String::new();
+        for word in line.split_whitespace() {
+            if !row.is_empty() && row.width() + 1 + word.width() > w {
+                lines.push(text(std::mem::take(&mut row), style));
+            }
+            if !row.is_empty() {
+                row.push(' ');
+            }
+            row.push_str(word);
+        }
+        lines.push(text(row, style));
+    };
+    add("Source  Codex App Server".into(), p.muted);
+    add(
+        "Forecast assumes the measured pace continues.".into(),
+        p.muted,
+    );
+    let windows = [
+        ("7d", v.forecast(cfg, now, true)),
+        ("5h", v.forecast(cfg, now, false)),
+    ];
+    let first = |get: fn(Forecast) -> Arrival| {
+        windows
+            .iter()
+            .filter_map(|(name, f)| match get(*f) {
+                Arrival::Reached if f.evidence != Evidence::ResetDue => Some((*name, now)),
+                Arrival::BeforeReset(t) => Some((*name, t)),
+                _ => None,
+            })
+            .map(|(_, t)| t)
+            .min()
+    };
+    for (label, get) in [
+        (
+            "Service threshold",
+            (|f: Forecast| f.service_arrival) as fn(Forecast) -> Arrival,
+        ),
+        ("Voluntary threshold", |f: Forecast| f.cap_arrival),
+    ] {
+        if let Some(at) = first(get) {
+            let tied = windows
+                .iter()
+                .filter(|(_, f)| match get(*f) {
+                    Arrival::Reached => at == now && f.evidence != Evidence::ResetDue,
+                    Arrival::BeforeReset(t) => t == at,
+                    _ => false,
+                })
+                .map(|(name, _)| *name)
+                .collect::<Vec<_>>()
+                .join(" and ");
+            add(format!("{label} first  {tied}"), p.warning);
+        }
+    }
+    let mut limiting_plan: Option<(&str, f64)> = None;
+    let mut plan_incomplete = false;
+    for (name, f) in windows {
+        let remaining = percent(f.remaining_percent);
+        add(
+            format!(
+                "{name}  {remaining} left  |  cap {}% of 100%",
+                f.cap_percent
+            ),
+            p.secondary,
+        );
+        if let Some(elapsed) = f.elapsed_seconds {
+            add(
+                format!("Elapsed {}h {:02}m", elapsed / 3600, elapsed / 60 % 60),
+                p.muted,
+            );
+        }
+        if let Some(reason) = alert(f) {
+            add(reason.into(), p.warning);
+        }
+        let reason = match f.evidence {
+            Evidence::Missing => "No verified reading",
+            Evidence::Stale => "Stale reading",
+            Evidence::ResetUnknown => "Reset unconfirmed",
+            Evidence::ResetDue => "Reset due",
+            Evidence::InsufficientHistory => "Insufficient comparable history",
+            Evidence::Ready => "",
+        };
+        if !reason.is_empty() {
+            add(format!("Forecast unavailable  |  {reason}"), p.muted);
+        }
+        for (label, pace) in [("Short", f.short), ("Medium", f.medium)] {
+            if let Some(pace) = pace {
+                let minutes = (pace.observed_to - pace.observed_from) / 60;
+                add(
+                    format!(
+                        "{label}  {:.2} pp/h  over {minutes}m to reading",
+                        pace.pp_per_hour
+                    ),
+                    p.base,
+                );
+            }
+        }
+        if let Some(safe) = f.safe_pp_per_hour {
+            add(
+                format!(
+                    "Budget {} pp  |  {:.2} pp/h from observed use",
+                    f.budget_pp.unwrap_or(0),
+                    safe
+                ),
+                p.base,
+            );
+        }
+        if let Some(projected) = f.projected_used_percent {
+            add(
+                format!(
+                    "At reset  {projected:.1}% used  |  {:.1}% left",
+                    100.0 - projected
+                ),
+                p.base,
+            );
+            if let Some(reduction) = f.reduction_percent {
+                add(format!("Required pace cut  {reduction:.1}%"), p.base);
+            }
+            if f.sustained_over_pace {
+                add("Both measured paces exceed budget".into(), p.warning);
+            }
+            for (label, arrival) in [("Cap", f.cap_arrival), ("100%", f.service_arrival)] {
+                let value = forecast_arrival(a, arrival);
+                add(format!("{label}  {value}"), p.base);
+            }
+        }
+        if cfg.adaptive_forecast {
+            if let Some(adaptive) = v.adaptive(cfg, now, name == "7d") {
+                add("Adaptive scenarios at reset".into(), p.secondary);
+                for (label, scenario) in [
+                    ("Low", adaptive.low),
+                    ("Typical", adaptive.typical),
+                    ("High", adaptive.high),
+                ] {
+                    add(
+                        format!("{label}  {:.1}% left", scenario.remaining_percent),
+                        p.base,
+                    );
+                    add(
+                        format!(
+                            "Cap {}  |  100% {}",
+                            forecast_arrival(a, scenario.cap_arrival),
+                            forecast_arrival(a, scenario.service_arrival)
+                        ),
+                        p.muted,
+                    );
+                }
+                if let Some(plan) = adaptive.plan {
+                    if plan.spans_reset {
+                        plan_incomplete = true;
+                        add(
+                            "Plan crosses reset. Only the confirmed window is assessed.".into(),
+                            p.warning,
+                        );
+                    }
+                    if plan.observed_cap_already_exceeded {
+                        add(
+                            "Plan cannot recover an already exceeded cap.".into(),
+                            p.warning,
+                        );
+                    }
+                    let cut = if plan.observed_cap_already_exceeded {
+                        100.0
+                    } else {
+                        plan.reduction_percent
+                    };
+                    if cut > 0.0 {
+                        limiting_plan = match limiting_plan {
+                            Some((old, value)) if value > cut => Some((old, value)),
+                            Some((_, value)) if value == cut => Some(("7d and 5h", value)),
+                            _ => Some((name, cut)),
+                        };
+                    }
+                    add(
+                        format!(
+                            "Plan {}m  |  {:.2} pp expected  |  {:.2} pp budget",
+                            plan.assessed_seconds / 60,
+                            plan.forecast_pp,
+                            plan.budget_pp
+                        ),
+                        p.base,
+                    );
+                    add(
+                        format!(
+                            "Allowed {:.2} pp/h  |  Pace cut {:.1}%",
+                            plan.average_allowed_pp_per_hour, plan.reduction_percent
+                        ),
+                        p.base,
+                    );
+                    for block in plan.blocks {
+                        add(
+                            format!(
+                                "{}  |  {:.2} pp allowed  |  {:.2} pp expected",
+                                stamp(a, Some(block.start_unix)),
+                                block.allowed_pp,
+                                block.expected_pp
+                            ),
+                            p.muted,
+                        );
+                    }
+                }
+            } else {
+                plan_incomplete = true;
+                add(
+                    "Adaptive history insufficient. Using basic forecast.".into(),
+                    p.muted,
+                );
+            }
+        }
+    }
+    if cfg.adaptive_forecast && cfg.plan_minutes > 0 {
+        if let Some((window, _)) = limiting_plan {
+            add(format!("Plan pressure  {window}"), p.warning);
+        } else if !plan_incomplete {
+            add(
+                "Plan fits both measured budgets at typical pace.".into(),
+                p.secondary,
+            );
+        }
+        if plan_incomplete {
+            add("Full plan feasibility unknown.".into(), p.warning);
+        }
+    }
+    lines
+}
+
 pub(super) fn online_details(
     a: &App,
     p: Palette,
@@ -273,6 +533,12 @@ pub(super) fn online_details(
     let start = lines.len();
     let clock_rows = if a.cfg.quota.enabled {
         lines.extend(details(a, p, w, now));
+        for (name, weekly) in [("7d", true), ("5h", false)] {
+            if let Some(reason) = alert(a.quota.forecast(a.cfg.quota, now, weekly)) {
+                lines.push(text(format!("{name}  {reason}"), p.warning));
+            }
+        }
+        lines.push(text("5 Demand forecast", p.key));
         start + 1..lines.len()
     } else {
         start..start

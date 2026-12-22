@@ -229,7 +229,8 @@ pub fn run(home: Home, config_only: bool, single: bool) -> Result<()> {
                     let changed = prior.enabled != cfg.quota.enabled
                         || prior.account_usage != cfg.quota.account_usage
                         || prior.refresh_interval_seconds != cfg.quota.refresh_interval_seconds
-                        || prior.history_days != cfg.quota.history_days;
+                        || prior.history_days != cfg.quota.history_days
+                        || prior.adaptive_forecast != cfg.quota.adaptive_forecast;
                     if matches!(a.saved(*cfg), Effect::Quit) {
                         return Ok(());
                     }
@@ -269,7 +270,13 @@ pub fn run(home: Home, config_only: bool, single: bool) -> Result<()> {
             }
         }
         repaint |= reader.receive(&mut a);
-        repaint |= a.expire(now);
+        let activity = a.selection.activity;
+        if a.expire(now) {
+            repaint = true;
+            if activity != a.selection.activity {
+                reader.request(&mut a);
+            }
+        }
         if repaint {
             terminal.draw(|frame| {
                 let mark = render::draw(frame, &mut a);
@@ -718,6 +725,8 @@ mod tests {
             Page::Trend,
             Page::Models,
             Page::Diagnostics,
+            Page::Demand,
+            Page::Activity,
             Page::Help,
         ] {
             app.page = page;

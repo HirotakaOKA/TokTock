@@ -286,7 +286,8 @@ mod tests {
             Err(RecvTimeoutError::Timeout)
         ));
         fs::rename(temp, &log).unwrap();
-        assert_eq!(scanned(&worker).total_tokens, 7);
+        let report = scanned(&worker);
+        assert_eq!(report.total_tokens, 7, "{:?}", report.stats);
 
         let second = CLAUDE.replace("sample-1", "sample-2");
         fs::OpenOptions::new()
@@ -325,7 +326,11 @@ mod tests {
             match worker.events.recv_timeout(Duration::from_millis(100)) {
                 Err(RecvTimeoutError::Timeout) => continue,
                 Ok(Event::Started) => {
-                    assert!(matches!(event(&worker), Event::Scanned(s) if s.total_tokens == 7));
+                    let result = event(&worker);
+                    assert!(
+                        matches!(&result, Event::Scanned(s) if s.total_tokens == 7),
+                        "{result:?}"
+                    );
                     stop(worker);
                     return;
                 }
@@ -395,7 +400,8 @@ mod tests {
             zstd::encode_all(CODEX.as_bytes(), 1).unwrap(),
         )
         .unwrap();
-        assert_eq!(scanned(&worker).total_tokens, 11);
+        let report = scanned(&worker);
+        assert_eq!(report.total_tokens, 11, "{:?}", report.stats);
         stop(worker);
     }
 

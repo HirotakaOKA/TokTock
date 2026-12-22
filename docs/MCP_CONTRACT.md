@@ -62,6 +62,9 @@ Each tool accepts a JSON object. Unknown fields are invalid.
 
 ### Codex quota
 
+The additive `forecast` field includes `weekly` and `short_term` projections. Each includes the voluntary cap, evidence state, observed paces and their UTC Unix-second bounds, budget and predicted arrivals. Arrival states distinguish `unknown`, `reached`, `before_reset` with `at_unix`, and `not_before_reset`. The optional `adaptive_weekly` and `adaptive_short_term` fields are null until opted in and supported by comparable history. Scenario values are conditional and have no probability. Plan limits are percentage points and apply up to the confirmed reset.
+
+
 Call `{"name":"get_codex_quota_status","arguments":{}}` through `tools/call`. This works without the dashboard or a token scan. To populate the separate quota database, [enable Codex limits](documentation.md#check-codex-limits), then run `.\toktock.exe quota --refresh` or open the dashboard. Subsequent queries use the latest stored reading for the verified user and workspace.
 
 With the feature off, the tool returns `unavailable` without starting Codex. With it on, TokTock can run the official CLI to verify the account. Codex may contact its own account service to resolve workspace routing. MCP sends no quota reads, accepts no account selector or refresh flag, and never changes the model or task. Calls can share one identity connection. It closes after 30 idle seconds. No raw provider response, account key, email, user ID, workspace ID or authentication data appears in the result.

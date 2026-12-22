@@ -1,9 +1,10 @@
 //! Quota history has a separate lifecycle from the rebuildable token index.
 use super::{
-    Issue, View, Window,
+    Issue, View, Window, adaptive,
+    forecast::{MAX_HISTORY_SECONDS, Sample},
     protocol::{Bucket, Owner, Snapshot, reason},
 };
-use crate::config::Home;
+use crate::config::{Home, Quota};
 use anyhow::{Result, ensure};
 use jiff::Timestamp;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
@@ -92,7 +93,7 @@ fn open(file: &Path, write: bool) -> Result<Connection> {
     Ok(db)
 }
 
-fn latest(db: &Connection, owner: &Owner) -> Result<Option<View>> {
+fn latest(db: &Connection, owner: &Owner, cfg: Quota) -> Result<Option<View>> {
     let Some((id, captured, allowed, reached, failed)) = db
         .query_row(
             "SELECT id,captured_at,allowed,reached,failed FROM snapshots
@@ -145,17 +146,104 @@ fn latest(db: &Connection, owner: &Owner) -> Result<Option<View>> {
     if failed {
         view.issue = Some(Issue::Network);
     }
+    load_history(db, owner, id, &mut view, cfg)?;
     Ok(Some(view))
 }
 
-pub(super) fn load(home: &Home, owner: &Owner) -> Result<Option<View>> {
+fn load_history(
+    db: &Connection,
+    owner: &Owner,
+    id: i64,
+    view: &mut View,
+    cfg: Quota,
+) -> Result<()> {
+    let Some(captured) = view.captured_at else {
+        return Ok(());
+    };
+    let mut query = db.prepare(
+        "
+        SELECT s.first_seen_at,s.captured_at,
+               count(CASE WHEN w.window_minutes=10080 THEN 1 END),
+               max(CASE WHEN w.window_minutes=10080 THEN w.used_percent END),
+               max(CASE WHEN w.window_minutes=10080 THEN w.resets_at END),
+               count(CASE WHEN w.window_minutes=300 THEN 1 END),
+               max(CASE WHEN w.window_minutes=300 THEN w.used_percent END),
+               max(CASE WHEN w.window_minutes=300 THEN w.resets_at END)
+        FROM (
+            SELECT id, first_seen_at, captured_at FROM snapshots
+            WHERE account_key=?1 AND id<=?2 AND captured_at>=?3 ORDER BY id DESC LIMIT ?4
+        ) s LEFT JOIN windows w ON w.snapshot_id=s.id AND w.limit_id='codex'
+        GROUP BY s.id ORDER BY s.id DESC
+    ",
+    )?;
+    let (history, limit) = if cfg.adaptive_forecast {
+        view.profiles = [
+            vec![adaptive::Slot::default(); 168],
+            vec![adaptive::Slot::default(); 168],
+        ];
+        (adaptive::HISTORY_SECONDS, 12000)
+    } else {
+        (MAX_HISTORY_SECONDS, 3000)
+    };
+    let mut newer: [Option<Sample>; 2] = [None; 2];
+    let max_gap = 3 * cfg.refresh_interval_seconds as i64;
+    let mut rows = query.query((&owner.key, id, captured.saturating_sub(history), limit))?;
+    while let Some(row) = rows.next()? {
+        let first = row.get::<_, i64>(0)?;
+        let last = row.get::<_, i64>(1)?;
+        Timestamp::from_second(first)?;
+        Timestamp::from_second(last)?;
+        for (index, (column, duration)) in [(2, 10080), (5, 300)].into_iter().enumerate() {
+            let window = if row.get::<_, i64>(column)? == 1 {
+                Some(Window {
+                    window_duration_mins: Some(duration),
+                    used_percent: row.get(column + 1)?,
+                    resets_at: row.get(column + 2)?,
+                })
+            } else {
+                None
+            };
+            let sample = Sample {
+                first,
+                last,
+                window,
+            };
+            if last >= captured.saturating_sub(MAX_HISTORY_SECONDS) {
+                view.history[index].push(sample);
+            }
+            if cfg.adaptive_forecast {
+                if let Some(next) = newer[index] {
+                    adaptive::record(&mut view.profiles[index], sample, next, max_gap);
+                }
+                if first != last {
+                    adaptive::record(
+                        &mut view.profiles[index],
+                        Sample {
+                            last: first,
+                            ..sample
+                        },
+                        Sample {
+                            first: last,
+                            ..sample
+                        },
+                        max_gap,
+                    );
+                }
+                newer[index] = Some(sample);
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn load(home: &Home, owner: &Owner, cfg: Quota) -> Result<Option<View>> {
     let file = local_database(home, STORE)?;
     if !file.try_exists()? {
         return Ok(None);
     }
     let mut db = open(&file, false)?;
     let tx = db.transaction()?;
-    latest(&tx, owner)
+    latest(&tx, owner, cfg)
 }
 
 pub(super) fn save(
@@ -163,22 +251,29 @@ pub(super) fn save(
     owner: &Owner,
     snapshot: &Snapshot,
     now: i64,
-    days: u16,
+    cfg: Quota,
 ) -> Result<View> {
     let file = local_database(home, STORE)?;
     let mut db = open(&file, true)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let fingerprint = blake3::hash(&serde_json::to_vec(snapshot)?);
+
     let view = snapshot.view(now);
-    let cutoff = now - i64::from(days) * 86400;
+    let cutoff = now - i64::from(cfg.history_days) * 86400;
     tx.execute("DELETE FROM snapshots WHERE captured_at < ?1", [cutoff])?;
     let previous = tx.query_row(
-        "SELECT id,captured_at,fingerprint,failed FROM snapshots WHERE account_key=?1 ORDER BY id DESC LIMIT 1",
+        "SELECT id,captured_at,fingerprint,failed,first_seen_at FROM snapshots WHERE account_key=?1 ORDER BY id DESC LIMIT 1",
         [&owner.key],
-        |r| Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,Vec<u8>>(2)?,r.get::<_,bool>(3)?)),
+        |r| Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,Vec<u8>>(2)?,r.get::<_,bool>(3)?,r.get::<_,i64>(4)?)),
     ).optional()?;
-    if let Some((id, last, digest, failed)) = previous
+    let max_gap = 3 * cfg.refresh_interval_seconds as i64;
+    if let Some((id, last, digest, failed, first)) = previous
         && digest == fingerprint.as_bytes()
+        && now >= last
+        && now.saturating_sub(last) < max_gap
+        && now.saturating_sub(first) <= max_gap
+        && (!failed || now == last)
+        && (!cfg.adaptive_forecast || now.div_euclid(3600) == last.div_euclid(3600))
     {
         if last != now || failed {
             tx.execute(
@@ -215,6 +310,7 @@ pub(super) fn save(
             }
         }
     }
+    let view = latest(&tx, owner, cfg)?.expect("saved quota snapshot");
     tx.commit()?;
     Ok(view)
 }

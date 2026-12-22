@@ -120,6 +120,17 @@ def check(exe, stub, root):
 
     # Use a fresh offline instance for legacy navigation and local log coverage.
     env = fixture(root / "tui-logs")
+    log = Path(env["CODEX_HOME"]) / "sessions/demo.jsonl"
+    rows = [json.loads(line) for line in log.read_text().splitlines()]
+    enriched = []
+    for i, record in enumerate(rows):
+        enriched.extend([
+            {"type": "turn_context", "timestamp": record["timestamp"],
+             "payload": {"turn_id": record["payload"]["turn_id"],
+                         "cwd": "/synthetic/one" if i < 6 else "/synthetic/two"}},
+            record,
+        ])
+    log.write_text("".join(json.dumps(record) + "\n" for record in enriched))
     env["NO_COLOR"] = "1"
     env["COLORTERM"] = ""
     ui = Console(exe, root / "tui-logs", env, width=96, height=34)
@@ -133,6 +144,13 @@ def check(exe, stub, root):
         ui.wait("? No records")
         ui.key("p", "Filter Codex")
         ui.key("m", "demo-large")
+        ui.wait("12 days with records")
+        first = ui.key("o", "6 days with records")
+        ui.key("o")
+        ui.observe(0.2)
+        second = ui.wait("6 days with records")
+        assert first != second and "/synthetic/" not in second
+        ui.key("o", "Project All")
         ui.key("5", "Enable Codex limits")
         ui.key("4", "Time zone")
         ui.key("\x1b", "Enable Codex limits")

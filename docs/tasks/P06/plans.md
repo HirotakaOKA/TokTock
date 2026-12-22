@@ -8,7 +8,7 @@ Base main and plan index reviewed at `f22226d769bc127a3a4c8457b38430bc47fd86ee`.
 | P06/W02 | Demand alerts, adaptive scenarios, budgets, local activity and visible Trend scope | Verified with CLI, MCP, and a Linux PTY |
 | P06/W03 | Integration and PR verification | Local checks verified. Hosted checks shown on the PR. |
 
-The baseline uses elapsed-time averages with separate lookbacks from verified snapshots within the same cycle. A bounded history query filters by the verified account and Codex bucket without creating or converting token-accounting data. The adaptive path is opt-in. It measures observed and active duration separately for UTC weekday/hour slots and requires three dates per future slot. Conditional scenarios do not imply probabilities. The planning tool allocates the remaining voluntary budget over a continuous block, with a separate pre-reset cutoff per window. Activity covers provider and model filters available to the local trend. A project selector is outside this change.
+The baseline uses elapsed-time averages with separate lookbacks from verified snapshots within the same cycle. A bounded history query filters by the verified account and Codex bucket without creating or converting token-accounting data. The adaptive path is opt-in. It measures observed and active duration separately for UTC weekday/hour slots and requires three dates per future slot. Conditional scenarios do not imply probabilities. The planning tool allocates the remaining voluntary budget over a continuous block, with a separate pre-reset cutoff per window. Activity combines provider, model and project filters. Project selection uses the existing pseudonymous keys and shows days with no matching records as missing.
 
 ## Verification
 

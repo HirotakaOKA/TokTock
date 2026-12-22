@@ -607,6 +607,13 @@ fn activity(a: &App, d: &Dashboard, p: Palette, width: usize) -> Vec<Text> {
         heading("Local token activity", p, width),
         text(format!("Filter {}", a.filter_name()), p.secondary),
         text(
+            format!(
+                "Project {}  |  o Cycle",
+                d.selection.activity_project.as_deref().unwrap_or("All")
+            ),
+            p.muted,
+        ),
+        text(
             format!("{recorded} days with records  |  Peak {max} tokens"),
             p.secondary,
         ),
@@ -980,6 +987,7 @@ fn help(p: Palette, w: usize) -> Vec<Text> {
         ("4", "Open settings"),
         ("5", "Codex demand and forecast"),
         ("6", "Activity heatmap"),
+        ("o", "Cycle project in Activity"),
         ("d", "Diagnostics and updates"),
         ("Tab", "Next view"),
         ("p", "Switch provider"),

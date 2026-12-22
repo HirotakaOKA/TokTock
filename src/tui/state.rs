@@ -317,11 +317,33 @@ impl App {
                 self.notice = None;
                 Effect::Scan(ev.code == Char('R'))
             }
+            Char('o') if self.page == Page::Activity => {
+                if let Some(d) = &self.data
+                    && d.selection == self.selection
+                {
+                    let next = self
+                        .selection
+                        .activity_project
+                        .as_ref()
+                        .and_then(|key| {
+                            d.activity_projects
+                                .iter()
+                                .position(|candidate| key == candidate)
+                        })
+                        .map_or(0, |index| index + 1);
+                    self.selection.activity_project = d.activity_projects.get(next).cloned();
+                    self.query()
+                } else {
+                    Effect::None
+                }
+            }
             Char('p') => {
+                self.selection.activity_project = None;
                 self.selection.next_provider();
                 self.query()
             }
             Char('m') => {
+                self.selection.activity_project = None;
                 if let Some(d) = &self.data {
                     self.selection.next_model(&d.models)
                 }

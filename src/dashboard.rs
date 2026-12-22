@@ -108,6 +108,7 @@ pub struct Selection {
     pub by: Group,
     pub period: Period,
     pub activity: bool,
+    pub activity_project: Option<String>,
 }
 
 impl Selection {
@@ -133,6 +134,7 @@ impl Selection {
             },
             period: Period::Week,
             activity: false,
+            activity_project: None,
         }
     }
     pub fn alternate_group(&mut self) {
@@ -179,6 +181,7 @@ pub struct Dashboard {
     pub ranking: Vec<Row>,
     pub models: Vec<String>,
     pub activity_days: Vec<Bucket>,
+    pub activity_projects: Vec<String>,
 }
 
 impl Dashboard {
@@ -192,7 +195,7 @@ impl Dashboard {
         let filter = Filter {
             provider: selection.provider,
             model: selection.model.clone(),
-            session_key: None,
+            ..Filter::default()
         };
         let summary = report::summary(db, cfg, now, &filter)?;
         let window = selection.range.window(now, tz)?;
@@ -245,15 +248,31 @@ impl Dashboard {
             )?
             .query_map([selection.provider.map(Provider::name)], |r| r.get(0))?
             .collect::<rusqlite::Result<Vec<String>>>()?;
-        let activity_days = if selection.activity {
+        let (activity_days, activity_projects) = if selection.activity {
             let today = tz.local(now).date();
             let window = Window::dates(today.checked_sub(363.days())?, today.tomorrow()?, tz)?;
-            aggregate::timeseries(db, window, tz, &filter, Granularity::Day)?
+            let projects = aggregate::breakdown(db, window, &filter, Group::Project, 100)?
+                .into_iter()
+                .filter(|row| !row.is_other && row.name != "unknown")
+                .map(|row| row.name)
+                .collect();
+            (
+                aggregate::timeseries_project(
+                    db,
+                    window,
+                    tz,
+                    &filter,
+                    Granularity::Day,
+                    selection.activity_project.as_deref(),
+                )?,
+                projects,
+            )
         } else {
-            Vec::new()
+            (Vec::new(), Vec::new())
         };
         Ok(Self {
             activity_days,
+            activity_projects,
             summary,
             selection,
             window,

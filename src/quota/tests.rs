@@ -173,9 +173,19 @@ fn transactional_history_dedup_isolation_retention_and_failed_refresh() {
     let mut second = data.clone();
     second["rateLimitsByLimitId"]["codex"]["secondary"] = Value::Null;
     let save = |who: &Owner, v: &Value, t| {
-        store::save(&home, who, &Snapshot::read(who, v).unwrap(), t, 2).unwrap()
+        store::save(
+            &home,
+            who,
+            &Snapshot::read(who, v).unwrap(),
+            t,
+            Quota {
+                history_days: 2,
+                ..Quota::default()
+            },
+        )
+        .unwrap()
     };
-    assert!(store::load(&home, &a).unwrap().is_none());
+    assert!(store::load(&home, &a, Quota::default()).unwrap().is_none());
     let file = temp.path().join("data/codex-quota.sqlite");
     assert!(!file.exists());
     let original = save(&a, &data, 100);
@@ -200,28 +210,31 @@ fn transactional_history_dedup_isolation_retention_and_failed_refresh() {
         ),
         1
     );
-    assert!(store::load(&home, &b).unwrap().is_none() && store::load(&home, &c).unwrap().is_none());
+    assert!(
+        store::load(&home, &b, Quota::default()).unwrap().is_none()
+            && store::load(&home, &c, Quota::default()).unwrap().is_none()
+    );
     save(&b, &second, 200);
     assert!(
-        store::load(&home, &b)
+        store::load(&home, &b, Quota::default())
             .unwrap()
             .unwrap()
             .short_term
             .is_none()
     );
     assert!(
-        store::load(&home, &a)
+        store::load(&home, &a, Quota::default())
             .unwrap()
             .unwrap()
             .short_term
             .is_some()
     );
     store::failure(&home, &a).unwrap();
-    let old = store::load(&home, &a).unwrap().unwrap();
+    let old = store::load(&home, &a, Quota::default()).unwrap().unwrap();
     assert_eq!(old.captured_at, Some(200));
     assert_eq!(old.status(Quota::default(), 201), Status::Stale);
     assert_eq!(
-        store::load(&home, &b)
+        store::load(&home, &b, Quota::default())
             .unwrap()
             .unwrap()
             .status(Quota::default(), 201),
@@ -229,7 +242,7 @@ fn transactional_history_dedup_isolation_retention_and_failed_refresh() {
     );
     save(&a, &second, 200);
     assert!(
-        store::load(&home, &a)
+        store::load(&home, &a, Quota::default())
             .unwrap()
             .unwrap()
             .short_term
@@ -239,7 +252,7 @@ fn transactional_history_dedup_isolation_retention_and_failed_refresh() {
     assert_eq!(count("SELECT count(*) FROM snapshots"), 3);
     assert_eq!(count("SELECT count(*) FROM pragma_foreign_key_check"), 0);
     assert_eq!(
-        store::load(&home, &a)
+        store::load(&home, &a, Quota::default())
             .unwrap()
             .unwrap()
             .status(Quota::default(), 202),
@@ -296,6 +309,7 @@ fn settings_are_opt_in_and_existing_configs_remain_readable() {
             history_days: days,
             warning_percent: warn,
             critical_percent: critical,
+            ..Quota::default()
         };
         assert!(cfg.validate().is_err());
     }
@@ -357,8 +371,20 @@ fn bad_storage_and_foreign_databases_remain_untouched() {
     .unwrap();
     drop(db);
     let before = fs::read(&file).unwrap();
-    assert!(store::load(&home, &key).is_err());
-    assert!(store::save(&home, &key, &data, 100, 7).is_err());
+    assert!(store::load(&home, &key, Quota::default()).is_err());
+    assert!(
+        store::save(
+            &home,
+            &key,
+            &data,
+            100,
+            Quota {
+                history_days: 7,
+                ..Quota::default()
+            }
+        )
+        .is_err()
+    );
     assert_eq!(fs::read(&file).unwrap(), before);
 }
 
@@ -368,11 +394,36 @@ fn rollback_preserves_prior_snapshot_even_if_history_was_being_trimmed() {
     let home = Home::at(root.path().into()).unwrap();
     let key = owner("u", "north");
     let data = Snapshot::read(&key, &sample()).unwrap();
-    let original = store::save(&home, &key, &data, 100, 1).unwrap();
+    let original = store::save(
+        &home,
+        &key,
+        &data,
+        100,
+        Quota {
+            history_days: 1,
+            ..Quota::default()
+        },
+    )
+    .unwrap();
     let db = Connection::open(root.path().join("data/codex-quota.sqlite")).unwrap();
     db.execute_batch("CREATE TRIGGER interrupted BEFORE INSERT ON windows BEGIN SELECT RAISE(ABORT, 'fixture'); END;").unwrap();
-    assert!(store::save(&home, &key, &data, 100000, 1).is_err());
-    assert_eq!(store::load(&home, &key).unwrap().unwrap(), original);
+    assert!(
+        store::save(
+            &home,
+            &key,
+            &data,
+            100000,
+            Quota {
+                history_days: 1,
+                ..Quota::default()
+            }
+        )
+        .is_err()
+    );
+    assert_eq!(
+        store::load(&home, &key, Quota::default()).unwrap().unwrap(),
+        original
+    );
 }
 
 #[test]
@@ -392,4 +443,122 @@ fn empty_map_can_still_carry_an_explicit_single_bucket_but_wrong_user_is_rejecte
     );
     data["userId"] = json!("different-user");
     assert!(Snapshot::read(&key, &data).is_err());
+}
+
+#[test]
+fn short_term_forecast_uses_official_history_and_separates_other_accounts_and_windows() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = Home::at(dir.path().to_owned()).unwrap();
+    let north = owner("user", "north");
+    let south = owner("user", "south");
+    let cfg = Quota {
+        enabled: true,
+        five_hour_cap_percent: 90,
+        weekly_cap_percent: 25,
+        ..Quota::default()
+    };
+    let now = 1_800_000_000;
+    let reset = now + 7200;
+    let put = |who: &Owner, at, used, reset| {
+        let data = json!({"accountId":if who == &north { "north" } else { "south" },"rateLimits":{"limitId":"codex",
+            "primary":{"usedPercent":25,"windowDurationMins":10080,"resetsAt":now+86400},
+            "secondary":{"usedPercent":used,"windowDurationMins":300,"resetsAt":reset}
+        }});
+        store::save(&home, who, &Snapshot::read(who, &data).unwrap(), at, cfg).unwrap()
+    };
+    for n in 0..=7 {
+        put(&north, now - (7 - n) * 600, 44 + n * 3, reset);
+        put(&south, now - (7 - n) * 600 + 1, 91, reset);
+    }
+    let view = store::load(&home, &north, cfg).unwrap().unwrap();
+    let f = view.forecast(cfg, now, false);
+    assert_eq!(f.evidence, Evidence::Ready);
+    assert_eq!(f.short.unwrap().pp_per_hour, 18.0);
+    assert_eq!(f.medium.unwrap().pp_per_hour, 18.0);
+    assert_eq!(f.projected_used_percent, Some(100.0));
+    assert_eq!(f.cap_arrival, Arrival::BeforeReset(now + 5000));
+    assert_eq!(f.service_arrival, Arrival::BeforeReset(now + 7000));
+    assert_eq!(f.safe_pp_per_hour, Some(12.5));
+    assert!((f.demand_index.unwrap() - 144.0).abs() < 0.001);
+    assert!((f.reduction_percent.unwrap() - 30.55556).abs() < 0.001);
+    let weekly = view.forecast(cfg, now, true);
+    assert!(weekly.cap_reached);
+    assert_eq!(weekly.evidence, Evidence::InsufficientHistory);
+    assert_eq!(
+        view.forecast(cfg, now + 900, false).evidence,
+        Evidence::Stale
+    );
+
+    let corrected = put(&north, now + 60, 64, reset);
+    assert_eq!(
+        corrected.forecast(cfg, now + 60, false).evidence,
+        Evidence::InsufficientHistory
+    );
+    let reset_changed = put(&north, now + 120, 3, now + 10000);
+    assert_eq!(
+        reset_changed.forecast(cfg, now + 120, false).evidence,
+        Evidence::InsufficientHistory
+    );
+    let south = store::load(&home, &south, cfg).unwrap().unwrap();
+    assert_eq!(
+        south.forecast(cfg, now + 1, false).projected_used_percent,
+        Some(91.0)
+    );
+}
+
+#[test]
+fn quota_forecast_breaks_on_missing_windows_gaps_and_clock_reversal() {
+    let cfg = Quota::default();
+    let now = 1_800_000_000;
+    let window = |n| Window {
+        used_percent: Some(n),
+        resets_at: Some(now + 3600),
+        window_duration_mins: Some(300),
+    };
+    let obs = |n: Option<u8>, seconds| forecast::Sample {
+        first: now - seconds,
+        last: now - seconds,
+        window: n.map(window),
+    };
+    let mut view = View {
+        captured_at: Some(now),
+        short_term: Some(window(42)),
+        ..View::default()
+    };
+    for barrier in [
+        obs(None, 600),
+        obs(Some(40), 1200),
+        obs(Some(40), -20),
+        obs(Some(43), 600),
+    ] {
+        view.history[1] = vec![obs(Some(42), 0), barrier, obs(Some(35), 1400)];
+        assert_eq!(
+            view.forecast(cfg, now, false).evidence,
+            Evidence::InsufficientHistory
+        );
+    }
+    view.history[1] = vec![obs(Some(42), 0), obs(Some(40), 600), obs(Some(40), 1200)];
+    assert_eq!(view.forecast(cfg, now, false).evidence, Evidence::Ready);
+
+    let exact = View {
+        captured_at: Some(now),
+        short_term: Some(Window {
+            resets_at: Some(now),
+            ..window(42)
+        }),
+        ..View::default()
+    };
+    assert_eq!(exact.forecast(cfg, now, false).evidence, Evidence::ResetDue);
+    let unknown = View {
+        captured_at: Some(now),
+        short_term: Some(Window {
+            resets_at: None,
+            ..window(42)
+        }),
+        ..View::default()
+    };
+    assert_eq!(
+        unknown.forecast(cfg, now, false).evidence,
+        Evidence::ResetUnknown
+    );
 }

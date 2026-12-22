@@ -107,6 +107,7 @@ pub struct Selection {
     pub grain: usize,
     pub by: Group,
     pub period: Period,
+    pub activity: bool,
 }
 
 impl Selection {
@@ -131,6 +132,7 @@ impl Selection {
                 _ => Group::Model,
             },
             period: Period::Week,
+            activity: false,
         }
     }
     pub fn alternate_group(&mut self) {
@@ -176,6 +178,7 @@ pub struct Dashboard {
     pub weekly: Vec<Row>,
     pub ranking: Vec<Row>,
     pub models: Vec<String>,
+    pub activity_days: Vec<Bucket>,
 }
 
 impl Dashboard {
@@ -242,7 +245,15 @@ impl Dashboard {
             )?
             .query_map([selection.provider.map(Provider::name)], |r| r.get(0))?
             .collect::<rusqlite::Result<Vec<String>>>()?;
+        let activity_days = if selection.activity {
+            let today = tz.local(now).date();
+            let window = Window::dates(today.checked_sub(363.days())?, today.tomorrow()?, tz)?;
+            aggregate::timeseries(db, window, tz, &filter, Granularity::Day)?
+        } else {
+            Vec::new()
+        };
         Ok(Self {
+            activity_days,
             summary,
             selection,
             window,

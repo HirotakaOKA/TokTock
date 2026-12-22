@@ -467,6 +467,13 @@ fn overview(
     }
     let logo_rows = lines.len();
     lines.extend(cards(a, d, p, w, h, false).0);
+    lines.push(text(
+        format!(
+            "Trend range {}  |  Left/Right opens Trend",
+            d.selection.range.label()
+        ),
+        p.muted,
+    ));
     if a.cfg.quota.online() {
         *clock_rows = Some(limits::online_details(a, p, w, now, &mut lines));
     } else {
@@ -591,15 +598,88 @@ fn period_label(d: &Dashboard) -> String {
     format!("{start} - {end}  {unit}")
 }
 
+fn activity(a: &App, d: &Dashboard, p: Palette, width: usize) -> Vec<Text> {
+    let tz = &d.summary.timezone;
+    let days = &d.activity_days;
+    let max = days.iter().map(|day| day.total).max().unwrap_or(0);
+    let recorded = days.iter().filter(|day| day.events > 0).count();
+    let mut lines = vec![
+        heading("Local token activity", p, width),
+        text(format!("Filter {}", a.filter_name()), p.secondary),
+        text(
+            format!("{recorded} days with records  |  Peak {max} tokens"),
+            p.secondary,
+        ),
+        text("? No records  0 Zero  1-4 Relative tokens", p.muted),
+    ];
+    if let Some(peak) = days
+        .iter()
+        .filter(|day| day.events > 0)
+        .max_by_key(|day| day.total)
+    {
+        lines.push(text(
+            format!("Peak day {}", tz.local(peak.start).date()),
+            p.muted,
+        ));
+    }
+    let Some(first) = days.first() else {
+        return lines;
+    };
+    let padding = tz
+        .local(first.start)
+        .date()
+        .weekday()
+        .to_monday_zero_offset() as usize;
+    let weeks = (padding + days.len()).div_ceil(7);
+    let columns = width.saturating_sub(4).max(1);
+    for start in (0..weeks).step_by(columns) {
+        let end = (start + columns).min(weeks);
+        let date = |index: usize| tz.local(days[index.min(days.len() - 1)].start).date();
+        lines.push(text(
+            format!(
+                "{} to {}",
+                date((start * 7).saturating_sub(padding)),
+                date((end * 7).saturating_sub(padding + 1))
+            ),
+            p.muted,
+        ));
+        for (offset, weekday) in ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+            .into_iter()
+            .enumerate()
+        {
+            let mut line = text(format!("{weekday} "), p.muted);
+            for week in start..end {
+                let day = (week * 7 + offset)
+                    .checked_sub(padding)
+                    .and_then(|i| days.get(i));
+                let (cell, style) = match day {
+                    None => (" ", p.muted),
+                    Some(day) if day.events == 0 => ("?", p.muted),
+                    Some(day) if day.total == 0 => ("0", p.muted),
+                    Some(day) => {
+                        let level = ((day.total as i128 * 4).saturating_sub(1)
+                            / i128::from(max.max(1))) as usize;
+                        (["1", "2", "3", "4"][level], p.series[level])
+                    }
+                };
+                line.push_span(Span::styled(cell, style));
+            }
+            lines.push(line);
+        }
+    }
+    lines
+}
+
 fn trend(a: &App, d: &Dashboard, p: Palette, w: usize, h: usize) -> Vec<Text> {
     let total = d.trend.total;
     let mut lines = vec![
         heading(
-            &format!("{}   {total} tokens", d.selection.range.label()),
+            &format!("Range {}   {total} tokens", d.selection.range.label()),
             p,
             w,
         ),
         text(period_label(d), p.muted),
+        text(format!("Filter {}", a.filter_name()), p.muted),
     ];
     let series = &d.series;
     if series.is_empty() {
@@ -647,7 +727,7 @@ fn trend(a: &App, d: &Dashboard, p: Palette, w: usize, h: usize) -> Vec<Text> {
         p.selected,
     );
     if h < 3 {
-        return vec![selected_line];
+        return lines.into_iter().take(h).collect();
     }
     lines.push(selected_line);
     if h > 7 {
@@ -898,6 +978,8 @@ fn help(p: Palette, w: usize) -> Vec<Text> {
         ("Esc", "Return to compact view / cancel edit"),
         ("1  2  3", "Overview / Trend / Breakdown"),
         ("4", "Open settings"),
+        ("5", "Codex demand and forecast"),
+        ("6", "Activity heatmap"),
         ("d", "Diagnostics and updates"),
         ("Tab", "Next view"),
         ("p", "Switch provider"),
@@ -906,7 +988,7 @@ fn help(p: Palette, w: usize) -> Vec<Text> {
         ("0", "Clear filters"),
         (
             "Left/Right",
-            "Change period or range. You can also use [ and ].",
+            "Change Trend range (opens Trend) or Breakdown period",
         ),
         (
             "Up/Down",
@@ -971,6 +1053,12 @@ fn compact_status(a: &App, p: Palette, w: usize) -> Text {
 }
 
 fn tabs(page: Page, p: Palette, w: usize) -> Text {
+    if page == Page::Activity {
+        return text("[6 Activity]  1 Overview  2 Trend", p.selected);
+    }
+    if page == Page::Demand {
+        return text("[5 Demand]  1 Overview  2 Trend", p.selected);
+    }
     let options = [
         (Page::Summary, "1", "Overview"),
         (Page::Trend, "2", "Trend"),
@@ -1180,7 +1268,8 @@ pub(super) fn draw(frame: &mut Frame, a: &mut App) -> Option<wordmark::Mark> {
         Line::default()
     };
     if !compact
-        && (!a.cfg.quota.online() || !matches!(a.page, Page::Summary | Page::Diagnostics))
+        && (!a.cfg.quota.online()
+            || !matches!(a.page, Page::Summary | Page::Diagnostics | Page::Demand))
         && w >= status.width() + 17
     {
         title.push(Span::styled(
@@ -1246,6 +1335,11 @@ pub(super) fn draw(frame: &mut Frame, a: &mut App) -> Option<wordmark::Mark> {
     let height = area.height as usize;
     let mut clock_rows = None;
     let (mut lines, logo_rows) = match (&a.data, a.page) {
+        (_, Page::Demand) => {
+            let lines = limits::demand(a, p, width, now);
+            clock_rows = Some(0..lines.len());
+            (lines, 0)
+        }
         (_, Page::Help) => (help(p, width), 0),
         (None, _) if a.failure.is_some() => (
             vec![
@@ -1262,18 +1356,29 @@ pub(super) fn draw(frame: &mut Frame, a: &mut App) -> Option<wordmark::Mark> {
             0,
         ),
         (Some(d), _) if d.selection != a.selection && !matches!(a.page, Page::Diagnostics) => (
-            vec![text(
-                if a.failure.is_some() {
-                    "Cannot load usage. Press r to retry."
-                } else {
-                    "Updating filters..."
-                },
-                p.muted,
-            )],
+            vec![
+                text(
+                    format!(
+                        "Range {}  |  {}",
+                        a.selection.range.label(),
+                        a.filter_name()
+                    ),
+                    p.secondary,
+                ),
+                text(
+                    if a.failure.is_some() {
+                        "Cannot load usage. Press r to retry."
+                    } else {
+                        "Updating selection..."
+                    },
+                    p.muted,
+                ),
+            ],
             0,
         ),
         (Some(d), Page::Compact) => cards(a, d, p, width, height, true),
         (Some(d), Page::Summary) => overview(a, d, p, width, height, now, &mut clock_rows),
+        (Some(d), Page::Activity) => (activity(a, d, p, width), 0),
         (Some(d), Page::Trend) => (trend(a, d, p, width, height), 0),
         (Some(d), Page::Models) => (breakdown(a, d, p, width), 0),
         (Some(d), Page::Diagnostics) => (diagnostics(a, d, p, width), 0),

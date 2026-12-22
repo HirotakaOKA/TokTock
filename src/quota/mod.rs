@@ -1,6 +1,8 @@
 //! Official Codex quota windows. These are independent of local token accounting.
 mod account;
+mod adaptive;
 mod client;
+mod forecast;
 mod protocol;
 mod store;
 mod worker;
@@ -11,6 +13,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub use account::AccountView;
+pub use adaptive::Adaptive;
+pub use forecast::{Arrival, Evidence, Forecast};
 pub use worker::{Monitor, Verifier, query};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,6 +108,8 @@ pub struct View {
     pub fetching: bool,
     pub account: AccountView,
     issue: Option<Issue>,
+    history: [Vec<forecast::Sample>; 2],
+    profiles: [Vec<adaptive::Slot>; 2],
 }
 
 impl View {
@@ -141,6 +147,26 @@ impl View {
         }
     }
 
+    pub fn forecast(&self, settings: Quota, now: i64, weekly: bool) -> Forecast {
+        forecast::evaluate(self, settings, now, weekly)
+    }
+
+    pub fn adaptive(&self, settings: Quota, now: i64, weekly: bool) -> Option<Adaptive> {
+        if !settings.adaptive_forecast {
+            return None;
+        }
+        let i = usize::from(!weekly);
+        let window = if weekly { self.weekly } else { self.short_term }?;
+        adaptive::project(
+            &self.profiles[i],
+            self.forecast(settings, now, weekly),
+            now,
+            self.captured_at?,
+            window.resets_at?,
+            settings.plan_minutes,
+        )
+    }
+
     pub fn json(&self, settings: Quota, now: Timestamp) -> Value {
         let utc = |v: Option<i64>| v.and_then(|s| Timestamp::from_second(s).ok());
         let window = |w: Option<Window>| {
@@ -157,6 +183,14 @@ impl View {
             "status": status, "captured_at": utc(self.captured_at),
             "as_of_utc": now, "weekly": window(self.weekly), "short_term": window(self.short_term),
             "ordinary_usage_allowed": self.ordinary_allowed, "rate_limit_reached_type": self.reached,
+            "forecast": {
+                "source": "codex_app_server",
+                "adaptive_enabled": settings.adaptive_forecast,
+                "adaptive_weekly": self.adaptive(settings, now.as_second(), true),
+                "adaptive_short_term": self.adaptive(settings, now.as_second(), false),
+                "weekly": self.forecast(settings, now.as_second(), true),
+                "short_term": self.forecast(settings, now.as_second(), false),
+            },
             "message": self.message(), "stale":status == Status::Stale,
         })
     }

@@ -34,6 +34,14 @@ pub struct Quota {
     pub history_days: u16,
     pub warning_percent: u8,
     pub critical_percent: u8,
+    #[serde(skip_serializing_if = "Quota::uncapped")]
+    pub weekly_cap_percent: u8,
+    #[serde(skip_serializing_if = "Quota::uncapped")]
+    pub five_hour_cap_percent: u8,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub adaptive_forecast: bool,
+    #[serde(skip_serializing_if = "Quota::no_plan")]
+    pub plan_minutes: u16,
 }
 
 impl Default for Quota {
@@ -45,11 +53,23 @@ impl Default for Quota {
             history_days: 30,
             warning_percent: 70,
             critical_percent: 90,
+            weekly_cap_percent: 100,
+            five_hour_cap_percent: 100,
+            adaptive_forecast: false,
+            plan_minutes: 0,
         }
     }
 }
 
 impl Quota {
+    fn no_plan(value: &u16) -> bool {
+        *value == 0
+    }
+
+    fn uncapped(value: &u8) -> bool {
+        *value == 100
+    }
+
     pub fn online(self) -> bool {
         self.enabled || self.account_usage
     }
@@ -394,6 +414,10 @@ impl Config {
             (1..=3600).contains(&ui.compact_after_seconds),
             "Choose a delay of 1 to 3600 seconds before returning to compact view."
         );
+        ensure!(
+            self.quota.weekly_cap_percent <= 100 && self.quota.five_hour_cap_percent <= 100,
+            "Use 0 to 100 for voluntary quota caps."
+        );
         ensure!((1..=50).contains(&ui.max_models), "Show 1 to 50 models.");
         ensure!(
             (30..=3600).contains(&self.quota.refresh_interval_seconds),
@@ -408,6 +432,10 @@ impl Config {
                 && self.quota.warning_percent < self.quota.critical_percent
                 && self.quota.critical_percent <= 100,
             "Use 1 to 100 for quota thresholds. Warning must be lower than critical."
+        );
+        ensure!(
+            self.quota.plan_minutes <= 1440,
+            "Use 0 to 1440 minutes for the demand plan."
         );
         ensure!(
             !ui.show_metrics.is_empty()

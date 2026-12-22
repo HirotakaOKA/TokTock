@@ -39,6 +39,9 @@ enum Input {
     QuotaHistory,
     QuotaWarning,
     QuotaCritical,
+    WeeklyCap,
+    FiveHourCap,
+    PlanMinutes,
     Folder(fn(&mut Config) -> &mut Source, usize),
     Database,
 }
@@ -177,6 +180,26 @@ fn rows(cfg: &Config) -> Vec<Row> {
             "Quota critical (%)",
             cfg.quota.critical_percent.to_string(),
             Text(QuotaCritical),
+        ),
+        Row(
+            "7d voluntary cap (%)",
+            cfg.quota.weekly_cap_percent.to_string(),
+            Text(WeeklyCap),
+        ),
+        Row(
+            "5h voluntary cap (%)",
+            cfg.quota.five_hour_cap_percent.to_string(),
+            Text(FiveHourCap),
+        ),
+        switch!(
+            "Adaptive forecast",
+            quota.adaptive_forecast,
+            "Use observed UTC weekday and hour patterns"
+        ),
+        Row(
+            "Demand plan (min)",
+            cfg.quota.plan_minutes.to_string(),
+            Text(PlanMinutes),
         ),
         Row("Model limit", ui.max_models.to_string(), Text(Limit)),
         choice!("Group by", share_by, SHARES),
@@ -350,6 +373,23 @@ impl Input {
             Self::QuotaHistory => cfg.quota.history_days = value.trim().parse().unwrap_or(0),
             Self::QuotaWarning => cfg.quota.warning_percent = value.trim().parse().unwrap_or(0),
             Self::QuotaCritical => cfg.quota.critical_percent = value.trim().parse().unwrap_or(0),
+            Self::WeeklyCap | Self::FiveHourCap => {
+                let cap = value
+                    .trim()
+                    .parse()
+                    .map_err(|_| anyhow::anyhow!("Use 0 to 100 for voluntary caps."))?;
+                if matches!(self, Self::WeeklyCap) {
+                    cfg.quota.weekly_cap_percent = cap;
+                } else {
+                    cfg.quota.five_hour_cap_percent = cap;
+                }
+            }
+            Self::PlanMinutes => {
+                cfg.quota.plan_minutes = value
+                    .trim()
+                    .parse()
+                    .map_err(|_| anyhow::anyhow!("Use 0 to 1440 minutes for the demand plan."))?;
+            }
             Self::Database => cfg.storage.path = value.into(),
             Self::Folder(access, index) => {
                 let paths = &mut access(cfg).paths;
@@ -537,6 +577,8 @@ impl Row {
             Control::Text(Input::QuotaHistory) => "Keep 1 to 3650 days",
             Control::Text(Input::QuotaWarning) => "1% to below critical",
             Control::Text(Input::QuotaCritical) => "Above warning to 100%",
+            Control::Text(Input::WeeklyCap | Input::FiveHourCap) => "0 to 100% used",
+            Control::Text(Input::PlanMinutes) => "0 disables, up to 1440",
             Control::Text(Input::Limit) => "1 to 50 models",
             Control::Text(Input::Database) if narrow => "DB relative *.sqlite3",
             Control::Text(Input::Database) => "Use a relative path such as data/usage.sqlite3",

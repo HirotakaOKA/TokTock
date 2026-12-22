@@ -73,3 +73,7 @@ refresh_interval_seconds = 300
 history_days = 30
 warning_percent = 70
 critical_percent = 90
+weekly_cap_percent = 100
+five_hour_cap_percent = 100
+adaptive_forecast = false
+plan_minutes = 0

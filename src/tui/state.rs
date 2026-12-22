@@ -46,6 +46,7 @@ pub enum Effect {
 
 pub struct App {
     pub cfg: Config,
+    pub(super) desktop_colors: bool,
     pub page: Page,
     pub selection: Selection,
     pub data: Option<Dashboard>,
@@ -81,6 +82,7 @@ impl App {
         };
         Self {
             page,
+            desktop_colors: false,
             previous: Page::Compact,
             selection: Selection::new(&cfg),
             data: None,

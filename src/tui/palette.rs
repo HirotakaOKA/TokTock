@@ -30,13 +30,21 @@ pub struct Palette {
 
 impl Palette {
     pub fn new(ui: &Ui) -> Self {
+        Self::with_native_color(ui, false)
+    }
+
+    pub fn with_native_color(ui: &Ui, native: bool) -> Self {
         let ascii = ui.border == "ascii" || std::env::var("TERM").is_ok_and(|s| s == "dumb");
         let light = ui.theme == "light";
-        let auto = match std::env::var("COLORTERM").as_deref() {
-            Ok("truecolor" | "24bit") => "truecolor",
-            _ if cfg!(windows) && std::env::var_os("WT_SESSION").is_some() => "truecolor",
-            _ if std::env::var("TERM").is_ok_and(|s| s.contains("256color")) => "256",
-            _ => "16",
+        let auto = if native {
+            "truecolor"
+        } else {
+            match std::env::var("COLORTERM").as_deref() {
+                Ok("truecolor" | "24bit") => "truecolor",
+                _ if cfg!(windows) && std::env::var_os("WT_SESSION").is_some() => "truecolor",
+                _ if std::env::var("TERM").is_ok_and(|s| s.contains("256color")) => "256",
+                _ => "16",
+            }
         };
         let depth = if ui.color == "auto" { auto } else { &ui.color };
         let bold = Modifier::BOLD;

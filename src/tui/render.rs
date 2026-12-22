@@ -1247,7 +1247,11 @@ fn put_line(frame: &mut Frame, area: &mut Rect, line: Text) {
 }
 
 pub(super) fn draw(frame: &mut Frame, a: &mut App) -> Option<wordmark::Mark> {
-    let p = Palette::new(&a.cfg.ui);
+    let p = if a.desktop_colors {
+        Palette::with_native_color(&a.cfg.ui, true)
+    } else {
+        Palette::new(&a.cfg.ui)
+    };
     let compact = a.page == Page::Compact;
     let rect = frame_size(frame.area(), compact);
     a.area = rect;

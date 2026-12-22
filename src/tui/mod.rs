@@ -1,4 +1,9 @@
+#[cfg(windows)]
+mod desktop;
 mod palette;
+
+#[cfg(windows)]
+pub use desktop::run as desktop;
 mod render;
 mod settings;
 mod state;
@@ -174,40 +179,79 @@ fn command(worker: &Worker, cmd: Command, a: &mut App) {
     }
 }
 
-pub fn run(home: Home, config_only: bool, single: bool) -> Result<()> {
-    let interactive = io::stdin().is_terminal() && io::stdout().is_terminal();
-    if !interactive && config_only {
-        bail!("Open TokTock in an interactive terminal to edit settings.")
+enum Tick {
+    Idle,
+    Draw,
+    Quit,
+}
+
+struct Runtime {
+    home: Home,
+    app: App,
+    reader: Reader,
+    worker: Worker,
+    limits: quota::Monitor,
+    automatic: crate::update::Automatic,
+    limit_tick: i64,
+    next_refresh: Instant,
+    config_only: bool,
+}
+
+impl Runtime {
+    fn new(home: Home, cfg: Config, config_only: bool) -> Result<Self> {
+        let mut a = App::new(cfg, config_only);
+        let mut reader = Reader::start(home.clone())?;
+        if home.database(&a.cfg)?.is_file() {
+            reader.request(&mut a)
+        }
+        let worker = Worker::start(home.clone(), a.cfg.clone());
+        let mut limits = quota::Monitor::new(home.clone());
+        if !config_only {
+            a.quota = limits.configure(a.cfg.quota);
+        }
+
+        Ok(Self {
+            home,
+            app: a,
+            reader,
+            worker,
+            limits,
+            config_only,
+            limit_tick: Timestamp::now().as_second(),
+            automatic: crate::update::Automatic::default(),
+            next_refresh: Instant::now() + Duration::from_secs(60),
+        })
     }
-    let cfg = home.init()?;
-    if single || !interactive {
-        return once(&home, cfg);
+
+    fn wait(&self) -> Duration {
+        let a = &self.app;
+        Duration::from_millis(
+            if a.pending_query || a.saving || a.data.is_none() && a.failure.is_none() {
+                15
+            } else {
+                200
+            },
+        )
     }
-    let mut screen = Screen::enter()?;
-    screen.listen(cfg.ui.hover_expand);
-    let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
-    let mut a = App::new(cfg, config_only);
-    let mut reader = Reader::start(home.clone())?;
-    if home.database(&a.cfg)?.is_file() {
-        reader.request(&mut a)
-    }
-    let worker = Worker::start(home.clone(), a.cfg.clone());
-    let mut limits = quota::Monitor::new(home.clone());
-    if !config_only {
-        a.quota = limits.configure(a.cfg.quota);
-    }
-    let mut limit_tick = Timestamp::now().as_second();
-    let mut automatic = crate::update::Automatic::default();
-    let mut repaint = true;
-    let mut motion = render::Motion::default();
-    let mut next_refresh = Instant::now() + Duration::from_secs(60);
-    loop {
-        let now = Instant::now();
-        if now >= next_refresh {
+
+    fn tick(&mut self, now: Instant) -> Tick {
+        let mut repaint = false;
+        let Self {
+            home,
+            app: a,
+            reader,
+            worker,
+            limits,
+            limit_tick,
+            automatic,
+            next_refresh,
+            config_only,
+        } = self;
+        if now >= *next_refresh {
             if !a.pending_query {
-                reader.request(&mut a)
+                reader.request(a)
             }
-            next_refresh = now + Duration::from_secs(60);
+            *next_refresh = now + Duration::from_secs(60);
         }
         while let Some(update) = worker.next_event() {
             match update {
@@ -216,7 +260,7 @@ pub fn run(home: Home, config_only: bool, single: bool) -> Result<()> {
                     a.set_scanning(false);
                     a.failure = None;
                     if status.last_scan_utc.is_some() {
-                        reader.request(&mut a)
+                        reader.request(a)
                     }
                 }
                 worker::Event::Failed(message) => {
@@ -232,7 +276,7 @@ pub fn run(home: Home, config_only: bool, single: bool) -> Result<()> {
                         || prior.history_days != cfg.quota.history_days
                         || prior.adaptive_forecast != cfg.quota.adaptive_forecast;
                     if matches!(a.saved(*cfg), Effect::Quit) {
-                        return Ok(());
+                        return Tick::Quit;
                     }
                     if changed {
                         a.quota = limits.configure(a.cfg.quota);
@@ -240,8 +284,7 @@ pub fn run(home: Home, config_only: bool, single: bool) -> Result<()> {
                     if !a.cfg.update.auto_download {
                         a.update = None;
                     }
-                    screen.listen(a.cfg.ui.hover_expand);
-                    reader.request(&mut a);
+                    reader.request(a);
                 }
                 worker::Event::SaveFailed(message) => {
                     a.saving = false;
@@ -250,57 +293,40 @@ pub fn run(home: Home, config_only: bool, single: bool) -> Result<()> {
             }
             repaint = true;
         }
-        if !config_only && let Some(msg) = automatic.poll(&home, a.cfg.update.auto_download) {
+        if !*config_only && let Some(msg) = automatic.poll(home, a.cfg.update.auto_download) {
             a.update = Some(msg);
             repaint = true;
         }
-        if !config_only && a.cfg.quota.online() {
+        if !*config_only && a.cfg.quota.online() {
             if let Some(view) = limits.poll() {
                 a.quota = view;
                 repaint = true;
             }
             let second = Timestamp::now().as_second();
-            if second != limit_tick {
+            if second != *limit_tick {
                 repaint |= (a.focused && a.countdown_visible)
                     || a.quota.status(a.cfg.quota, second)
-                        != a.quota.status(a.cfg.quota, limit_tick)
+                        != a.quota.status(a.cfg.quota, *limit_tick)
                     || a.quota.account.status(a.cfg.quota, second)
-                        != a.quota.account.status(a.cfg.quota, limit_tick);
-                limit_tick = second;
+                        != a.quota.account.status(a.cfg.quota, *limit_tick);
+                *limit_tick = second;
             }
         }
-        repaint |= reader.receive(&mut a);
+        repaint |= reader.receive(a);
         let activity = a.selection.activity;
         if a.expire(now) {
             repaint = true;
             if activity != a.selection.activity {
-                reader.request(&mut a);
+                reader.request(a);
             }
         }
-        if repaint {
-            terminal.draw(|frame| {
-                let mark = render::draw(frame, &mut a);
-                motion.sync(frame, &a, mark, now);
-            })?;
-            repaint = false;
-        }
-        if motion.tick(&mut terminal, now)? {
-            repaint = true;
-            continue;
-        }
-        let timeout = if a.pending_query || a.saving || a.data.is_none() && a.failure.is_none() {
-            15
-        } else {
-            200
-        };
-        let mut wait = Duration::from_millis(timeout);
-        if let Some(due) = motion.deadline() {
-            wait = wait.min(due.saturating_duration_since(Instant::now()));
-        }
-        if !event::poll(wait)? {
-            continue;
-        }
-        let effect = match event::read()? {
+
+        if repaint { Tick::Draw } else { Tick::Idle }
+    }
+
+    fn input(&mut self, input: Event, motion: &render::Motion) -> Tick {
+        let a = &mut self.app;
+        let effect = match input {
             Event::Key(key) => a.key(key),
             Event::Mouse(mouse) => a.mouse(mouse),
             Event::FocusLost => {
@@ -318,12 +344,19 @@ pub fn run(home: Home, config_only: bool, single: bool) -> Result<()> {
             }
             _ => Effect::None,
         };
+        let Self {
+            app: a,
+            reader,
+            worker,
+            limits,
+            ..
+        } = self;
         match effect {
-            Effect::None => continue,
-            Effect::Quit => return Ok(()),
+            Effect::None => return Tick::Idle,
+            Effect::Quit => return Tick::Quit,
             Effect::Draw => {}
-            Effect::Query => reader.request(&mut a),
-            Effect::Save(cfg) => command(&worker, Command::Save(cfg), &mut a),
+            Effect::Query => reader.request(a),
+            Effect::Save(cfg) => command(worker, Command::Save(cfg), a),
             Effect::RefreshLimits => {
                 if a.cfg.quota.online() {
                     a.notice = None;
@@ -335,11 +368,61 @@ pub fn run(home: Home, config_only: bool, single: bool) -> Result<()> {
             Effect::Scan(verify) => {
                 if !a.scanning {
                     a.set_scanning(true);
-                    command(&worker, Command::Scan { verify }, &mut a)
+                    command(worker, Command::Scan { verify }, a)
                 }
             }
         }
-        repaint = true;
+        Tick::Draw
+    }
+}
+
+pub fn run(home: Home, config_only: bool, single: bool) -> Result<()> {
+    let interactive = io::stdin().is_terminal() && io::stdout().is_terminal();
+    if !interactive && config_only {
+        bail!("Open TokTock in an interactive terminal to edit settings.")
+    }
+    let cfg = home.init()?;
+    if single || !interactive {
+        return once(&home, cfg);
+    }
+    let mut screen = Screen::enter()?;
+    screen.listen(cfg.ui.hover_expand);
+    let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
+    let mut runtime = Runtime::new(home, cfg, config_only)?;
+    let mut repaint = true;
+    let mut motion = render::Motion::default();
+    loop {
+        let now = Instant::now();
+        match runtime.tick(now) {
+            Tick::Draw => repaint = true,
+            Tick::Idle => {}
+            Tick::Quit => return Ok(()),
+        }
+        screen.listen(runtime.app.cfg.ui.hover_expand);
+        if repaint {
+            terminal.draw(|frame| {
+                let mark = render::draw(frame, &mut runtime.app);
+                motion.sync(frame, &runtime.app, mark, now);
+            })?;
+            repaint = false;
+        }
+        if motion.tick(&mut terminal, now)? {
+            repaint = true;
+            continue;
+        }
+        let mut wait = runtime.wait();
+        if let Some(due) = motion.deadline() {
+            wait = wait.min(due.saturating_duration_since(Instant::now()));
+        }
+        if !event::poll(wait)? {
+            continue;
+        }
+        let input = event::read()?;
+        match runtime.input(input, &motion) {
+            Tick::Draw => repaint = true,
+            Tick::Idle => {}
+            Tick::Quit => return Ok(()),
+        }
     }
 }
 

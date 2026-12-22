@@ -1,17 +1,17 @@
 # Update or restore TokTock on Windows x64
 
-TokTock 0.2.1 uses the 0.2.0 settings, token index and Codex limits database without a schema change. It also reads the 0.1.2 settings and token index. Limits still start off for new installations. An existing `animate_logo = false` keeps both logos still. You can upgrade with a local ZIP and stay offline.
+TokTock 0.3.0 uses the 0.2.1 settings, token index and Codex limits database without a schema change. It also reads the 0.1.2 settings and token index. Limits still start off for new installations. An existing `animate_logo = false` keeps both logos still. You can upgrade with a local ZIP and stay offline.
 
 TokTock checks for updates only if you opt in or run an online update command. You can use the dashboard without GitHub CLI.
 
 ## Upgrade from an offline ZIP
 
-1. Open PowerShell in the download folder. Run `Get-FileHash .\TokTock-0.2.1-Windows-x64.zip -Algorithm SHA256`.
+1. Open PowerShell in the download folder. Run `Get-FileHash .\TokTock-Windows-x64.zip -Algorithm SHA256`.
 2. Compare the hash with the first value in the trusted `.sha256` file for this ZIP. **If the values differ, leave the ZIP closed.**
 3. Quit TokTock and close any clients that use its MCP server. Stop any scans. Keep the old folder intact.
 4. Extract the ZIP into a new local folder that only you can write to. Open the new `TokTock-Windows-x64` folder.
 5. Copy the old `config` and `data` folders beside the new `toktock.exe`. If you chose a different database path, also copy that folder to the same relative location.
-6. In the new folder, run `.\toktock.exe --version`. Check for `0.2.1`, then run `.\toktock.exe`.
+6. In the new folder, run `.\toktock.exe --version`. Check for `0.3.0`, then run `.\toktock.exe`.
 7. Press `4` to check the display order and log folders. Press `Esc`, then `d` to check the latest scan. Compare the totals with your previous installation.
 8. Update shortcuts and [MCP client registrations](MCP_CONTRACT.md) that point to the old executable.
 
@@ -107,3 +107,5 @@ If installation fails, TokTock tries to put the original executable back. A powe
 3. Create the canonical stable tag `vMAJOR.MINOR.PATCH` for that commit and push the tag. Its version must match `Cargo.toml`. Treat release tags as immutable.
 4. Run `python packaging/windows/publish.py RUN_ID` with the successful **main** workflow run ID. The command checks the tag target, branch protection, run and package. It verifies the files uploaded to a draft before making it a release. The workflow itself uses read-only permissions.
 5. If a check fails after creating a draft, inspect that draft and the run before retrying. Leave any failed draft unpublished. Preserve existing tags and releases.
+
+6. For a public repository, open the public release and re-download the ZIP and checksum without GitHub credentials. Compare the published bytes with the tested artifact, check the extracted Windows x64 executable's version, and record the public release URL. A draft or Actions artifact does not complete a distribution request.

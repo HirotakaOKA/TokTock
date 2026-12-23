@@ -53,6 +53,7 @@ pub struct App {
     pub pinned: bool,
     pub scroll: usize,
     pub selected: usize,
+    pub trend_account: bool,
     pub settings: Option<Settings>,
     pub dates: Option<String>,
     pub failure: Option<String>,
@@ -89,6 +90,7 @@ impl App {
             pinned: false,
             scroll: 0,
             selected: usize::MAX,
+            trend_account: false,
             settings: config_only.then(|| Settings::new(&cfg)),
             dates: None,
             failure: None,
@@ -148,6 +150,7 @@ impl App {
         }
         self.dates = None;
         self.page = page;
+        self.trend_account = false;
         let activity = page == Page::Activity || page == Page::Settings && self.selection.activity;
         let changed = self.selection.activity != activity;
         self.selection.activity = activity;
@@ -232,10 +235,17 @@ impl App {
     }
     fn move_vertical(&mut self, delta: isize) -> Effect {
         if self.page == Page::Trend {
-            let max = self
-                .data
-                .as_ref()
-                .map_or(0, |d| d.series.len().saturating_sub(1));
+            let max = if self.trend_account {
+                self.quota
+                    .account
+                    .usage
+                    .as_ref()
+                    .map_or(0, |u| u.days().len().saturating_sub(1))
+            } else {
+                self.data
+                    .as_ref()
+                    .map_or(0, |d| d.series.len().saturating_sub(1))
+            };
             self.selected = self.selected.min(max).saturating_add_signed(delta).min(max);
         } else {
             self.scroll = self.scroll.saturating_add_signed(delta);
@@ -343,6 +353,11 @@ impl App {
                     Effect::None
                 }
             }
+            Char('a') if self.page == Page::Trend => {
+                self.trend_account = !self.trend_account;
+                self.selected = usize::MAX;
+                Effect::Draw
+            }
             Char('p') => {
                 self.selection.activity_project = None;
                 self.selection.next_provider();
@@ -381,8 +396,9 @@ impl App {
                 let next = matches!(ev.code, Tab);
                 self.visit(match (self.page, next) {
                     (Page::Summary, true) | (Page::Models, false) => Page::Trend,
-                    (Page::Trend, true) | (Page::Diagnostics, false) => Page::Models,
-                    (Page::Models, true) | (Page::Summary, false) => Page::Diagnostics,
+                    (Page::Trend, true) | (Page::Demand, false) => Page::Models,
+                    (Page::Models, true) | (Page::Diagnostics, false) => Page::Demand,
+                    (Page::Demand, true) | (Page::Summary, false) => Page::Diagnostics,
                     _ => Page::Summary,
                 })
             }
@@ -400,7 +416,9 @@ impl App {
                 if self.page == Page::Models {
                     self.selection.shift_period(delta)
                 } else {
-                    self.visit(Page::Trend);
+                    if !matches!(self.page, Page::Summary | Page::Trend) {
+                        self.visit(Page::Trend);
+                    }
                     self.selection.range.shift(delta)
                 }
                 self.query()
@@ -539,5 +557,30 @@ mod tests {
         assert_eq!(a.page, Page::Compact);
         key(&mut a, KeyCode::Enter);
         assert_eq!(a.page, Page::Summary);
+    }
+
+    #[test]
+    fn arrows_change_the_range_of_the_current_dashboard_tab() {
+        let mut a = App::new(Config::default(), false);
+        key(&mut a, KeyCode::Char('1'));
+        let start = a.selection.range.clone();
+        assert!(matches!(key(&mut a, KeyCode::Right), Effect::Query));
+        assert_eq!(a.page, Page::Summary);
+        let overview_range = a.selection.range.clone();
+        assert_ne!(overview_range, start);
+        key(&mut a, KeyCode::Char('2'));
+        assert!(matches!(key(&mut a, KeyCode::Left), Effect::Query));
+        assert_eq!(a.page, Page::Trend);
+        assert_eq!(a.selection.range, start);
+        key(&mut a, KeyCode::Char('3'));
+        let period = a.selection.period;
+        assert!(matches!(key(&mut a, KeyCode::Right), Effect::Query));
+        assert_eq!(a.page, Page::Models);
+        assert_ne!(a.selection.period, period);
+        assert_eq!(a.selection.range, start);
+        key(&mut a, KeyCode::Tab);
+        assert_eq!(a.page, Page::Demand);
+        key(&mut a, KeyCode::BackTab);
+        assert_eq!(a.page, Page::Models);
     }
 }

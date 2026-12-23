@@ -155,6 +155,10 @@ pub struct Ui {
     pub auto_compact: bool,
     #[serde(skip_serializing_if = "is_true")]
     pub animate_logo: bool,
+    #[serde(skip_serializing_if = "is_true")]
+    pub show_weekly_limit: bool,
+    #[serde(skip_serializing_if = "is_true")]
+    pub show_short_term_limit: bool,
     pub compact_after_seconds: u64,
     pub show_metrics: Vec<String>,
     pub max_models: usize,
@@ -336,6 +340,8 @@ impl Default for Ui {
             hover_expand: true,
             auto_compact: false,
             animate_logo: true,
+            show_weekly_limit: true,
+            show_short_term_limit: true,
             logo_animation: LogoAnimation::default(),
             compact_after_seconds: 8,
             show_metrics: METRICS.map(str::to_owned).to_vec(),

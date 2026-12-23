@@ -128,6 +128,16 @@ fn rows(cfg: &Config) -> Vec<Row> {
         }
     }
     items.extend([
+        switch!(
+            "Show 7d limit",
+            ui.show_weekly_limit,
+            "Display the weekly limit"
+        ),
+        switch!(
+            "Show 5h limit",
+            ui.show_short_term_limit,
+            "Display the short-term limit"
+        ),
         choice!("Start view", start_view, VIEWS),
         switch!("Expand on hover", ui.hover_expand, "Show details on hover"),
         switch!(

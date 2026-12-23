@@ -345,6 +345,11 @@ fn compact(app: &super::App, fields: u8, tight: bool) -> Vec<Line<'static>> {
     }
     let now = Timestamp::now().as_second();
     for (weekly, window) in [(true, app.quota.weekly), (false, app.quota.short_term)] {
+        if (weekly && !app.cfg.ui.show_weekly_limit)
+            || (!weekly && !app.cfg.ui.show_short_term_limit)
+        {
+            continue;
+        }
         let f = app.quota.forecast(app.cfg.quota, now, weekly);
         let label = if weekly { "7d" } else { "5h" };
         let pct = |used: Option<u8>| used.map_or_else(|| "--".into(), |n| format!("{n}%"));

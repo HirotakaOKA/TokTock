@@ -36,7 +36,13 @@ fn percent(pct: Option<u8>) -> String {
 }
 
 fn compact(a: &App, p: Palette, w: usize, now: i64) -> Text {
-    let used = a.quota.weekly.and_then(|window| window.used_percent);
+    let weekly = a.cfg.ui.show_weekly_limit;
+    let window = if weekly {
+        a.quota.weekly
+    } else {
+        a.quota.short_term
+    };
+    let used = window.and_then(|window| window.used_percent);
     let (style, mark) = tone(a, p, used);
     let state = if !a.cfg.quota.enabled {
         " OFF"
@@ -51,9 +57,15 @@ fn compact(a: &App, p: Palette, w: usize, now: i64) -> Text {
     let mut line = Line::default();
     let room = w.saturating_sub(value.len() + state.len());
     if room >= 14 {
-        line.push_span(Span::styled(" Codex 7d ", p.secondary));
+        line.push_span(Span::styled(
+            if weekly { " Codex 7d " } else { " Codex 5h " },
+            p.secondary,
+        ));
     } else if room >= 3 {
-        line.push_span(Span::styled("7d ", p.secondary));
+        line.push_span(Span::styled(
+            if weekly { "7d " } else { "5h " },
+            p.secondary,
+        ));
     }
     line.push_span(Span::styled(value, style));
     if line.width() + mark.len() + state.len() <= w {
@@ -89,6 +101,9 @@ pub(super) fn header(a: &mut App, p: Palette, title: &mut Text, status: &mut Tex
     let space = usize::from(a.area.width.saturating_sub(2));
     let mut room = space.saturating_sub(title.width() + status.width());
     if a.page == Page::Compact {
+        if !a.cfg.ui.show_weekly_limit && !a.cfg.ui.show_short_term_limit {
+            return;
+        }
         if room < 17 {
             *status = Line::default();
             room = space.saturating_sub(title.width());
@@ -97,7 +112,19 @@ pub(super) fn header(a: &mut App, p: Palette, title: &mut Text, status: &mut Tex
             *title = Line::default();
             room = space;
         }
-        title.spans.extend(compact(a, p, room, now).spans);
+        let second = a.cfg.ui.show_weekly_limit && a.cfg.ui.show_short_term_limit && room >= 24;
+        title
+            .spans
+            .extend(compact(a, p, room.saturating_sub(if second { 7 } else { 0 }), now).spans);
+        if second {
+            title.push_span(Span::styled(
+                format!(
+                    "5h {} ",
+                    percent(a.quota.short_term.and_then(|w| w.used_percent))
+                ),
+                p.secondary,
+            ));
+        }
     } else if a.cfg.quota.online()
         && matches!(a.page, Page::Summary | Page::Diagnostics | Page::Demand)
         && room >= 12
@@ -208,6 +235,10 @@ fn row(a: &App, p: Palette, w: usize, name: &str, window: Window, now: i64) -> V
 }
 
 pub(super) fn details(a: &App, p: Palette, w: usize, now: i64) -> Vec<Text> {
+    quota_details(a, p, w, now, true)
+}
+
+fn quota_details(a: &App, p: Palette, w: usize, now: i64, all: bool) -> Vec<Text> {
     let v = &a.quota;
     let status = match v.status(a.cfg.quota, now) {
         Status::Stale => "STALE",
@@ -253,8 +284,12 @@ pub(super) fn details(a: &App, p: Palette, w: usize, now: i64) -> Vec<Text> {
     } else if v.ordinary_allowed == Some(true) && w >= 64 {
         note("Ordinary usage allowed", p.muted);
     }
-    lines.extend(row(a, p, w, "7d", v.weekly.unwrap_or_default(), now));
-    if let Some(window) = v.short_term {
+    if all || a.cfg.ui.show_weekly_limit {
+        lines.extend(row(a, p, w, "7d", v.weekly.unwrap_or_default(), now));
+    }
+    if (all || a.cfg.ui.show_short_term_limit)
+        && let Some(window) = v.short_term
+    {
         lines.extend(row(a, p, w, "5h", window, now));
     }
     if let Some(message) = v.message() {
@@ -532,24 +567,27 @@ pub(super) fn online_details(
 ) -> std::ops::Range<usize> {
     let start = lines.len();
     let clock_rows = if a.cfg.quota.enabled {
-        lines.extend(details(a, p, w, now));
+        lines.extend(quota_details(a, p, w, now, false));
         for (name, weekly) in [("7d", true), ("5h", false)] {
+            if if weekly {
+                !a.cfg.ui.show_weekly_limit
+            } else {
+                !a.cfg.ui.show_short_term_limit
+            } {
+                continue;
+            }
             if let Some(reason) = alert(a.quota.forecast(a.cfg.quota, now, weekly)) {
                 lines.push(text(format!("{name}  {reason}"), p.warning));
             }
         }
-        lines.push(text("5 Demand forecast", p.key));
         start + 1..lines.len()
     } else {
         start..start
     };
-    if a.cfg.quota.account_usage {
-        account_details(a, p, w, now, lines);
-    }
     clock_rows
 }
 
-fn account_details(a: &App, p: Palette, w: usize, now: i64, lines: &mut Vec<Text>) {
+pub(super) fn account_details(a: &App, p: Palette, w: usize, now: i64, lines: &mut Vec<Text>) {
     let view = &a.quota.account;
     let cfg = a.cfg.quota;
     let state = match view.status(cfg, now) {
@@ -587,19 +625,12 @@ fn account_details(a: &App, p: Palette, w: usize, now: i64, lines: &mut Vec<Text
     );
     line(format!("Lifetime tokens {}", amount(lifetime)), p.secondary);
     if let Some(data) = &view.usage
-        && let [first, ..] = data.days()
         && let Some(last) = data.days().last()
     {
         line(
             format!("{}  {} tokens", last.start_date, amount(last.tokens)),
             p.secondary,
         );
-        if first.start_date != last.start_date {
-            line(
-                format!("Daily buckets {} to {}", first.start_date, last.start_date),
-                p.muted,
-            );
-        }
     }
     line("App Server / service-reported".into(), p.muted);
     line("CLI, Cloud, ChatGPT scope unverified".into(), p.muted);
@@ -609,6 +640,66 @@ fn account_details(a: &App, p: Palette, w: usize, now: i64, lines: &mut Vec<Text
     if let Some(issue) = view.message(cfg) {
         line(issue.into(), p.warning);
     }
+}
+
+pub(super) fn account_trend(a: &App, p: Palette, w: usize, h: usize) -> Vec<Text> {
+    let view = &a.quota.account;
+    if !a.cfg.quota.account_usage {
+        return vec![text("Enable Codex account usage in Settings.", p.muted)];
+    }
+    let mut lines = vec![
+        text("App Server daily usage  |  a Local", p.accent),
+        text("Service dates; timezone unknown", p.muted),
+        text("Independent of local tokens", p.muted),
+    ];
+    let days = view.usage.as_ref().map_or(&[][..], |u| u.days());
+    if days.is_empty() {
+        lines.push(text("No daily buckets available.", p.muted));
+        return lines;
+    }
+    if let (Some(first), Some(last)) = (days.first(), days.last()) {
+        lines.push(text(
+            format!("Daily buckets {} to {}", first.start_date, last.start_date),
+            p.muted,
+        ));
+    }
+    let k = a.selected.min(days.len() - 1);
+    let value = |i: usize| {
+        days[i]
+            .tokens
+            .map_or_else(|| "Missing".into(), |n| n.to_string())
+    };
+    let selected = format!("{}  {} tokens", days[k].start_date, value(k));
+    if selected.width() > w || h < 6 {
+        lines.clear();
+        for word in selected.split_whitespace() {
+            let width = w.max(1);
+            for chunk in word.as_bytes().chunks(width) {
+                lines.push(text(
+                    String::from_utf8_lossy(chunk).into_owned(),
+                    p.selected,
+                ));
+            }
+        }
+        lines.push(text("a Local  |  Up/Down", p.muted));
+        return lines;
+    }
+    lines.push(text(selected, p.selected));
+    lines.push(text("Up/Down  Select day", p.muted));
+    let count = h.saturating_sub(lines.len()).max(1).min(days.len());
+    let start = k.saturating_sub(count / 2).min(days.len() - count);
+    for i in start..start + count {
+        let style = if i == k { p.selected } else { p.secondary };
+        let mark = if i == k { ">" } else { " " };
+        let row = format!("{mark} {}  {} tokens", days[i].start_date, value(i));
+        if row.width() <= w {
+            lines.push(text(row, style));
+        } else {
+            lines.push(text(format!("{mark} {}", days[i].start_date), style));
+            lines.push(text(format!("  {} tokens", value(i)), style));
+        }
+    }
+    lines
 }
 
 #[cfg(test)]
@@ -675,6 +766,81 @@ mod tests {
             let screen = crate::tui::plain(terminal.backend().buffer());
             assert!(screen.contains(text) && screen.contains("68%") && screen.contains("Reset"));
             assert!(screen.contains("STALE") && screen.contains("due"));
+        }
+    }
+
+    #[test]
+    fn account_totals_and_daily_buckets_keep_source_and_missing_values() {
+        let mut a = app();
+        let now = Timestamp::now().as_second();
+        a.cfg.quota.enabled = false;
+        a.cfg.quota.account_usage = true;
+        a.quota.account.captured_at = Some(now);
+        a.quota.account.usage = Some(
+            serde_json::from_value(serde_json::json!({
+                "summary": {"lifetimeTokens": 314159},
+                "dailyUsageBuckets": [
+                    {"startDate": "2024-01-01", "tokens": null},
+                    {"startDate": "2024-01-02", "tokens": 0},
+                    {"startDate": "2024-01-03", "tokens": 2718}
+                ]
+            }))
+            .unwrap(),
+        );
+        let p = Palette::new(&a.cfg.ui);
+        let plain = |lines: Vec<Text>| {
+            lines
+                .into_iter()
+                .map(|line| line.to_string())
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let mut totals = Vec::new();
+        account_details(&a, p, 76, now, &mut totals);
+        let totals = plain(totals);
+        assert!(
+            totals.contains("Lifetime tokens 314159") && totals.contains("2718 tokens"),
+            "{totals}"
+        );
+        assert!(
+            totals.contains("App Server")
+                && totals.contains("CLI, Cloud, ChatGPT scope unverified"),
+            "{totals}"
+        );
+        assert!(
+            !totals.contains("  0 tokens") && !totals.contains("Missing"),
+            "{totals}"
+        );
+        let trend = plain(account_trend(&a, p, 76, 20));
+        assert!(trend.contains("2024-01-01  Missing tokens"), "{trend}");
+        assert!(trend.contains("2024-01-02  0 tokens"), "{trend}");
+        assert!(trend.contains("2024-01-03  2718 tokens"), "{trend}");
+    }
+
+    #[test]
+    fn overview_hides_each_window_without_hiding_demand_data() {
+        let mut a = app();
+        let now = a.quota.captured_at.unwrap();
+        let p = Palette::new(&a.cfg.ui);
+        a.quota.short_term = Some(Window {
+            used_percent: Some(37),
+            window_duration_mins: Some(300),
+            resets_at: Some(now + 3600),
+        });
+        let has = |lines: &[Text], prefix: &str| {
+            lines
+                .iter()
+                .any(|line| line.to_string().starts_with(prefix))
+        };
+        for (weekly, short) in [(true, true), (true, false), (false, true), (false, false)] {
+            a.cfg.ui.show_weekly_limit = weekly;
+            a.cfg.ui.show_short_term_limit = short;
+            let mut lines = Vec::new();
+            online_details(&a, p, 76, now, &mut lines);
+            assert_eq!(has(&lines, "7d "), weekly);
+            assert_eq!(has(&lines, "5h "), short);
+            let demand = details(&a, p, 76, now);
+            assert!(has(&demand, "7d ") && has(&demand, "5h "));
         }
     }
 

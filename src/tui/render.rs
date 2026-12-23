@@ -34,6 +34,7 @@ type Text = Line<'static>;
 mod chart;
 mod limits;
 mod motion;
+mod navigation;
 mod wordmark;
 pub(super) use motion::Motion;
 
@@ -468,10 +469,7 @@ fn overview(
     let logo_rows = lines.len();
     lines.extend(cards(a, d, p, w, h, false).0);
     lines.push(text(
-        format!(
-            "Trend range {}  |  Left/Right opens Trend",
-            d.selection.range.label()
-        ),
+        format!("Range {}  |  Left/Right", d.selection.range.label()),
         p.muted,
     ));
     if a.cfg.quota.online() {
@@ -495,6 +493,7 @@ fn overview(
     }
     let stats = breakdown(a, d, p, w);
     let room = h.saturating_sub(lines.len() + stats.len() + 1);
+    lines.extend(stats);
     let ticks = if room >= 3 {
         chart::scale(d, w, p)
     } else {
@@ -506,7 +505,10 @@ fn overview(
     lines.extend(chart::history(&d.series, w, rows, p, None));
     lines.extend(ticks);
     lines.push(Line::default());
-    lines.extend(stats);
+    if a.cfg.quota.account_usage {
+        lines.push(Line::default());
+        limits::account_details(a, p, w, now, &mut lines);
+    }
     (lines, logo_rows)
 }
 
@@ -531,7 +533,12 @@ pub(super) fn overview_rows(a: &App, columns: u16) -> usize {
 
 fn breakdown(a: &App, d: &Dashboard, p: Palette, w: usize) -> Vec<Text> {
     let t = d.mix;
-    let mut lines = vec![heading(
+    let mut lines = if a.page == Page::Models {
+        navigation::ranges(a, p, w)
+    } else {
+        Vec::new()
+    };
+    lines.push(heading(
         &format!(
             "{} by {}   {} tokens",
             a.scope(),
@@ -540,7 +547,7 @@ fn breakdown(a: &App, d: &Dashboard, p: Palette, w: usize) -> Vec<Text> {
         ),
         p,
         w,
-    )];
+    ));
     if d.ranking.is_empty() {
         lines.push(text("No matching usage.", p.muted));
     } else {
@@ -698,7 +705,8 @@ fn activity(a: &App, d: &Dashboard, p: Palette, width: usize) -> Vec<Text> {
 
 fn trend(a: &App, d: &Dashboard, p: Palette, w: usize, h: usize) -> Vec<Text> {
     let total = d.trend.total;
-    let mut lines = vec![
+    let mut lines = navigation::ranges(a, p, w);
+    lines.extend([
         heading(
             &format!("Range {}   {total} tokens", d.selection.range.label()),
             p,
@@ -706,7 +714,7 @@ fn trend(a: &App, d: &Dashboard, p: Palette, w: usize, h: usize) -> Vec<Text> {
         ),
         text(period_label(d), p.muted),
         text(format!("Filter {}", a.filter_name()), p.muted),
-    ];
+    ]);
     let series = &d.series;
     if series.is_empty() {
         return lines;
@@ -1079,52 +1087,6 @@ fn compact_status(a: &App, p: Palette, w: usize) -> Text {
     Line::from(parts)
 }
 
-fn tabs(page: Page, p: Palette, w: usize) -> Text {
-    if page == Page::Activity {
-        return text("[6 Activity]  1 Overview  2 Trend", p.selected);
-    }
-    if page == Page::Demand {
-        return text("[5 Demand]  1 Overview  2 Trend", p.selected);
-    }
-    let options = [
-        (Page::Summary, "1", "Overview"),
-        (Page::Trend, "2", "Trend"),
-        (Page::Models, "3", "Breakdown"),
-        (Page::Settings, "4", "Settings"),
-        (Page::Diagnostics, "d", "Diagnostics"),
-        (Page::Help, "?", "Help"),
-    ];
-    let mut parts = Vec::new();
-    for (item, k, label) in options {
-        let active = page == item;
-        if w < 30 && !active {
-            continue;
-        }
-        if active {
-            let title = if w < label.width() + 4 {
-                label.to_string()
-            } else {
-                format!("[{k} {label}]")
-            };
-            if (65..69).contains(&w) && !parts.is_empty() {
-                parts.push(Span::raw(" "));
-            }
-            parts.push(Span::styled(title, p.selected));
-        } else {
-            parts.push(Span::styled(format!(" {k}"), p.key));
-            let label = if w >= 69 {
-                format!(" {label} ")
-            } else if w >= 65 {
-                format!(" {label}")
-            } else {
-                " ".into()
-            };
-            parts.push(Span::styled(label, p.secondary));
-        }
-    }
-    Line::from(parts)
-}
-
 fn key_hints(keys: &[(&'static str, &'static str)], p: Palette) -> Text {
     let mut spans = vec![Span::raw(" ")];
     for (i, (key, label)) in keys.iter().enumerate() {
@@ -1333,7 +1295,7 @@ pub(super) fn draw(frame: &mut Frame, a: &mut App) -> Option<wordmark::Mark> {
     }
     let width = area.width as usize;
     if !compact && area.height >= 3 {
-        let mut menu = tabs(a.page, p, width);
+        let mut menu = navigation::tabs(a.page, p, width);
         if area.height >= 7 && a.settings.is_none() && a.dates.is_none() && a.page != Page::Help {
             let timezone = a.cfg.general.timezone.to_string();
             let emoji = a.scan_status_emoji(p.ascii);
@@ -1374,6 +1336,7 @@ pub(super) fn draw(frame: &mut Frame, a: &mut App) -> Option<wordmark::Mark> {
     let height = area.height as usize;
     let mut clock_rows = None;
     let (mut lines, logo_rows) = match (&a.data, a.page) {
+        (_, Page::Trend) if a.trend_account => (limits::account_trend(a, p, width, height), 0),
         (_, Page::Demand) => {
             let lines = limits::demand(a, p, width, now);
             clock_rows = Some(0..lines.len());
@@ -1431,10 +1394,16 @@ pub(super) fn draw(frame: &mut Frame, a: &mut App) -> Option<wordmark::Mark> {
         (Some(d), Page::Diagnostics) => (diagnostics(a, d, p, width), 0),
         (_, Page::Settings) => (Vec::new(), 0),
     };
+    if a.page == Page::Trend && !a.trend_account {
+        lines.insert(0, text("a App Server daily usage", p.key));
+    }
     // A slow first import, changed filter or damaged token index must not hide
     // the independently verified account reading.
     if a.page == Page::Summary && a.cfg.quota.online() && clock_rows.is_none() {
         clock_rows = Some(limits::online_details(a, p, width, now, &mut lines));
+        if a.cfg.quota.account_usage {
+            limits::account_details(a, p, width, now, &mut lines);
+        }
     }
     a.scroll = if compact || a.page == Page::Trend {
         0

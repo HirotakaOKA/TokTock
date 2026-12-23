@@ -35,6 +35,7 @@ mod amount;
 mod chart;
 mod demand_chart;
 mod intro;
+pub(super) use intro::Phase;
 mod limits;
 mod motion;
 mod navigation;

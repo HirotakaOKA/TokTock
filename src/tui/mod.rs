@@ -165,7 +165,11 @@ fn once(home: &Home, cfg: Config) -> Result<()> {
     app.cfg.ui.color = "mono".into();
     let mut terminal = Terminal::new(TestBackend::new(80, 24))?;
     terminal.draw(|frame| {
-        render::draw(frame, &mut app);
+        if app.page == state::Page::Summary {
+            render::draw_phase(frame, &mut app, Some(render::Phase::Done));
+        } else {
+            render::draw(frame, &mut app);
+        }
     })?;
     println!("{}", plain(terminal.backend().buffer()));
     Ok(())

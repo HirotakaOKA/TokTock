@@ -58,7 +58,13 @@ enum Control {
 
 struct Row(&'static str, String, Control);
 
+const GROUPS: [&str; 4] = ["General", "Visual", "Advanced", "Other"];
+
 fn rows(cfg: &Config) -> Vec<Row> {
+    grouped_rows(cfg).into_iter().flatten().collect()
+}
+
+fn grouped_rows(cfg: &Config) -> [Vec<Row>; 4] {
     use Control::{Choice, Metric, Switch, Text};
     use Input::*;
     let ui = &cfg.ui;
@@ -80,13 +86,8 @@ fn rows(cfg: &Config) -> Vec<Row> {
             )
         };
     }
-    let mut items = vec![
+    let general = vec![
         Row("Time zone", cfg.general.timezone.to_string(), Text(Zone)),
-        Row(
-            "Refresh every (s)",
-            cfg.general.refresh_interval_seconds.to_string(),
-            Text(Refresh),
-        ),
         switch!(
             "Collect Codex",
             collectors.codex.enabled,
@@ -97,7 +98,23 @@ fn rows(cfg: &Config) -> Vec<Row> {
             collectors.claude_code.enabled,
             "Read Claude Code logs"
         ),
+        choice!("Start view", start_view, VIEWS),
+        switch!(
+            "Codex limits",
+            quota.enabled,
+            "Use Codex CLI online to read usage limits"
+        ),
+        switch!(
+            "Codex account usage",
+            quota.account_usage,
+            "Use Codex CLI online to read account token totals"
+        ),
     ];
+    let mut advanced = vec![Row(
+        "Refresh every (s)",
+        cfg.general.refresh_interval_seconds.to_string(),
+        Text(Refresh),
+    )];
     for (name, source, access) in [
         (
             "Codex folder",
@@ -111,7 +128,7 @@ fn rows(cfg: &Config) -> Vec<Row> {
         ),
     ] {
         for (i, path) in source.paths.iter().enumerate() {
-            items.push(Row(
+            advanced.push(Row(
                 name,
                 path.to_string_lossy().into_owned(),
                 Text(Folder(access, i)),
@@ -123,14 +140,14 @@ fn rows(cfg: &Config) -> Vec<Row> {
             } else {
                 "+ Add"
             };
-            items.push(Row(
+            advanced.push(Row(
                 name,
                 add.into(),
                 Text(Folder(access, source.paths.len())),
             ));
         }
     }
-    items.extend([
+    let mut visual = vec![
         switch!(
             "Show 7d limit",
             ui.show_weekly_limit,
@@ -141,7 +158,6 @@ fn rows(cfg: &Config) -> Vec<Row> {
             ui.show_short_term_limit,
             "Display the short-term limit"
         ),
-        choice!("Start view", start_view, VIEWS),
         switch!("Expand on hover", ui.hover_expand, "Show details on hover"),
         switch!(
             "Auto compact",
@@ -153,11 +169,11 @@ fn rows(cfg: &Config) -> Vec<Row> {
             ui.compact_after_seconds.to_string(),
             Text(Collapse),
         ),
-    ]);
+    ];
     for id in METRICS {
         let order = ui.show_metrics.iter().position(|item| item == id);
         let value = order.map_or_else(|| "Hidden".into(), |i| format!("Shown #{}", i + 1));
-        items.push(Row(
+        visual.push(Row(
             match id {
                 "today" => "Today",
                 "week" => "Week",
@@ -168,17 +184,7 @@ fn rows(cfg: &Config) -> Vec<Row> {
             Metric(id),
         ));
     }
-    items.extend([
-        switch!(
-            "Codex limits",
-            quota.enabled,
-            "Use Codex CLI online to read usage limits"
-        ),
-        switch!(
-            "Codex account usage",
-            quota.account_usage,
-            "Use Codex CLI online to read account token totals"
-        ),
+    advanced.extend([
         Row(
             "Quota refresh (s)",
             cfg.quota.refresh_interval_seconds.to_string(),
@@ -229,6 +235,8 @@ fn rows(cfg: &Config) -> Vec<Row> {
             cfg.quota.demand_horizon_minutes.to_string(),
             Text(DemandHorizon),
         ),
+    ]);
+    visual.extend([
         Row("Model limit", ui.max_models.to_string(), Text(Limit)),
         choice!("Group by", share_by, SHARES),
         choice!("Provider", provider, PROVIDERS),
@@ -293,11 +301,13 @@ fn rows(cfg: &Config) -> Vec<Row> {
             ui.logo_animation.jitter_percent.to_string(),
             Text(LogoJitter),
         ),
-        Row(
-            "Database path",
-            cfg.storage.path.to_string_lossy().into_owned(),
-            Text(Database),
-        ),
+    ]);
+    advanced.push(Row(
+        "Database path",
+        cfg.storage.path.to_string_lossy().into_owned(),
+        Text(Database),
+    ));
+    let other = vec![
         switch!(
             "Diagnostic log",
             storage.diagnostic_log,
@@ -313,8 +323,8 @@ fn rows(cfg: &Config) -> Vec<Row> {
             update.auto_download,
             "Download updates from GitHub with gh"
         ),
-    ]);
-    items
+    ];
+    [general, visual, advanced, other]
 }
 
 fn label(value: &str) -> &str {
@@ -747,7 +757,9 @@ impl Settings {
         if area.is_empty() {
             return;
         }
-        let items = rows(&self.draft);
+        let groups = grouped_rows(&self.draft);
+        let ends = groups.each_ref().map(|group| group.len());
+        let items: Vec<_> = groups.into_iter().flatten().collect();
         let focus = self.focus;
         let row = &items[focus];
         let line = |y| Rect::new(area.x, y, area.width, 1);
@@ -795,11 +807,41 @@ impl Settings {
                 write(frame, line(footer), message, p.secondary);
             }
         }
-        let height = usize::from(footer - area.y);
+        let mut top = area.y;
+        if footer.saturating_sub(top) >= min_rows + 3 {
+            let active = ends
+                .iter()
+                .scan(0, |end, len| {
+                    *end += len;
+                    Some(*end)
+                })
+                .position(|end| focus < end)
+                .unwrap();
+            let tabs = GROUPS
+                .iter()
+                .enumerate()
+                .map(|(i, name)| {
+                    if i == active {
+                        format!("[{name}]")
+                    } else {
+                        (*name).to_owned()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("  ");
+            let title = if tabs.width() <= usize::from(area.width) {
+                tabs
+            } else {
+                format!("[{}]", GROUPS[active])
+            };
+            write(frame, line(top), &title, p.accent);
+            top += 1;
+        }
+        let height = usize::from(footer - top);
         let count = (height / usize::from(min_rows)).min(items.len());
         let first = focus.saturating_sub(count / 2).min(items.len() - count);
         for (i, Row(name, value, _)) in items.iter().enumerate().skip(first).take(count) {
-            let y = area.y + (i - first) as u16 * min_rows;
+            let y = top + (i - first) as u16 * min_rows;
             let selected = i == focus;
             let mut label = line(y);
             let mut field = line(y);
@@ -831,6 +873,9 @@ impl Settings {
         }
     }
 }
+
+#[cfg(test)]
+mod group_tests;
 
 #[cfg(test)]
 mod tests {
@@ -924,6 +969,7 @@ mod tests {
         key(&mut editor, Enter);
         type_value(&mut editor, "UTC");
         key(&mut editor, Tab);
+        focus(&mut editor, "Refresh every (s)");
         key(&mut editor, Enter);
         type_value(&mut editor, "1");
         key(&mut editor, Enter);

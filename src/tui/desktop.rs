@@ -1,4 +1,5 @@
 //! Win32 frontend. Runtime and Ratatui layouts live in the terminal-independent parent.
+mod opacity;
 mod preferences;
 mod surface;
 
@@ -442,6 +443,9 @@ fn compact(app: &super::App, fields: u8, tight: bool) -> Vec<Line<'static>> {
 
 struct Desktop {
     hwnd: HWND,
+    opacity: Option<(Mode, opacity::Panel)>,
+    opacity_attempt: Option<[u8; 3]>,
+    opacity_saved: Option<[u8; 3]>,
     rt: Runtime,
     prefs: Preferences,
     terminal: Terminal<TestBackend>,
@@ -459,6 +463,71 @@ struct Desktop {
 }
 
 impl Desktop {
+    fn save_opacity(&self) -> bool {
+        if let Err(error) = self.prefs.save(&self.rt.home) {
+            let message = wide(&format!("Cannot save desktop preferences.\n{error}"));
+            let title = wide("TokTock Opacity");
+            unsafe {
+                MessageBoxW(
+                    self.hwnd,
+                    message.as_ptr(),
+                    title.as_ptr(),
+                    MB_OK | MB_ICONERROR,
+                );
+            }
+            false
+        } else {
+            true
+        }
+    }
+
+    fn close_opacity(&mut self) -> bool {
+        if self.opacity.is_none() {
+            return true;
+        }
+        let p = self.profile();
+        let current = [p.whole, p.background, p.ink];
+        if self.opacity_saved != Some(current) && !self.save_opacity() {
+            if let Some((_, panel)) = &self.opacity {
+                panel.focus();
+            }
+            return false;
+        }
+        self.opacity = None;
+        true
+    }
+
+    fn opacity_events(&mut self) {
+        while let Some((mode, event)) = self
+            .opacity
+            .as_ref()
+            .and_then(|(mode, panel)| panel.next_event().map(|event| (*mode, event)))
+        {
+            match event {
+                opacity::Event::Preview([whole, background, ink]) => {
+                    let profile = &mut self.prefs.profiles[mode.index()];
+                    profile.whole = whole.clamp(20, 100);
+                    profile.background = background.min(100);
+                    profile.ink = ink.clamp(20, 100);
+                    self.dirty = true;
+                }
+                opacity::Event::Commit => {
+                    let p = self.profile();
+                    let current = [p.whole, p.background, p.ink];
+                    if self.opacity_attempt != Some(current) {
+                        self.opacity_attempt = Some(current);
+                        if self.save_opacity() {
+                            self.opacity_saved = Some(current);
+                        }
+                    }
+                }
+                opacity::Event::Close => {
+                    self.close_opacity();
+                    break;
+                }
+            }
+        }
+    }
     fn mode(&self) -> Mode {
         self.prefs.mode
     }
@@ -531,6 +600,9 @@ impl Desktop {
         if mode == self.mode() {
             return;
         }
+        if !self.close_opacity() {
+            return;
+        }
         self.save_rect();
         self.inline_height = None;
         self.prefs.mode = mode;
@@ -557,6 +629,9 @@ impl Desktop {
     }
 
     fn visibility(&mut self) {
+        if !self.close_opacity() {
+            return;
+        }
         self.hidden = !self.hidden;
         if !self.hidden {
             self.dirty = true;
@@ -628,22 +703,7 @@ impl Desktop {
             ),
             (8, format!("Increase font   ({} pt)", p.font), p.font < 24),
             (9, format!("Decrease font   ({} pt)", p.font), p.font > 8),
-            (
-                10,
-                format!("Cycle whole-window opacity   {}%", p.whole),
-                true,
-            ),
-            (
-                11,
-                format!("Cycle background opacity   {}%", p.background),
-                true,
-            ),
-            (
-                12,
-                format!("Cycle text and graph opacity   {}%", p.ink),
-                true,
-            ),
-            (13, "Clear background".into(), true),
+            (10, "Opacity…".into(), true),
             (
                 20,
                 caption("Compact: reset countdown", p.compact_fields & 1 != 0),
@@ -702,13 +762,6 @@ impl Desktop {
             DestroyMenu(menu);
             id
         };
-        let cycle = |v: u8, min: u8| {
-            if v <= min {
-                100
-            } else {
-                v.saturating_sub(10).max(min)
-            }
-        };
         match id {
             1 => self.switch(Mode::Standard),
             2 => self.switch(Mode::Compact),
@@ -719,10 +772,32 @@ impl Desktop {
             7 if mode == Mode::Overlay && self.hotkeys => self.edit().no_activate = !p.no_activate,
             8 => self.edit().font = (p.font + 1).min(24),
             9 => self.edit().font = (p.font - 1).max(8),
-            10 => self.edit().whole = cycle(p.whole, 20),
-            11 => self.edit().background = cycle(p.background, 0),
-            12 => self.edit().ink = cycle(p.ink, 20),
-            13 => self.edit().background = 0,
+            10 => {
+                if let Some((_, panel)) = &self.opacity {
+                    panel.focus();
+                } else {
+                    match opacity::Panel::open(self.hwnd, p) {
+                        Ok(panel) => {
+                            self.opacity_attempt = Some([p.whole, p.background, p.ink]);
+                            self.opacity_saved = self.opacity_attempt;
+                            self.opacity = Some((mode, panel));
+                        }
+                        Err(error) => {
+                            let message = wide(&format!("Cannot open opacity controls.\n{error}"));
+                            let title = wide("TokTock Opacity");
+                            unsafe {
+                                MessageBoxW(
+                                    self.hwnd,
+                                    message.as_ptr(),
+                                    title.as_ptr(),
+                                    MB_OK | MB_ICONERROR,
+                                );
+                            }
+                        }
+                    }
+                }
+                return Ok(true);
+            }
             20..=23 => self.edit().compact_fields ^= 1 << (id - 20),
             24 if self.hotkeys => self.visibility(),
             25 if mode != Mode::Overlay => unsafe {
@@ -1016,11 +1091,27 @@ impl Desktop {
                 if msg.message == WM_QUIT {
                     return Ok(());
                 }
+                if self
+                    .opacity
+                    .as_ref()
+                    .is_some_and(|(_, panel)| panel.route(&msg))
+                {
+                    self.opacity_events();
+                    if self.dirty && self.opacity.is_some() {
+                        self.draw(Instant::now())?;
+                    }
+                    continue;
+                }
                 unsafe {
                     TranslateMessage(&msg);
                     DispatchMessageW(&msg);
                 }
+                self.opacity_events();
+                if self.dirty && self.opacity.is_some() {
+                    self.draw(Instant::now())?;
+                }
             }
+            self.opacity_events();
             // PeekMessage can dispatch sent messages without returning a posted
             // message, for example during an external resize.
             while let Some(input) = INBOX.with_borrow_mut(|q| q.pop_front()) {
@@ -1161,6 +1252,9 @@ fn launch(home: Home) -> Result<()> {
     }
     let mut app = Desktop {
         hwnd,
+        opacity: None,
+        opacity_attempt: None,
+        opacity_saved: None,
         rt,
         prefs,
         terminal: Terminal::new(TestBackend::new(1, 1))?,

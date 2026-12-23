@@ -42,6 +42,8 @@ pub struct Quota {
     pub adaptive_forecast: bool,
     #[serde(skip_serializing_if = "Quota::no_plan")]
     pub plan_minutes: u16,
+    pub demand_lookback_minutes: u16,
+    pub demand_horizon_minutes: u16,
 }
 
 impl Default for Quota {
@@ -57,6 +59,8 @@ impl Default for Quota {
             five_hour_cap_percent: 100,
             adaptive_forecast: false,
             plan_minutes: 0,
+            demand_lookback_minutes: 360,
+            demand_horizon_minutes: 360,
         }
     }
 }
@@ -152,8 +156,13 @@ pub struct Ui {
     pub theme: String,
     pub start_view: String,
     pub hover_expand: bool,
+    pub auto_compact: bool,
     #[serde(skip_serializing_if = "is_true")]
     pub animate_logo: bool,
+    #[serde(skip_serializing_if = "is_true")]
+    pub show_weekly_limit: bool,
+    #[serde(skip_serializing_if = "is_true")]
+    pub show_short_term_limit: bool,
     pub compact_after_seconds: u64,
     pub show_metrics: Vec<String>,
     pub max_models: usize,
@@ -162,6 +171,7 @@ pub struct Ui {
     pub range: String,
     pub granularity: String,
     pub units: String,
+    pub decimal_places: u8,
     pub border: String,
     pub color: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -333,7 +343,10 @@ impl Default for Ui {
             theme: "dark".into(),
             start_view: "compact".into(),
             hover_expand: true,
+            auto_compact: false,
             animate_logo: true,
+            show_weekly_limit: true,
+            show_short_term_limit: true,
             logo_animation: LogoAnimation::default(),
             compact_after_seconds: 8,
             show_metrics: METRICS.map(str::to_owned).to_vec(),
@@ -342,7 +355,8 @@ impl Default for Ui {
             provider: "all".into(),
             range: "7d".into(),
             granularity: "auto".into(),
-            units: "auto".into(),
+            units: "si".into(),
+            decimal_places: 2,
             border: "rounded".into(),
             color: "auto".into(),
             extra_idle_emoji: Vec::new(),
@@ -367,7 +381,7 @@ impl Ui {
     pub const RANGES: &'static [&'static str] =
         &["24h", "7d", "30d", "12w", "12m", "today", "week", "month"];
     pub const GRAINS: &'static [&'static str] = &["auto", "hour", "day", "week", "month"];
-    pub const UNITS: &'static [&'static str] = &["auto", "exact", "k", "m"];
+    pub const UNITS: &'static [&'static str] = &["si", "exact", "scientific", "k", "m", "auto"];
     pub const BORDERS: &'static [&'static str] = &["rounded", "plain", "ascii"];
     pub const COLORS: &'static [&'static str] = &["auto", "truecolor", "256", "16", "mono"];
 }
@@ -419,6 +433,7 @@ impl Config {
             "Use 0 to 100 for voluntary quota caps."
         );
         ensure!((1..=50).contains(&ui.max_models), "Show 1 to 50 models.");
+        ensure!(ui.decimal_places <= 6, "Use 0 to 6 decimal places.");
         ensure!(
             (30..=3600).contains(&self.quota.refresh_interval_seconds),
             "Refresh Codex limits every 30 to 3600 seconds."
@@ -436,6 +451,11 @@ impl Config {
         ensure!(
             self.quota.plan_minutes <= 1440,
             "Use 0 to 1440 minutes for the demand plan."
+        );
+        ensure!(
+            (15..=1440).contains(&self.quota.demand_lookback_minutes)
+                && (15..=1440).contains(&self.quota.demand_horizon_minutes),
+            "Use 15 to 1440 minutes for demand chart periods."
         );
         ensure!(
             !ui.show_metrics.is_empty()

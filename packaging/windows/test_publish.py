@@ -44,7 +44,10 @@ def artifact():
 
 class Dependencies(unittest.TestCase):
     def test_system_dlls_only(self):
-        verify_imports(["KERNEL32.dll", "ADVAPI32.DLL", "api-ms-win-crt-runtime-l1-1-0.dll"])
+        verify_imports([
+            "KERNEL32.dll", "ADVAPI32.DLL", "api-ms-win-crt-runtime-l1-1-0.dll",
+            "COMCTL32.dll", "DWrite.DLL", "D2D1.dll",
+        ])
         for bad in (
             [],
             ["kernel32.dll", "VCRUNTIME140.dll"],

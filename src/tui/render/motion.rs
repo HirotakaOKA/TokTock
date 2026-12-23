@@ -1,5 +1,5 @@
 //! Keep ordinary paints in Ratatui. Between them the animator owns just the logo.
-use super::wordmark::Mark;
+use super::{intro::Phase, wordmark::Mark};
 use crate::tui::state::{App, Page};
 use ratatui::{
     Frame, Terminal,
@@ -14,6 +14,9 @@ pub(in crate::tui) struct Motion {
     page: Option<Page>,
     pending: bool,
     active: Option<Run>,
+    intro_seen: bool,
+    intro_start: Option<Instant>,
+    intro_next: Option<Instant>,
 }
 
 struct Run {
@@ -53,8 +56,58 @@ impl Run {
 }
 
 impl Motion {
+    #[cfg(windows)]
+    pub fn reset(&mut self) {
+        *self = Self {
+            intro_seen: self.intro_seen,
+            ..Self::default()
+        };
+    }
+
     pub fn deadline(&self) -> Option<Instant> {
-        self.active.as_ref().map(|run| run.next)
+        self.active
+            .as_ref()
+            .map(|run| run.next)
+            .into_iter()
+            .chain(self.intro_next)
+            .min()
+    }
+
+    pub fn intro_phase(&mut self, app: &App, now: Instant) -> Phase {
+        let options = app.cfg.ui.logo_animation;
+        if !self.intro_seen && app.data.is_some() && app.page == Page::Summary {
+            self.intro_seen = true;
+            if app.cfg.ui.animate_logo
+                && options.enabled
+                && options.on_start
+                && !options.reduced_motion
+                && (app.focused || options.animate_unfocused)
+                && crate::tui::palette::Palette::with_native_color(&app.cfg.ui, app.desktop_colors)
+                    .can_animate()
+            {
+                self.intro_start = Some(now);
+            }
+        }
+        if app.page != Page::Summary || (!app.focused && !options.animate_unfocused) {
+            self.intro_start = None;
+        }
+        let Some(start) = self.intro_start else {
+            self.intro_next = None;
+            return Phase::Done;
+        };
+        let phase = Phase::at(now.saturating_duration_since(start));
+        self.intro_next = match phase {
+            Phase::Hold => Some(start + super::intro::HOLD),
+            Phase::Transition(_) => Some(
+                (now + Duration::from_nanos(1_000_000_000 / u64::from(options.fps)))
+                    .min(start + super::intro::HOLD + super::intro::TRANSITION),
+            ),
+            Phase::Done => {
+                self.intro_start = None;
+                None
+            }
+        };
+        phase
     }
 
     pub fn sync(&mut self, frame: &mut Frame, app: &App, mark: Option<Mark>, now: Instant) {
@@ -125,6 +178,9 @@ impl Motion {
         terminal: &mut Terminal<B>,
         now: Instant,
     ) -> Result<bool, B::Error> {
+        if self.intro_next.is_some_and(|due| now >= due) {
+            return Ok(true);
+        }
         let Some(run) = self.active.as_mut().filter(|r| now >= r.next) else {
             return Ok(false);
         };

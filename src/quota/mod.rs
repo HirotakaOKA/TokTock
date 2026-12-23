@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 pub use account::AccountView;
 pub use adaptive::Adaptive;
-pub use forecast::{Arrival, Evidence, Forecast};
+pub use forecast::{Arrival, ChartPoint, DemandChart, Evidence, Forecast};
 pub use worker::{Monitor, Verifier, query};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -163,6 +163,17 @@ impl View {
 
     pub fn forecast(&self, settings: Quota, now: i64, weekly: bool) -> Forecast {
         forecast::evaluate(self, settings, now, weekly)
+    }
+
+    pub fn demand_chart(
+        &self,
+        settings: Quota,
+        now: i64,
+        weekly: bool,
+        lookback: i64,
+        horizon: i64,
+    ) -> DemandChart {
+        forecast::chart(self, settings, now, weekly, lookback, horizon)
     }
 
     pub fn adaptive(&self, settings: Quota, now: i64, weekly: bool) -> Option<Adaptive> {

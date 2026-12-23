@@ -53,6 +53,7 @@ pub struct App {
     pub pinned: bool,
     pub scroll: usize,
     pub selected: usize,
+    pub trend_account: bool,
     pub settings: Option<Settings>,
     pub dates: Option<String>,
     pub failure: Option<String>,
@@ -89,6 +90,7 @@ impl App {
             pinned: false,
             scroll: 0,
             selected: usize::MAX,
+            trend_account: false,
             settings: config_only.then(|| Settings::new(&cfg)),
             dates: None,
             failure: None,
@@ -148,6 +150,7 @@ impl App {
         }
         self.dates = None;
         self.page = page;
+        self.trend_account = false;
         let activity = page == Page::Activity || page == Page::Settings && self.selection.activity;
         let changed = self.selection.activity != activity;
         self.selection.activity = activity;
@@ -179,7 +182,8 @@ impl App {
         Effect::Query
     }
     pub fn expire(&mut self, now: Instant) -> bool {
-        if self.focused
+        if self.cfg.ui.auto_compact
+            && self.focused
             && self.page != Page::Compact
             && self.page != Page::Settings
             && self.dates.is_none()
@@ -231,10 +235,17 @@ impl App {
     }
     fn move_vertical(&mut self, delta: isize) -> Effect {
         if self.page == Page::Trend {
-            let max = self
-                .data
-                .as_ref()
-                .map_or(0, |d| d.series.len().saturating_sub(1));
+            let max = if self.trend_account {
+                self.quota
+                    .account
+                    .usage
+                    .as_ref()
+                    .map_or(0, |u| u.days().len().saturating_sub(1))
+            } else {
+                self.data
+                    .as_ref()
+                    .map_or(0, |d| d.series.len().saturating_sub(1))
+            };
             self.selected = self.selected.min(max).saturating_add_signed(delta).min(max);
         } else {
             self.scroll = self.scroll.saturating_add_signed(delta);
@@ -242,7 +253,7 @@ impl App {
         Effect::Draw
     }
     pub fn mouse(&mut self, ev: MouseEvent) -> Effect {
-        if !self.cfg.ui.hover_expand || !self.area.contains(Position::new(ev.column, ev.row)) {
+        if !self.area.contains(Position::new(ev.column, ev.row)) {
             return Effect::None;
         }
         self.touch();
@@ -252,7 +263,10 @@ impl App {
             {
                 Effect::RefreshLimits
             }
-            MouseEventKind::Moved | MouseEventKind::Down(_) if self.page == Page::Compact => {
+            MouseEventKind::Moved | MouseEventKind::Down(_)
+                if self.page == Page::Compact
+                    && (self.cfg.ui.hover_expand || matches!(ev.kind, MouseEventKind::Down(_))) =>
+            {
                 self.visit(Page::Summary)
             }
             MouseEventKind::ScrollUp if self.page != Page::Settings => self.move_vertical(-1),
@@ -339,6 +353,11 @@ impl App {
                     Effect::None
                 }
             }
+            Char('a') if self.page == Page::Trend => {
+                self.trend_account = !self.trend_account;
+                self.selected = usize::MAX;
+                Effect::Draw
+            }
             Char('p') => {
                 self.selection.activity_project = None;
                 self.selection.next_provider();
@@ -377,8 +396,9 @@ impl App {
                 let next = matches!(ev.code, Tab);
                 self.visit(match (self.page, next) {
                     (Page::Summary, true) | (Page::Models, false) => Page::Trend,
-                    (Page::Trend, true) | (Page::Diagnostics, false) => Page::Models,
-                    (Page::Models, true) | (Page::Summary, false) => Page::Diagnostics,
+                    (Page::Trend, true) | (Page::Demand, false) => Page::Models,
+                    (Page::Models, true) | (Page::Diagnostics, false) => Page::Demand,
+                    (Page::Demand, true) | (Page::Summary, false) => Page::Diagnostics,
                     _ => Page::Summary,
                 })
             }
@@ -396,7 +416,9 @@ impl App {
                 if self.page == Page::Models {
                     self.selection.shift_period(delta)
                 } else {
-                    self.visit(Page::Trend);
+                    if !matches!(self.page, Page::Summary | Page::Trend) {
+                        self.visit(Page::Trend);
+                    }
                     self.selection.range.shift(delta)
                 }
                 self.query()
@@ -444,9 +466,53 @@ mod tests {
     fn key(app: &mut App, c: KeyCode) -> Effect {
         app.key(KeyEvent::new(c, KeyModifiers::NONE))
     }
+
+    #[test]
+    fn legacy_config_keeps_overview_open_and_manual_compact_available() {
+        let cfg: Config =
+            toml::from_str("[ui]\nstart_view = 'summary'\ncompact_after_seconds = 2\n").unwrap();
+        assert!(!cfg.ui.auto_compact);
+        let mut a = App::new(cfg, false);
+        assert_eq!(a.page, Page::Summary);
+        assert!(!a.expire(a.last_action + Duration::from_secs(60)));
+        assert_eq!(a.page, Page::Summary);
+        key(&mut a, KeyCode::Esc);
+        assert_eq!(a.page, Page::Compact);
+        key(&mut a, KeyCode::Enter);
+        assert_eq!(a.page, Page::Summary);
+    }
+
+    #[test]
+    fn wheel_scrolls_without_enabling_hover_expansion() {
+        let mut cfg = Config::default();
+        cfg.ui.hover_expand = false;
+        let mut a = App::new(cfg, false);
+        a.area = Rect::new(0, 0, 60, 7);
+        let mut event = MouseEvent {
+            kind: MouseEventKind::Moved,
+            row: 2,
+            column: 10,
+            modifiers: KeyModifiers::NONE,
+        };
+        a.mouse(event);
+        assert_eq!(a.page, Page::Compact);
+        key(&mut a, KeyCode::Enter);
+        event.kind = MouseEventKind::ScrollDown;
+        assert!(matches!(a.mouse(event), Effect::Draw));
+        assert_eq!(a.scroll, 1);
+        event.row = 7;
+        assert!(matches!(a.mouse(event), Effect::None));
+        assert_eq!(a.scroll, 1);
+        event.row = 2;
+        event.kind = MouseEventKind::ScrollUp;
+        assert!(matches!(a.mouse(event), Effect::Draw));
+        assert_eq!(a.scroll, 0);
+    }
+
     #[test]
     fn losing_focus_suspends_idle_collapse_until_the_window_is_active_again() {
         let mut a = App::new(Config::default(), false);
+        a.cfg.ui.auto_compact = true;
         key(&mut a, KeyCode::Char('2'));
         a.last_action = Instant::now() - Duration::from_secs(12);
         a.focus(false);
@@ -460,6 +526,7 @@ mod tests {
     #[test]
     fn hover_respects_area_pin_settings_and_idle() {
         let mut a = App::new(Config::default(), false);
+        a.cfg.ui.auto_compact = true;
         a.area = Rect::new(0, 0, 60, 7);
         let mut m = MouseEvent {
             kind: MouseEventKind::Moved,
@@ -490,5 +557,30 @@ mod tests {
         assert_eq!(a.page, Page::Compact);
         key(&mut a, KeyCode::Enter);
         assert_eq!(a.page, Page::Summary);
+    }
+
+    #[test]
+    fn arrows_change_the_range_of_the_current_dashboard_tab() {
+        let mut a = App::new(Config::default(), false);
+        key(&mut a, KeyCode::Char('1'));
+        let start = a.selection.range.clone();
+        assert!(matches!(key(&mut a, KeyCode::Right), Effect::Query));
+        assert_eq!(a.page, Page::Summary);
+        let overview_range = a.selection.range.clone();
+        assert_ne!(overview_range, start);
+        key(&mut a, KeyCode::Char('2'));
+        assert!(matches!(key(&mut a, KeyCode::Left), Effect::Query));
+        assert_eq!(a.page, Page::Trend);
+        assert_eq!(a.selection.range, start);
+        key(&mut a, KeyCode::Char('3'));
+        let period = a.selection.period;
+        assert!(matches!(key(&mut a, KeyCode::Right), Effect::Query));
+        assert_eq!(a.page, Page::Models);
+        assert_ne!(a.selection.period, period);
+        assert_eq!(a.selection.range, start);
+        key(&mut a, KeyCode::Tab);
+        assert_eq!(a.page, Page::Demand);
+        key(&mut a, KeyCode::BackTab);
+        assert_eq!(a.page, Page::Models);
     }
 }

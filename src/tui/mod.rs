@@ -165,7 +165,11 @@ fn once(home: &Home, cfg: Config) -> Result<()> {
     app.cfg.ui.color = "mono".into();
     let mut terminal = Terminal::new(TestBackend::new(80, 24))?;
     terminal.draw(|frame| {
-        render::draw(frame, &mut app);
+        if app.page == state::Page::Summary {
+            render::draw_phase(frame, &mut app, Some(render::Phase::Done));
+        } else {
+            render::draw(frame, &mut app);
+        }
     })?;
     println!("{}", plain(terminal.backend().buffer()));
     Ok(())
@@ -386,7 +390,7 @@ pub fn run(home: Home, config_only: bool, single: bool) -> Result<()> {
         return once(&home, cfg);
     }
     let mut screen = Screen::enter()?;
-    screen.listen(cfg.ui.hover_expand);
+    screen.listen(true);
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
     let mut runtime = Runtime::new(home, cfg, config_only)?;
     let mut repaint = true;
@@ -398,10 +402,10 @@ pub fn run(home: Home, config_only: bool, single: bool) -> Result<()> {
             Tick::Idle => {}
             Tick::Quit => return Ok(()),
         }
-        screen.listen(runtime.app.cfg.ui.hover_expand);
         if repaint {
             terminal.draw(|frame| {
-                let mark = render::draw(frame, &mut runtime.app);
+                let phase = motion.intro_phase(&runtime.app, now);
+                let mark = render::draw_phase(frame, &mut runtime.app, Some(phase));
                 motion.sync(frame, &runtime.app, mark, now);
             })?;
             repaint = false;
@@ -454,6 +458,83 @@ mod tests {
         let mut app = App::new(cfg, false);
         app.data = Some(snapshot(&home, &app.cfg, app.selection.clone()).unwrap());
         app
+    }
+
+    #[test]
+    fn overview_intro_lifts_content_and_leaves_room_for_a_small_mark() {
+        let mut app = sample_app();
+        app.desktop_colors = true;
+        app.cfg.ui.color = "truecolor".into();
+        if !palette::Palette::with_native_color(&app.cfg.ui, true).can_animate() {
+            return;
+        }
+        let mut motion = render::Motion::default();
+        let mut terminal = Terminal::new(TestBackend::new(96, 26)).unwrap();
+        let now = Instant::now();
+        let draw = |terminal: &mut Terminal<TestBackend>,
+                    app: &mut App,
+                    motion: &mut render::Motion,
+                    at| {
+            terminal
+                .draw(|frame| {
+                    let phase = motion.intro_phase(app, at);
+                    let mark = render::draw_phase(frame, app, Some(phase));
+                    motion.sync(frame, app, mark, at);
+                })
+                .unwrap();
+            plain(terminal.backend().buffer())
+        };
+        draw(&mut terminal, &mut app, &mut motion, now);
+        app.page = Page::Summary;
+        let entered = now + Duration::from_secs(4);
+        let opening = draw(&mut terminal, &mut app, &mut motion, entered);
+        let row = |screen: &str| {
+            screen
+                .lines()
+                .position(|line| line.contains("Range 7 days"))
+                .unwrap()
+        };
+        let settled_at = entered + Duration::from_secs(4);
+        let settled = draw(&mut terminal, &mut app, &mut motion, settled_at);
+        assert_eq!(row(&opening) - row(&settled), 5);
+        assert!(motion.deadline().is_none());
+        let cells = terminal.backend().buffer();
+        assert!(
+            (2..=6).any(|y| (88..=93).any(|x| matches!(cells[(x, y)].symbol(), "▀" | "▄" | "█")))
+        );
+
+        app.page = Page::Trend;
+        draw(&mut terminal, &mut app, &mut motion, settled_at);
+        app.page = Page::Summary;
+        let reopened = draw(&mut terminal, &mut app, &mut motion, settled_at);
+        assert_eq!(row(&reopened), row(&settled));
+    }
+
+    #[test]
+    fn overview_intro_uses_a_static_mark_at_low_color_depths() {
+        for color in ["16", "mono"] {
+            let mut app = sample_app();
+            app.page = Page::Summary;
+            app.cfg.ui.color = color.into();
+            let mut motion = render::Motion::default();
+            let mut terminal = Terminal::new(TestBackend::new(96, 26)).unwrap();
+            let now = Instant::now();
+            terminal
+                .draw(|frame| {
+                    let phase = motion.intro_phase(&app, now);
+                    let mark = render::draw_phase(frame, &mut app, Some(phase));
+                    assert!(mark.is_none());
+                    motion.sync(frame, &app, mark, now);
+                })
+                .unwrap();
+            assert!(motion.deadline().is_none(), "{color}");
+            let buffer = terminal.backend().buffer();
+            assert!(plain(buffer).contains("Range 7 days"), "{color}");
+            assert!(
+                (1..=6).any(|y| (88..=93).any(|x| buffer[(x, y)].symbol() == "#")),
+                "missing static logo in {color}"
+            );
+        }
     }
 
     #[test]
@@ -779,19 +860,19 @@ mod tests {
     }
 
     #[test]
-    fn even_the_smallest_compact_frames_keep_units_or_ask_for_space() {
+    fn even_the_smallest_compact_frames_keep_amounts_or_ask_for_space() {
         let mut app = sample_app();
         let d = app.data.as_mut().unwrap();
         d.summary.today.total = 19739;
-        d.summary.week.total = 237209;
-        d.summary.month.total = 293125;
+        d.summary.week.total = 1_237_209;
+        d.summary.month.total = 293_125;
         for w in 12..=76 {
             for h in 3..=8 {
                 let body = screen(&mut app, w, h);
                 if w < 28 && h < 5 {
                     assert!(body.contains("Resize"), "{w}x{h}\n{body}");
                 } else {
-                    for value in ["19.74K", "237.2K", "293.1K"] {
+                    for value in ["19739", "1.24M", "293125"] {
                         assert!(body.contains(value), "{w}x{h}\n{body}");
                     }
                 }

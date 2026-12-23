@@ -21,6 +21,112 @@ const INITIALS: [&str; 5] = [
     " ##    ## ",
 ];
 
+/// Paint the moving first T while the remaining letters fade away.
+/// Source and destination are the full mark and the small T cell bounds.
+pub(in crate::tui) fn intro(
+    target: &mut Buffer,
+    source: Rect,
+    destination: Rect,
+    p: Palette,
+    progress: f32,
+) {
+    if !p.can_animate() {
+        for (row, line) in ["####", " ## "].iter().enumerate() {
+            for (col, ch) in line.chars().enumerate() {
+                let pos = (destination.x + col as u16, destination.y + row as u16);
+                if ch != '#' || !target.area.contains(pos.into()) {
+                    continue;
+                }
+                let cell = &mut target[pos];
+                if cell.symbol().trim().is_empty() {
+                    cell.set_char(ch).set_style(p.logo[0]);
+                }
+            }
+        }
+        return;
+    }
+    let t = progress.clamp(0.0, 1.0);
+    let t = t * t * (3.0 - 2.0 * t);
+    let lerp = |a: f32, b: f32| a + (b - a) * t;
+    let x0 = lerp(source.x as f32, destination.x as f32);
+    let y0 = lerp(source.y as f32 * 2.0, destination.y as f32 * 2.0);
+    let sx = lerp(
+        source.width as f32 / WIDTH as f32,
+        destination.width as f32 / 7.0,
+    );
+    let sy = lerp(
+        source.height as f32 * 2.0 / 10.0,
+        destination.height as f32 * 2.0 / 8.0,
+    );
+    let columns_visible = if t == 1.0 { 7 } else { FACE[0].len() };
+    let left = x0.floor() as u16;
+    let top = (y0 / 2.0).floor() as u16;
+    let right = (x0 + columns_visible as f32 * sx).ceil() as u16;
+    let bottom = ((y0 + 8.0 * sy) / 2.0).ceil() as u16;
+    let bounds = Rect::new(
+        left,
+        top,
+        right.saturating_sub(left),
+        bottom.saturating_sub(top),
+    )
+    .intersection(target.area);
+    let mut coverage = vec![0.0_f32; bounds.width as usize * bounds.height as usize * 2];
+    let mut columns = vec![0.0_f32; bounds.width as usize * bounds.height as usize * 2];
+    for (y, row) in FACE.iter().enumerate() {
+        for (x, &pixel) in row.as_bytes().iter().enumerate() {
+            if pixel != b'#' || x >= columns_visible {
+                continue;
+            }
+            let opacity = if x < 7 { 1.0 } else { 1.0 - t };
+            let left = x0 + x as f32 * sx;
+            let top = y0 + y as f32 * sy;
+            let right = left + sx;
+            let bottom = top + sy;
+            for dy in (top.floor() as i32).max(bounds.y as i32 * 2)
+                ..(bottom.ceil() as i32).min(bounds.bottom() as i32 * 2)
+            {
+                for dx in (left.floor() as i32).max(bounds.x as i32)
+                    ..(right.ceil() as i32).min(bounds.right() as i32)
+                {
+                    let area = (right.min(dx as f32 + 1.0) - left.max(dx as f32))
+                        * (bottom.min(dy as f32 + 1.0) - top.max(dy as f32))
+                        * opacity;
+                    let i = (dy - bounds.y as i32 * 2) as usize * bounds.width as usize
+                        + (dx - bounds.x as i32) as usize;
+                    coverage[i] += area;
+                    columns[i] += area * x as f32 / (FACE[0].len() - 1) as f32;
+                }
+            }
+        }
+    }
+    for y in 0..bounds.height as usize {
+        for x in 0..bounds.width as usize {
+            let i = y * 2 * bounds.width as usize + x;
+            let j = i + bounds.width as usize;
+            let dot = |k: usize| {
+                let a = coverage[k].min(1.0);
+                let u = if a > 0.0 {
+                    columns[k] / coverage[k]
+                } else {
+                    0.0
+                };
+                tint(p.base, None, p.logo_at(y.min(3), u), a)
+            };
+            let (symbol, style) = block(dot(i), dot(j));
+            if symbol != " "
+                && target[(bounds.x + x as u16, bounds.y + y as u16)]
+                    .symbol()
+                    .trim()
+                    .is_empty()
+            {
+                let cell = &mut target[(bounds.x + x as u16, bounds.y + y as u16)];
+                cell.reset();
+                cell.set_style(p.base).set_symbol(symbol).set_style(style);
+            }
+        }
+    }
+}
+
 pub(super) const MINI_WIDTH: usize = INITIALS[0].len() + 2;
 pub(super) const WIDTH: usize = FACE[0].len() + 1;
 pub(super) const HEIGHT: usize = 5;

@@ -1,4 +1,5 @@
 //! Win32 frontend. Runtime and Ratatui layouts live in the terminal-independent parent.
+mod opacity;
 mod preferences;
 mod surface;
 
@@ -68,6 +69,7 @@ enum Message {
     Focus(bool),
     Key(u16, bool, KeyModifiers),
     Mouse(u32, POINT),
+    Wheel(i16, POINT),
     Hotkey(usize),
 }
 
@@ -173,16 +175,12 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
         WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_MOUSEWHEEL => {
             let mut point = words(l);
             if msg == WM_MOUSEWHEEL {
-                unsafe {
-                    ScreenToClient(hwnd, &mut point);
+                if unsafe { ScreenToClient(hwnd, &mut point) } != 0 {
+                    enqueue(Message::Wheel((w >> 16) as u16 as i16, point));
                 }
-            }
-            let kind = if msg == WM_MOUSEWHEEL && ((w >> 16) as u16 as i16) < 0 {
-                WM_MOUSEHWHEEL
             } else {
-                msg
-            };
-            enqueue(Message::Mouse(kind, point));
+                enqueue(Message::Mouse(msg, point));
+            }
         }
         _ => return unsafe { DefWindowProcW(hwnd, msg, w, l) },
     }
@@ -347,6 +345,11 @@ fn compact(app: &super::App, fields: u8, tight: bool) -> Vec<Line<'static>> {
     }
     let now = Timestamp::now().as_second();
     for (weekly, window) in [(true, app.quota.weekly), (false, app.quota.short_term)] {
+        if (weekly && !app.cfg.ui.show_weekly_limit)
+            || (!weekly && !app.cfg.ui.show_short_term_limit)
+        {
+            continue;
+        }
         let f = app.quota.forecast(app.cfg.quota, now, weekly);
         let label = if weekly { "7d" } else { "5h" };
         let pct = |used: Option<u8>| used.map_or_else(|| "--".into(), |n| format!("{n}%"));
@@ -445,6 +448,9 @@ fn compact(app: &super::App, fields: u8, tight: bool) -> Vec<Line<'static>> {
 
 struct Desktop {
     hwnd: HWND,
+    opacity: Option<(Mode, opacity::Panel)>,
+    opacity_attempt: Option<[u8; 3]>,
+    opacity_saved: Option<[u8; 3]>,
     rt: Runtime,
     prefs: Preferences,
     terminal: Terminal<TestBackend>,
@@ -455,9 +461,78 @@ struct Desktop {
     utf16: Option<u16>,
     last_second: i64,
     hidden: bool,
+    wheel: i32,
+    fit_overview: bool,
+    last_page: Page,
+    inline_size: Option<(i32, i32)>,
 }
 
 impl Desktop {
+    fn save_opacity(&self) -> bool {
+        if let Err(error) = self.prefs.save(&self.rt.home) {
+            let message = wide(&format!("Cannot save desktop preferences.\n{error}"));
+            let title = wide("TokTock Opacity");
+            unsafe {
+                MessageBoxW(
+                    self.hwnd,
+                    message.as_ptr(),
+                    title.as_ptr(),
+                    MB_OK | MB_ICONERROR,
+                );
+            }
+            false
+        } else {
+            true
+        }
+    }
+
+    fn close_opacity(&mut self) -> bool {
+        if self.opacity.is_none() {
+            return true;
+        }
+        let p = self.profile();
+        let current = [p.whole, p.background, p.ink];
+        if self.opacity_saved != Some(current) && !self.save_opacity() {
+            if let Some((_, panel)) = &self.opacity {
+                panel.focus();
+            }
+            return false;
+        }
+        self.opacity = None;
+        true
+    }
+
+    fn opacity_events(&mut self) {
+        while let Some((mode, event)) = self
+            .opacity
+            .as_ref()
+            .and_then(|(mode, panel)| panel.next_event().map(|event| (*mode, event)))
+        {
+            match event {
+                opacity::Event::Preview([whole, background, ink]) => {
+                    let profile = &mut self.prefs.profiles[mode.index()];
+                    profile.whole = whole.clamp(20, 100);
+                    profile.background = background.min(100);
+                    profile.ink = ink.clamp(20, 100);
+                    self.dirty = true;
+                }
+                opacity::Event::Commit => {
+                    let p = self.profile();
+                    let current = [p.whole, p.background, p.ink];
+                    if self.opacity_attempt != Some(current) {
+                        self.opacity_attempt = Some(current);
+                        if self.save_opacity() {
+                            self.opacity_saved = Some(current);
+                        }
+                    }
+                }
+                opacity::Event::Close => {
+                    self.close_opacity();
+                    break;
+                }
+            }
+        }
+    }
     fn mode(&self) -> Mode {
         self.prefs.mode
     }
@@ -514,11 +589,14 @@ impl Desktop {
             && r.bottom > r.top
         {
             let dpi = dpi(self.hwnd);
+            let (width, height) = self
+                .inline_size
+                .unwrap_or_else(|| (dips(r.right - r.left, dpi), dips(r.bottom - r.top, dpi)));
             let current = self.edit();
             current.x = r.left;
             current.y = r.top;
-            current.width = dips(r.right - r.left, dpi).clamp(300, 2048);
-            current.height = dips(r.bottom - r.top, dpi).clamp(130, 1400);
+            current.width = width.clamp(300, 2048);
+            current.height = height.clamp(130, 1400);
             current.positioned = true;
         }
     }
@@ -527,17 +605,23 @@ impl Desktop {
         if mode == self.mode() {
             return;
         }
+        if !self.close_opacity() {
+            return;
+        }
         self.save_rect();
+        self.inline_size = None;
         self.prefs.mode = mode;
         restore(self.hwnd, self.profile());
+        self.fit_overview = mode == Mode::Standard;
         self.apply_style();
-        self.motion = render::Motion::default();
+        self.motion.reset();
         if mode == Mode::Standard && self.rt.app.page == Page::Compact {
             self.runtime_input(Event::Key(KeyEvent::new(
                 KeyCode::Char('1'),
                 KeyModifiers::NONE,
             )));
         }
+        self.last_page = self.rt.app.page;
     }
 
     fn runtime_input(&mut self, event: Event) -> bool {
@@ -550,6 +634,9 @@ impl Desktop {
     }
 
     fn visibility(&mut self) {
+        if !self.close_opacity() {
+            return;
+        }
         self.hidden = !self.hidden;
         if !self.hidden {
             self.dirty = true;
@@ -621,22 +708,7 @@ impl Desktop {
             ),
             (8, format!("Increase font   ({} pt)", p.font), p.font < 24),
             (9, format!("Decrease font   ({} pt)", p.font), p.font > 8),
-            (
-                10,
-                format!("Cycle whole-window opacity   {}%", p.whole),
-                true,
-            ),
-            (
-                11,
-                format!("Cycle background opacity   {}%", p.background),
-                true,
-            ),
-            (
-                12,
-                format!("Cycle text and graph opacity   {}%", p.ink),
-                true,
-            ),
-            (13, "Clear background".into(), true),
+            (10, "Opacity…".into(), true),
             (
                 20,
                 caption("Compact: reset countdown", p.compact_fields & 1 != 0),
@@ -695,13 +767,6 @@ impl Desktop {
             DestroyMenu(menu);
             id
         };
-        let cycle = |v: u8, min: u8| {
-            if v <= min {
-                100
-            } else {
-                v.saturating_sub(10).max(min)
-            }
-        };
         match id {
             1 => self.switch(Mode::Standard),
             2 => self.switch(Mode::Compact),
@@ -712,10 +777,32 @@ impl Desktop {
             7 if mode == Mode::Overlay && self.hotkeys => self.edit().no_activate = !p.no_activate,
             8 => self.edit().font = (p.font + 1).min(24),
             9 => self.edit().font = (p.font - 1).max(8),
-            10 => self.edit().whole = cycle(p.whole, 20),
-            11 => self.edit().background = cycle(p.background, 0),
-            12 => self.edit().ink = cycle(p.ink, 20),
-            13 => self.edit().background = 0,
+            10 => {
+                if let Some((_, panel)) = &self.opacity {
+                    panel.focus();
+                } else {
+                    match opacity::Panel::open(self.hwnd, p) {
+                        Ok(panel) => {
+                            self.opacity_attempt = Some([p.whole, p.background, p.ink]);
+                            self.opacity_saved = self.opacity_attempt;
+                            self.opacity = Some((mode, panel));
+                        }
+                        Err(error) => {
+                            let message = wide(&format!("Cannot open opacity controls.\n{error}"));
+                            let title = wide("TokTock Opacity");
+                            unsafe {
+                                MessageBoxW(
+                                    self.hwnd,
+                                    message.as_ptr(),
+                                    title.as_ptr(),
+                                    MB_OK | MB_ICONERROR,
+                                );
+                            }
+                        }
+                    }
+                }
+                return Ok(true);
+            }
             20..=23 => self.edit().compact_fields ^= 1 << (id - 20),
             24 if self.hotkeys => self.visibility(),
             25 if mode != Mode::Overlay => unsafe {
@@ -724,7 +811,17 @@ impl Desktop {
             26 => return Ok(false),
             _ => return Ok(true),
         }
-        if matches!(id, 8 | 9) && !p.locked {
+        if matches!(id, 8 | 9)
+            && !p.locked
+            && mode == Mode::Standard
+            && self.rt.app.page == Page::Summary
+        {
+            self.fit_overview = true;
+        }
+        if matches!(id, 8 | 9)
+            && !p.locked
+            && (mode != Mode::Standard || self.rt.app.page != Page::Summary)
+        {
             let enlarged = self.profile();
             let dpi = dpi(self.hwnd);
             let mut rect = RECT::default();
@@ -794,6 +891,9 @@ impl Desktop {
                     return Ok(true);
                 };
                 let (cw, ch) = surface.cell;
+                if p.x < 0 || p.y < 0 || p.x >= surface.size.0 || p.y >= surface.size.1 {
+                    return Ok(true);
+                }
                 if p.y < ch * 2 {
                     if kind == WM_LBUTTONDOWN {
                         let right = surface.size.0 - p.x;
@@ -811,8 +911,7 @@ impl Desktop {
                     let kind = match kind {
                         WM_MOUSEMOVE => MouseEventKind::Moved,
                         WM_LBUTTONDOWN => MouseEventKind::Down(MouseButton::Left),
-                        WM_MOUSEWHEEL => MouseEventKind::ScrollUp,
-                        _ => MouseEventKind::ScrollDown,
+                        _ => return Ok(true),
                     };
                     return Ok(self.runtime_input(Event::Mouse(MouseEvent {
                         kind,
@@ -820,6 +919,32 @@ impl Desktop {
                         row: ((p.y - ch * 2) / ch) as u16,
                         modifiers: modifiers(),
                     })));
+                }
+            }
+            Message::Wheel(delta, p) if self.mode() == Mode::Standard => {
+                let Some(surface) = &self.surface else {
+                    return Ok(true);
+                };
+                let (cw, ch) = surface.cell;
+                if p.x < 0 || p.y < ch * 2 || p.x >= surface.size.0 || p.y >= surface.size.1 {
+                    return Ok(true);
+                }
+                let column = (p.x / cw) as u16;
+                let row = ((p.y - ch * 2) / ch) as u16;
+                self.wheel += i32::from(delta);
+                while self.wheel.abs() >= 120 {
+                    let up = self.wheel > 0;
+                    self.wheel -= if up { 120 } else { -120 };
+                    self.runtime_input(Event::Mouse(MouseEvent {
+                        kind: if up {
+                            MouseEventKind::ScrollUp
+                        } else {
+                            MouseEventKind::ScrollDown
+                        },
+                        column,
+                        row,
+                        modifiers: modifiers(),
+                    }));
                 }
             }
             _ => {}
@@ -851,10 +976,68 @@ impl Desktop {
             self.dirty = true;
         }
         let mode = self.mode();
+        let page = self.rt.app.page;
+        if mode == Mode::Standard && self.last_page != page {
+            let mut rect = RECT::default();
+            if unsafe { GetWindowRect(hwnd, &mut rect) } != 0 {
+                if page == Page::Compact {
+                    self.inline_size = Some((
+                        dips(rect.right - rect.left, dpi),
+                        dips(rect.bottom - rect.top, dpi),
+                    ));
+                    if !profile.locked {
+                        let ch = self.surface.as_ref().unwrap().cell.1;
+                        let cw = self.surface.as_ref().unwrap().cell.0;
+                        rect.right = rect.right.min(rect.left + (cw * 76).max(dp(300, dpi)));
+                        let compact_rows = if size.0 / self.surface.as_ref().unwrap().cell.0 >= 47 {
+                            5
+                        } else {
+                            8
+                        };
+                        rect.bottom = rect.top + (ch * (compact_rows + 2)).max(dp(130, dpi));
+                        position(hwnd, rect);
+                        self.last_page = page;
+                        self.dirty = true;
+                        return Ok(());
+                    }
+                } else if let Some((width, height)) = self.inline_size.take()
+                    && !profile.locked
+                {
+                    rect.right = rect.left + dp(width, dpi);
+                    rect.bottom = rect.top + dp(height, dpi);
+                    position(hwnd, rect);
+                    self.last_page = page;
+                    self.fit_overview = page == Page::Summary;
+                    self.dirty = true;
+                    return Ok(());
+                }
+            }
+        }
         let surface = self.surface.as_mut().unwrap();
         let (cw, ch) = surface.cell;
         let cols = (size.0 / cw).clamp(1, 160) as u16;
         let rows = ((size.1 - ch * 2) / ch).clamp(1, 96) as u16;
+        if mode == Mode::Standard && self.last_page == Page::Compact && page == Page::Summary {
+            self.fit_overview = true;
+        }
+        self.last_page = page;
+        if mode == Mode::Standard
+            && self.fit_overview
+            && page == Page::Summary
+            && (self.rt.app.data.is_some() || self.rt.app.failure.is_some())
+        {
+            self.fit_overview = false;
+            if !profile.locked {
+                let needed = render::overview_rows(&self.rt.app, cols).min(96) as i32;
+                let mut rect = RECT::default();
+                if needed > i32::from(rows) && unsafe { GetWindowRect(hwnd, &mut rect) } != 0 {
+                    rect.bottom = rect.top + ch * (needed + 2);
+                    position(hwnd, rect);
+                    self.dirty = true;
+                    return Ok(());
+                }
+            }
+        }
         HIT.with(|h| {
             h.set(Hit {
                 title: ch * 2,
@@ -873,7 +1056,8 @@ impl Desktop {
             }
             self.terminal.draw(|f| {
                 if mode == Mode::Standard {
-                    let mark = render::draw(f, &mut self.rt.app);
+                    let phase = self.motion.intro_phase(&self.rt.app, now);
+                    let mark = render::draw_phase(f, &mut self.rt.app, Some(phase));
                     self.motion.sync(f, &self.rt.app, mark, now);
                 } else {
                     f.render_widget(
@@ -919,11 +1103,27 @@ impl Desktop {
                 if msg.message == WM_QUIT {
                     return Ok(());
                 }
+                if self
+                    .opacity
+                    .as_ref()
+                    .is_some_and(|(_, panel)| panel.route(&msg))
+                {
+                    self.opacity_events();
+                    if self.dirty && self.opacity.is_some() {
+                        self.draw(Instant::now())?;
+                    }
+                    continue;
+                }
                 unsafe {
                     TranslateMessage(&msg);
                     DispatchMessageW(&msg);
                 }
+                self.opacity_events();
+                if self.dirty && self.opacity.is_some() {
+                    self.draw(Instant::now())?;
+                }
             }
+            self.opacity_events();
             // PeekMessage can dispatch sent messages without returning a posted
             // message, for example during an external resize.
             while let Some(input) = INBOX.with_borrow_mut(|q| q.pop_front()) {
@@ -961,13 +1161,57 @@ impl Desktop {
     }
 }
 
-struct Window(HWND);
+struct Icons {
+    large: HICON,
+    small: HICON,
+}
+
+impl Icons {
+    fn load() -> Self {
+        // ICO entries contain PNG images. This also works for GNU builds without resources.
+        let ico = include_bytes!("../../packaging/windows/toktock.ico");
+        let load = |entry: usize, size: i32| unsafe {
+            let entry = &ico[6 + entry * 16..][..16];
+            let length = u32::from_le_bytes(entry[8..12].try_into().unwrap());
+            let offset = u32::from_le_bytes(entry[12..16].try_into().unwrap()) as usize;
+            let words: Vec<u32> = ico[offset..offset + length as usize]
+                .chunks(4)
+                .map(|chunk| {
+                    let mut bytes = [0; 4];
+                    bytes[..chunk.len()].copy_from_slice(chunk);
+                    u32::from_le_bytes(bytes)
+                })
+                .collect();
+            CreateIconFromResourceEx(words.as_ptr().cast(), length, 1, 0x00030000, size, size, 0)
+        };
+        Self {
+            large: load(0, 32),
+            small: load(1, 16),
+        }
+    }
+}
+
+impl Drop for Icons {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.large.is_null() {
+                DestroyIcon(self.large);
+            }
+            if !self.small.is_null() {
+                DestroyIcon(self.small);
+            }
+        }
+    }
+}
+
+struct Window(HWND, #[allow(dead_code)] Icons);
 impl Drop for Window {
     fn drop(&mut self) {
         unsafe {
             UnregisterHotKey(self.0, GLOBAL_SHOW as i32);
             UnregisterHotKey(self.0, GLOBAL_EDIT as i32);
             DestroyWindow(self.0);
+            UnregisterClassW(wide("TokTock.Desktop").as_ptr(), GetModuleHandleW(null()));
         }
     }
 }
@@ -975,6 +1219,7 @@ impl Drop for Window {
 fn open_window(p: Profile) -> Result<Window> {
     let class = wide("TokTock.Desktop");
     let title = wide(TITLE);
+    let icons = Icons::load();
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let instance = GetModuleHandleW(null());
@@ -983,6 +1228,7 @@ fn open_window(p: Profile) -> Result<Window> {
             lpfnWndProc: Some(window_proc),
             lpszClassName: class.as_ptr(),
             hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+            hIcon: icons.large,
             ..WNDCLASSW::default()
         };
         ensure!(
@@ -1008,7 +1254,9 @@ fn open_window(p: Profile) -> Result<Window> {
             "Cannot open the desktop window: {}",
             std::io::Error::last_os_error()
         );
-        Ok(Window(hwnd))
+        SendMessageW(hwnd, WM_SETICON, ICON_SMALL as usize, icons.small as LPARAM);
+        SendMessageW(hwnd, WM_SETICON, ICON_BIG as usize, icons.large as LPARAM);
+        Ok(Window(hwnd, icons))
     }
 }
 
@@ -1064,6 +1312,9 @@ fn launch(home: Home) -> Result<()> {
     }
     let mut app = Desktop {
         hwnd,
+        opacity: None,
+        opacity_attempt: None,
+        opacity_saved: None,
         rt,
         prefs,
         terminal: Terminal::new(TestBackend::new(1, 1))?,
@@ -1074,6 +1325,10 @@ fn launch(home: Home) -> Result<()> {
         utf16: None,
         last_second: 0,
         hidden: false,
+        wheel: 0,
+        fit_overview: true,
+        last_page: Page::Summary,
+        inline_size: None,
     };
     if !hotkeys {
         app.prefs.profiles[2].passive = false;

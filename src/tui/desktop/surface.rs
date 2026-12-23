@@ -1,3 +1,6 @@
+#[path = "text.rs"]
+mod text;
+
 use super::{CLOSE_CELLS, MENU_CELLS, preferences::Profile, wide};
 use anyhow::{Result, ensure};
 use ratatui::{
@@ -83,17 +86,19 @@ impl Drop for Dib {
 pub(super) struct Surface {
     out: Dib,
     mask: Dib,
+    text_mask: Dib,
     regular: HFONT,
     bold: HFONT,
     prior_font: HGDIOBJ,
+    text: Option<text::Text>,
     pub cell: (i32, i32),
     pub dpi: u32,
     pub size: (i32, i32),
     pub points: i32,
 }
 
-fn font(points: i32, dpi: u32, bold: bool) -> HFONT {
-    let family = wide("Consolas");
+fn font(points: i32, dpi: u32, bold: bool, family: &str) -> HFONT {
+    let family = wide(family);
     unsafe {
         CreateFontW(
             -((points * dpi as i32 + 36) / 72),
@@ -269,8 +274,15 @@ impl Surface {
     pub fn new(size: (i32, i32), points: i32, dpi: u32) -> Result<Self> {
         let out = Dib::new(size.0, size.1)?;
         let mask = Dib::new(size.0, size.1)?;
-        let regular = font(points, dpi, false);
-        let bold = font(points, dpi, true);
+        let text_mask = Dib::new(size.0, size.1)?;
+        let text = text::Text::new(points, dpi).ok();
+        let family = if text.as_ref().is_some_and(|t| t.cascadia) {
+            "Cascadia Mono"
+        } else {
+            "Consolas"
+        };
+        let regular = font(points, dpi, false, family);
+        let bold = font(points, dpi, true, family);
         if regular.is_null() || bold.is_null() {
             unsafe {
                 DeleteObject(regular);
@@ -290,9 +302,11 @@ impl Surface {
         Ok(Self {
             out,
             mask,
+            text_mask,
             regular,
             bold,
             prior_font,
+            text,
             dpi,
             size,
             points,
@@ -351,6 +365,47 @@ impl Surface {
                     );
                 }
                 x = end;
+            }
+        }
+        // Direct2D owns its target pixels; keep GDI cell shapes in a separate mask.
+        if let Some(renderer) = &self.text {
+            let bounds = RECT {
+                left: 0,
+                top: 0,
+                right: width,
+                bottom: height,
+            };
+            if renderer
+                .draw(
+                    windows::Win32::Graphics::Gdi::HDC(self.text_mask.dc),
+                    bounds,
+                    &text,
+                )
+                .is_err()
+            {
+                self.text = None;
+            } else {
+                let text_pixels = self.text_mask.pixels();
+                for (shape, text) in self.mask.pixels().iter_mut().zip(text_pixels) {
+                    *shape = (*shape & 255).max(*text & 255);
+                }
+            }
+        }
+        if self.text.is_none() {
+            for (bounds, label, bold) in &text {
+                unsafe {
+                    SelectObject(self.mask.dc, if *bold { self.bold } else { self.regular });
+                    ExtTextOutW(
+                        self.mask.dc,
+                        bounds.left,
+                        bounds.top,
+                        ETO_CLIPPED,
+                        bounds,
+                        label.as_ptr(),
+                        label.len() as u32,
+                        null(),
+                    );
+                }
             }
         }
         let mask = self.mask.pixels();
@@ -431,7 +486,7 @@ impl Surface {
         bottom: i32,
         label: &str,
         bold: bool,
-        text: &mut Vec<u16>,
+        text: &mut Vec<(RECT, Vec<u16>, bool)>,
     ) {
         let bounds = RECT {
             left: x,
@@ -442,26 +497,14 @@ impl Surface {
         if cell_shape(self.mask.dc, bounds, label) {
             return;
         }
-        text.clear();
-        text.extend(label.encode_utf16());
-        unsafe {
-            SelectObject(self.mask.dc, if bold { self.bold } else { self.regular });
-            ExtTextOutW(
-                self.mask.dc,
-                x,
-                y,
-                ETO_CLIPPED,
-                &bounds,
-                text.as_ptr(),
-                text.len() as u32,
-                null(),
-            );
-        }
+        text.push((bounds, label.encode_utf16().collect(), bold));
     }
 }
 
 impl Drop for Surface {
     fn drop(&mut self) {
+        // Release the DC render target before its bound text-mask DC.
+        self.text.take();
         unsafe {
             SelectObject(self.mask.dc, self.prior_font);
             DeleteObject(self.regular);
@@ -473,6 +516,45 @@ impl Drop for Surface {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn directwrite_produces_grayscale_coverage_inside_the_cell() {
+        for dpi in [96, 144, 192] {
+            let mut mask = Dib::new(128, 64).unwrap();
+            let renderer = text::Text::new(12, dpi).unwrap();
+            let cell = RECT {
+                left: 4,
+                top: 4,
+                right: 112,
+                bottom: 56,
+            };
+            renderer
+                .draw(
+                    windows::Win32::Graphics::Gdi::HDC(mask.dc),
+                    RECT {
+                        left: 0,
+                        top: 0,
+                        right: 128,
+                        bottom: 64,
+                    },
+                    &[(cell, "Aa09 日".encode_utf16().collect(), false)],
+                )
+                .unwrap();
+            let mut has_edge = false;
+            for (i, &pixel) in mask.pixels().iter().enumerate() {
+                let [b, g, r, _] = pixel.to_le_bytes();
+                assert_eq!((b, g), (g, r));
+                let x = (i % 128) as i32;
+                let y = (i / 128) as i32;
+                if x < cell.left || x >= cell.right || y < cell.top || y >= cell.bottom {
+                    assert_eq!(b, 0);
+                }
+                has_edge |= b > 0 && b < 255;
+            }
+            assert!(has_edge, "no antialiasing at {dpi} DPI");
+        }
+    }
+
     #[test]
     fn background_and_glyph_alpha_are_independent() {
         let ink = pixel([255, 40, 20], 128);

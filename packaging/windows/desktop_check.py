@@ -43,6 +43,9 @@ style = api(user, "GetWindowLongPtrW", longptr, hwnd, c.c_int)
 resize = api(user, "SetWindowPos", w.BOOL, hwnd, hwnd, c.c_int, c.c_int, c.c_int, c.c_int, w.UINT)
 post = api(user, "PostMessageW", w.BOOL, hwnd, w.UINT, w.WPARAM, w.LPARAM)
 send = api(user, "SendMessageW", w.LPARAM, hwnd, w.UINT, w.WPARAM, w.LPARAM)
+class_value = api(user, "GetClassLongPtrW", w.WPARAM, hwnd, c.c_int)
+extract_icon = api(c.WinDLL("shell32"), "ExtractIconExW", w.UINT, w.LPCWSTR,
+                   c.c_int, ptr, ptr, w.UINT)
 dc = api(user, "GetDC", w.HDC, hwnd)
 release_dc = api(user, "ReleaseDC", c.c_int, hwnd, w.HDC)
 compatible_dc = api(gdi, "CreateCompatibleDC", w.HDC, w.HDC)
@@ -140,7 +143,14 @@ def screen_png(window, output):
 
 def verify(app):
     preference = app.home / "config/desktop.toml"
+    require(extract_icon(str(app.exe), -1, None, None, 0) >= 1,
+            "portable executable has no Windows icon resource")
+    app.cfg.parent.mkdir(parents=True, exist_ok=True)
+    app.cfg.write_text("[ui]\nhover_expand = false\n", encoding="utf-8")
     with desktop(app) as (window, process, startup):
+        for kind, class_property in [(0, -34), (1, -14)]:
+            require(send(window, 0x7F, kind, 0) or class_value(window, class_property),
+                    "desktop window has no custom icon for a required size")
         # Use the native command with neither a console nor an attached terminal.
         observe(lambda: app.db.is_file(), "desktop did not start the shared collector")
         before = window_rect(window)
@@ -158,6 +168,16 @@ def verify(app):
         report = observe(finished, "desktop synthetic scan did not complete")
         require(report["total_tokens"] == 2727, "desktop and CLI disagree on the synthetic usage")
         change(window, 0x102, ord("1"))  # WM_CHAR opens Overview through the shared key handler.
+        expanded = window_rect(window)
+        change(window, 0x100, 0x1B)  # Escape selects the shared Compact page.
+        observe(lambda: window_rect(window)[3] < expanded[3], "Compact page did not shrink the window")
+        change(window, 0x100, 0x0D)  # Enter returns to Overview.
+
+        def overview_bounds():
+            current = window_rect(window)
+            return current if current[2] == expanded[2] and current[3] >= expanded[3] else None
+
+        observe(overview_bounds, "Overview did not restore the expanded window")
         change(window, 0x102, ord(" "))  # Pin the page before capturing or measuring it.
         out = ROOT / "dist" / "TokTock-desktop-synthetic.png"
         capture = screen_png(window,out)
@@ -172,6 +192,10 @@ def verify(app):
             desktop_metrics = idle(handle,15,1)
         finally:
             close_handle(handle)
+        # Fit Overview once its content arrives. Save the settled geometry that
+        # the application will persist as it leaves Standard for Compact.
+        standard = window_rect(window)
+        new_size = standard[2:]
         change(window,0x100,0x77)  # F8
         observe(lambda: window_rect(window)[2:] != new_size, "Compact profile was not selected")
         change(window,0x100,0x78)  # F9
@@ -199,7 +223,8 @@ def verify(app):
         require(window_rect(window)[0] > -200000, "off-screen restore failed")
         require(style(window,-20) & 8, "overlay mode was not restored")
         change(window, 0x100, 0x76)  # F7
-        observe(lambda: window_rect(window) == standard, "Standard geometry was not restored")
+        observe(lambda: window_rect(window) == standard,
+                f"Standard geometry was not restored to {standard!r}")
     with ExitStack() as stack:
         terminal = Interactive(console_helper(app),stack)
         terminal.expect("Enter Details")

@@ -217,8 +217,15 @@ def exercise(app):
     for name in ("crash", "malformed", "oversize"):
         check_limits(run(name), None, None, "error")
     check_limits(run(), 68, 23, "available")
-    result = command(app, "tui", "--once")
-    assert "68%" in result and "5h" not in result and "Reset" not in result
+    for weekly, short in [(True, True), (True, False), (False, True)]:
+        configure(app, extra=(
+            f"[ui]\nshow_weekly_limit={str(weekly).lower()}\n"
+            f"show_short_term_limit={str(short).lower()}"
+        ))
+        result = command(app, "tui", "--once")
+        assert ("68%" in result) == weekly, result
+        assert ("23%" in result) == short, result
+        assert "Reset" not in result, result
     saved = digest(app.quota)
     command(app, "rebuild")
     assert digest(app.quota) == saved
@@ -338,8 +345,8 @@ def exercise_account(app):
     cached = digest(db)
     assert digest(app.db) == before
     result = command(app, "tui", "--once")
-    assert "Codex account usage" in result and "5607640207" in result
-    assert "service-reported" in result and "5h " not in result
+    assert "Codex account usage" in result and "Lifetime tokens 5.61G" in result, result
+    assert "App Server" in result and "5h " not in result, result
     before = digest(app.db)
 
     def get(rpc, i):
@@ -507,7 +514,7 @@ def windows_ui(app):
         try:
             ui.expect("Enter Details")
             ui.send(" ")
-            ui.expect("5607640207")
+            ui.expect("Lifetime tokens 5.61G")
             mode(app, "account-empty")
             reads = count(app, ACCOUNT_USAGE)
             ui.send("l")

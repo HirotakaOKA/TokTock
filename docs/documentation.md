@@ -1,6 +1,6 @@
 # TokTock user guide
 
-TokTock 0.3.0 is a portable app for Windows x64. It reads usage from local Codex CLI and Claude Code session logs. Normal scans work offline. The dashboard collects changes while it runs and catches up on the next launch.
+TokTock 0.4.0 is a portable app for Windows x64. It reads usage from local Codex CLI and Claude Code session logs. Normal scans work offline. The dashboard collects changes while it runs and catches up on the next launch.
 
 ## Start and exit
 
@@ -20,7 +20,7 @@ The total is uncached input plus cache reads, cache writes, and output. Codex in
 
 TokTock reconciles Codex cumulative and incremental counts and checks for repeated Claude Code responses. Records without timestamps stay out of calendar totals. TokTock never substitutes a file's modification time. **Diagnostics** shows the number of undated responses and their token count.
 
-`K` means thousand, `M` means million, and `B` means billion. These figures describe recorded usage. They cannot determine charges or how much quota remains.
+Token counts up to 1,000,000 display as whole numbers by default. Larger counts use SI prefixes such as `1.25M` or `2.00G`. These figures describe recorded usage. They cannot determine charges or how much quota remains.
 
 ### Model shares and charts
 
@@ -34,21 +34,23 @@ Press `Enter` for **Overview** or `2` for a larger **Trend** chart. Select an in
 
 **Codex limits** starts off. To use it, sign in with ChatGPT in the official Codex CLI or the official Windows Codex app. For a standalone CLI, install it in a trusted location on `PATH`, choose ChatGPT in `codex login`, and confirm your sign-in with `codex login status`. TokTock uses the managed ChatGPT login for the built-in OpenAI provider. Token collection works without this setup. There is no Claude Code limit check.
 
-Press `4`, select **Codex limits** below **Shares**, press `Space`, then `s`. This allows the official CLI to connect for account verification and quota checks. It does not enable update downloads. Turn the same switch off to stop checks. Use the same TokTock home in the dashboard, CLI and MCP.
+Press `4`, select **Codex limits**, press `Space`, then `s`. This allows the official CLI to connect for account verification and quota checks. Turn the same switch off to stop checks. Use the same TokTock home in the dashboard, CLI and MCP.
 
 Press `5` for **Demand**. Set independent **7d voluntary cap (%)** and **5h voluntary cap (%)** in Settings. A cap of 25% reserves 75% of the named window. The official maximum remains 100% for each window.
 
+- The two usage graphs show observed readings as solid lines and projected usage as dots. The vertical marker shows the current time. Each projection uses the pace over **Demand lookback (min)** and extends up to **Demand horizon (min)**, ending earlier at a confirmed reset or 100%. Both settings default to 360 minutes and accept 15 to 1,440 minutes.
 - The Demand view shows the official reading and reset, elapsed time, budget to the cap, and conditional arrival times. `pp/h` means percentage points per hour. The short and medium lookbacks are up to 30 minutes and 3 hours for 5h, and 6 and 24 hours for 7d. Each needs observations at least one third of the requested span apart. The estimate uses the medium pace when supported and otherwise uses the short pace.
 - The projection starts at the last official reading. The displayed unused budget and its average pace use the last observed usage and the time left now. The pace cut and demand index include the estimated time since that reading. A reported restriction, a reached voluntary cap, and a projected crossing have separate labels. Overview shows the main alerts without interrupting input.
 - Enable **Adaptive forecast** to evaluate low, typical and high scenarios from the latest 28 days of comparable UTC weekday/hour observations and the live pace. Each future hour needs observations on at least three dates and an hour of total coverage. Any unsupported hour falls back to the basic forecast. The scenarios are conditional. A positive **Demand plan (min)** allocates each window’s voluntary budget to a continuous work block starting now. The plan reports caps separately and assesses only the portion before each confirmed reset.
 
 Press `6` for **Activity**. The heatmap shows 364 local calendar days, in Monday-to-Sunday rows. `p` and `m` apply provider and model filters. `o` cycles projects by their saved identifiers. `?` marks days with no matching records. This is local log coverage. The Codex account total has its own coverage on Overview. Press `1` or `2` to return.
 
-On Overview, Left/Right opens Trend and changes its range. Trend shows the selected range, date bounds, effective interval and filter. Left/Right changes the aggregation period on Breakdown. Demand and Activity keep their own time scope.
+Left/Right changes the displayed range within **Overview** and **Trend**. Trend shows the selected range, date bounds, effective interval and filter. Left/Right changes the aggregation period on **Breakdown**. Both Trend and Breakdown highlight the current range at the top.
 
 
 - **Codex 7d** shows the percentage **used** in the official seven-day window. At 0% the track is empty. At 100% it is full. A narrow terminal can show a shorter bar or just the number. The meter is independent of **Week**, log folders, model and provider filters.
-- Open **Overview** with `Enter` or hover. **Read** shows the last successful capture. **Reset** and the countdown come from the time Codex supplied. Times use the time zone in **Settings**, initially `Asia/Tokyo`. When Codex reports only one window, the other shows **UNKNOWN**. Scroll if the lines do not fit. Press `Space` to keep the view open.
+- Open **Overview** with `Enter` or hover. **Read** shows the last successful capture. **Reset** and the countdown come from the time Codex supplied. Times use the time zone in **Settings**, initially `Asia/Tokyo`. Use **Show 7d limit** and **Show 5h limit** to control which windows appear in Overview and compact views. Demand and online reads still use the available windows.
+- When Codex reports usage for only one window, the other shows **UNKNOWN** in the Overview and Demand details if that row is visible.
 - A single `!` or double `!!` next to a percentage marks your warning or critical threshold. Only Codex can say whether ordinary usage is allowed or a limit was reached. Neither the color nor the countdown determines that.
 - The dashboard checks on startup, every five minutes and after change notifications. Press `l` (lowercase L) to refresh or click **l Refresh** in **Overview** or **Diagnostics**. Closing details keeps checks running. The countdown changes locally without contacting Codex.
 - To refresh without opening the dashboard, run `.\toktock.exe quota --refresh`. To read the last verified result, run `.\toktock.exe quota`. Both honor the switch. The [read-only MCP tool](MCP_CONTRACT.md#codex-quota) also works with the dashboard closed.
@@ -69,7 +71,7 @@ TokTock needs a Codex CLI that supplies the active user and workspace. On Window
 
 ## Read Codex account usage
 
-In **Settings** (`4`), turn on **Codex account usage** with `Space`, then save with `s`. The switch starts off and uses the same managed ChatGPT login as **Codex limits**. Account usage was verified with Codex CLI 0.179.0. Open **Overview** (`1`) for the lifetime token count and latest dated bucket. Press `l` or run `.\toktock.exe quota --refresh` to refresh. The [read-only MCP tool](MCP_CONTRACT.md#codex-account-usage) returns the summary and all reported daily buckets from the latest saved reading.
+In **Settings** (`4`), turn on **Codex account usage** with `Space`, then save with `s`. The switch starts off and uses the same managed ChatGPT login as **Codex limits**. Account usage was verified with Codex CLI 0.179.0. The lifetime token count and latest daily bucket appear at the bottom of **Overview** (`1`). For all reported days, open **Trend** (`2`), press `a` for App Server usage, and use `Up` and `Down` to select a date. Press `l` or run `.\toktock.exe quota --refresh` to refresh. The [read-only MCP tool](MCP_CONTRACT.md#codex-account-usage) returns the latest saved reading.
 
 These values come from the official App Server and use the service's counting rules. TokTock keeps the supplied dates and records missing values as unknown. The inclusion of CLI, Cloud and regular ChatGPT activity is unverified. **Today**, **Week**, **Month** and other local-log totals continue to use only local records. [App Server token usage](https://learn.chatgpt.com/docs/app-server#7-token-usage-chatgpt)
 
@@ -81,9 +83,9 @@ These shortcuts apply outside **Settings** and text fields.
 |---|---|
 | Open **Overview** | `Enter` in the compact view, or `1` |
 | Pin or unpin | `Space` opens and pins **Overview** from the compact view. In a detail view, `Space` or `Enter` toggles the pin. |
-| Choose a view | `1` **Overview**, `2` **Trend**, `3` **Breakdown**, `4` **Settings**, `d` **Diagnostics**, `?` or `F1` **Help** |
-| Cycle views | `Tab` and `Shift+Tab` cycle through **Overview**, **Trend**, **Breakdown**, and **Diagnostics**. |
-| Change range | `Left` and `Right`, or `[` and `]`, change the trend range. In **Breakdown**, they switch between **Today**, **Week**, and **Month**. |
+| Choose a view | `1` **Overview**, `2` **Trend**, `3` **Breakdown**, `4` **Settings**, `5` **Demand**, `6` **Activity**, `d` **Diagnostics**, `?` or `F1` **Help** |
+| Cycle views | `Tab` and `Shift+Tab` cycle through **Overview**, **Trend**, **Breakdown**, **Demand**, and **Diagnostics**. |
+| Change range | `Left` and `Right`, or `[` and `]`, change the range in the current **Overview** or **Trend** tab. In **Breakdown**, they switch between **Today**, **Week**, and **Month**. |
 | Change interval | `g` cycles through automatic, hourly, daily, weekly, and monthly intervals. |
 | Enter dates | Press `c`, enter a range such as `2026-05-01..2026-05-07`, then press `Enter`. Both dates count. |
 | Select an interval or scroll | `Up` and `Down`, `k` and `j`, `PageUp` and `PageDown`, or `Home` and `End` |
@@ -94,7 +96,7 @@ These shortcuts apply outside **Settings** and text fields.
 | Refresh logs | `r` checks for changes. `R` rereads the files, including previously scanned lines. |
 | Return or quit | `Esc` returns to the compact view. `q` exits. |
 
-Unpinned details collapse after 8 idle seconds by default. **Settings** and date entry stay open. If the terminal reports focus changes, the timer pauses while you use another window and starts over when you return.
+Overview stays expanded by default. Turn on **Auto compact** to collapse unpinned details after the configured delay, initially 8 seconds. **Settings** and date entry stay open. If the terminal reports focus changes, the timer pauses while you use another window and starts over when you return.
 
 On terminals that report mouse movement, move the pointer inside the compact frame to open **Overview**. You can also click inside the frame or use the wheel to scroll through details. Turn off hover expansion in **Settings** if you want to select terminal text. The terminal controls its own window frame, transparency, and always-on-top behavior.
 
@@ -106,7 +108,7 @@ Custom ranges can span up to 3,660 days. For long ranges, TokTock can switch to 
 
 ## Change settings
 
-Press `4` for **Settings**. Use `Tab`, `Shift+Tab`, `Up`, or `Down` to move between rows. Use `Left` and `Right` to choose a value or `Space` to toggle a switch.
+Press `4` for **Settings**. The editor shows the active group at the top: General, Visual, Advanced, or Other. Use `Tab`, `Shift+Tab`, `Up`, or `Down` to move between rows. Use `Left` and `Right` to choose a value or `Space` to toggle a switch.
 
 Press `Enter` to edit text. Use `Ctrl+U` to clear the field, `Enter` to accept the value, or `Esc` to cancel the edit. Outside a field, press `s` to save or `Esc` to discard unsaved changes.
 
@@ -127,7 +129,9 @@ Press `Enter` to edit text. Use `Ctrl+U` to clear the field, `Enter` to accept t
 
 You can also choose the starting view, grouping, provider, trend range, interval, and display units. Saving restores the configured defaults for the view's filters and range.
 
-In the detailed view, the face changes beside the time zone. If the terminal is too narrow for both, TokTock shows the time zone first. ASCII borders use `:)` while idle and `:o` during scans. The default idle faces are 🙂 😒 🥺 😑 😐 🤑 🥳 🫪. To add faces directly in `config/config.toml`, set `extra_idle_emoji = ["🤓", "☺"]` in the existing `[ui]` section. To override the scan face, set `scan_emoji` in the same section. Each entry must be a single visible symbol that fits in at most two terminal cells.
+Token display defaults to SI prefixes above 1,000,000. Choose `scientific` for exponent notation or `exact` for full counts. The `decimal_places` setting controls precision from 0 to 6, with a default of 2. Existing `auto` settings use SI formatting. The `k` and `m` settings retain their previous behavior. Stored values and MCP responses remain unchanged.
+
+In the terminal's detailed view, the face changes beside the time zone. If the terminal is too narrow for both, TokTock shows the time zone first. ASCII borders use `:)` while idle and `:o` during scans. The default idle faces are 🙂 😒 🥺 😑 😐 🤑 🥳 🫪. To add faces directly in `config/config.toml`, set `extra_idle_emoji = ["🤓", "☺"]` in the existing `[ui]` section. To override the scan face, set `scan_emoji` in the same section. Each entry must be a single visible symbol that fits in at most two terminal cells. Desktop shows a scan marker beside the time zone and uses DirectWrite grayscale text.
 
 If you edit `config/config.toml` directly, the optional section below shows the defaults. Edit an existing section in place. The dashboard omits this section when all values match the defaults.
 
@@ -143,7 +147,7 @@ critical_percent = 90
 
 ### Adjust the logo, colors, and layout
 
-The violet T grows and recedes, followed by the cyan T. In **Overview**, the wave travels from the first T to the last K. The shadows move with the letters. Both logos settle back into their original shape. The totals, meter, chart and mouse targets stay in place.
+On the first **Overview** visit, the large wordmark pulses and holds for three seconds when it fits. It then shrinks and fades as the data moves up. A small T stays at the upper right if the content leaves room. In the compact view the violet T grows and recedes, followed by the cyan T, and both return to their resting size.
 
 Press `4` and move to the logo settings below **Color depth**. Use `Space` to toggle a switch, `Enter` to edit a value, and `s` to save.
 
@@ -299,9 +303,10 @@ From the extracted folder, run `.\toktock.exe desktop`. You can also create a Wi
 
 - **F6** or the title bar **Menu** opens window options. Drag the title bar to move and drag an edge to resize. Lock position and size to keep the window in place.
 - **F7** selects Standard. It uses the existing dashboard, views, keyboard controls, and logo motion. **F8** selects Compact. Its options control which quota countdown, pace, prediction, and alert lines appear beside the separate weekly and five-hour readings. Enable Codex limits in Standard Settings to see readings.
+- In Standard, `Esc` selects the compact view and shrinks the window. `Enter` restores Overview. Use the mouse wheel to read rows that extend below the window.
 - **F9** selects Overlay. It stays above standard windows. Toggle click-through or non-activating clicks independently. Click-through ignores all pointer input. Non-activating clicks keep the current application's keyboard focus.
 - **Ctrl+Alt+F9** hides or shows the window. **Ctrl+Alt+F10** restores input in Overlay or puts it back into click-through mode. If either shortcut is unavailable, the options that could make the window unreachable stay disabled. TokTock registers those two shortcuts with Windows and does not monitor other applications' keystrokes.
-- Adjust the font and cycle whole-window, background and text/graph opacity from Menu. **Clear background** keeps the title bar and characters visible. You can make glyphs translucent separately.
+- Adjust the font size from **Menu**, or choose **Opacity…** for live whole-window, background, and text/graph sliders. Use `Tab` and the arrow keys to adjust a slider with the keyboard. Set **Background** to `0%` for a clear background. Changes apply to the current window mode.
 - The desktop window saves geometry and options for each mode in `config/desktop.toml` and restores the last mode. It moves an off-screen window into a connected monitor's work area. Leave this file in place to keep your choices. The terminal does not depend on this file.
 
 One desktop window can use a portable folder at a time. Token collection, quota readings, updates, and MCP continue to follow the existing offline and opt-in rules.

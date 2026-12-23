@@ -572,3 +572,44 @@ fn quota_forecast_breaks_on_missing_windows_gaps_and_clock_reversal() {
         Evidence::ResetUnknown
     );
 }
+
+#[test]
+fn demand_chart_stops_actuals_at_the_latest_read_and_caps_the_projection() {
+    let now = 1_800_000_000;
+    let cfg = Quota {
+        refresh_interval_seconds: 300,
+        ..Quota::default()
+    };
+    let window = |used_percent, resets_at| Window {
+        used_percent: Some(used_percent),
+        resets_at: Some(resets_at),
+        window_duration_mins: Some(300),
+    };
+    let sample = |seconds, window| forecast::Sample {
+        first: now - seconds,
+        last: now - seconds,
+        window,
+    };
+    let mut view = View {
+        short_term: Some(window(88, now + 900)),
+        captured_at: Some(now),
+        ..View::default()
+    };
+    view.history[1] = vec![
+        sample(600, Some(window(78, now + 900))),
+        sample(1200, Some(window(94, now - 900))),
+    ];
+    let plot = view.demand_chart(cfg, now + 60, false, 1800, 1800);
+    assert_eq!(plot.now, now + 60);
+    assert_eq!(plot.segments.len(), 2, "a reset must break the solid line");
+    let (from, to) = plot.projection.expect("same-cycle observations yield a slope");
+    assert_eq!((from.at, from.used), (now, 88.0));
+    assert_eq!((to.at, to.used), (now + 720, 100.0));
+    assert_eq!(plot.segments.last().unwrap().last(), Some(&from));
+    let short = view.demand_chart(cfg, now + 60, false, 1800, 240);
+    assert_eq!(short.projection.unwrap().1.at, now + 240);
+    assert!(view.demand_chart(cfg, now + 60, false, 300, 1800).projection.is_none());
+    assert!(view.demand_chart(cfg, now + 900, false, 1800, 1800).projection.is_none());
+    view.history[1].insert(0, sample(300, None));
+    assert!(view.demand_chart(cfg, now + 60, false, 1800, 1800).projection.is_none());
+}

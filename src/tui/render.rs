@@ -33,6 +33,7 @@ type Text = Line<'static>;
 
 mod amount;
 mod chart;
+mod demand_chart;
 mod limits;
 mod motion;
 mod navigation;

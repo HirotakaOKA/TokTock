@@ -43,6 +43,8 @@ enum Input {
     WeeklyCap,
     FiveHourCap,
     PlanMinutes,
+    DemandLookback,
+    DemandHorizon,
     Folder(fn(&mut Config) -> &mut Source, usize),
     Database,
 }
@@ -216,6 +218,16 @@ fn rows(cfg: &Config) -> Vec<Row> {
             "Demand plan (min)",
             cfg.quota.plan_minutes.to_string(),
             Text(PlanMinutes),
+        ),
+        Row(
+            "Demand lookback (min)",
+            cfg.quota.demand_lookback_minutes.to_string(),
+            Text(DemandLookback),
+        ),
+        Row(
+            "Demand horizon (min)",
+            cfg.quota.demand_horizon_minutes.to_string(),
+            Text(DemandHorizon),
         ),
         Row("Model limit", ui.max_models.to_string(), Text(Limit)),
         choice!("Group by", share_by, SHARES),
@@ -419,6 +431,20 @@ impl Input {
                     .parse()
                     .map_err(|_| anyhow::anyhow!("Use 0 to 1440 minutes for the demand plan."))?;
             }
+            Self::DemandLookback | Self::DemandHorizon => {
+                let minutes = value
+                    .trim()
+                    .parse::<u16>()
+                    .map_err(|_| anyhow::anyhow!("Use 15 to 1440 minutes for demand periods."))?;
+                if !(15..=1440).contains(&minutes) {
+                    anyhow::bail!("Use 15 to 1440 minutes for demand periods.");
+                }
+                if matches!(self, Self::DemandLookback) {
+                    cfg.quota.demand_lookback_minutes = minutes;
+                } else {
+                    cfg.quota.demand_horizon_minutes = minutes;
+                }
+            }
             Self::Database => cfg.storage.path = value.into(),
             Self::Folder(access, index) => {
                 let paths = &mut access(cfg).paths;
@@ -604,6 +630,8 @@ impl Row {
             Control::Text(Input::Collapse) => "1 to 3600 seconds",
             Control::Text(Input::QuotaRefresh) => "30 to 3600 seconds",
             Control::Text(Input::QuotaHistory) => "Keep 1 to 3650 days",
+            Control::Text(Input::DemandLookback) => "Measure pace over 15 to 1440 minutes",
+            Control::Text(Input::DemandHorizon) => "Show up to 15 to 1440 minutes from the reading",
             Control::Text(Input::QuotaWarning) => "1% to below critical",
             Control::Text(Input::QuotaCritical) => "Above warning to 100%",
             Control::Text(Input::WeeklyCap | Input::FiveHourCap) => "0 to 100% used",

@@ -42,6 +42,8 @@ pub struct Quota {
     pub adaptive_forecast: bool,
     #[serde(skip_serializing_if = "Quota::no_plan")]
     pub plan_minutes: u16,
+    pub demand_lookback_minutes: u16,
+    pub demand_horizon_minutes: u16,
 }
 
 impl Default for Quota {
@@ -57,6 +59,8 @@ impl Default for Quota {
             five_hour_cap_percent: 100,
             adaptive_forecast: false,
             plan_minutes: 0,
+            demand_lookback_minutes: 360,
+            demand_horizon_minutes: 360,
         }
     }
 }
@@ -447,6 +451,11 @@ impl Config {
         ensure!(
             self.quota.plan_minutes <= 1440,
             "Use 0 to 1440 minutes for the demand plan."
+        );
+        ensure!(
+            (15..=1440).contains(&self.quota.demand_lookback_minutes)
+                && (15..=1440).contains(&self.quota.demand_horizon_minutes),
+            "Use 15 to 1440 minutes for demand chart periods."
         );
         ensure!(
             !ui.show_metrics.is_empty()

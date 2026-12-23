@@ -81,3 +81,6 @@ weekly_cap_percent = 100
 five_hour_cap_percent = 100
 adaptive_forecast = false
 plan_minutes = 0
+# Demand chart periods in minutes (15 to 1440).
+demand_lookback_minutes = 360
+demand_horizon_minutes = 360

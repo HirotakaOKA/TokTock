@@ -331,7 +331,53 @@ pub(super) fn demand(a: &App, p: Palette, w: usize, now: i64) -> Vec<Text> {
     if !cfg.enabled {
         return vec![text("Enable Codex limits in Settings (4).", p.muted)];
     }
-    let mut lines = details(a, p, w, now);
+    let mut lines = vec![text("Source  Codex App Server", p.muted)];
+    lines.extend(super::demand_chart::wrapped(
+        "# observed  . forecast  | now",
+        w,
+        p,
+    ));
+    for (name, weekly) in [("7d", true), ("5h", false)] {
+        lines.push(text(format!("{name} usage (%)"), p.secondary));
+        let chart = v.demand_chart(
+            cfg,
+            now,
+            weekly,
+            i64::from(cfg.demand_lookback_minutes) * 60,
+            i64::from(cfg.demand_horizon_minutes) * 60,
+        );
+        lines.extend(super::demand_chart::render(
+            &chart,
+            &a.cfg.general.timezone,
+            w,
+            p,
+        ));
+        let reason = match chart.evidence {
+            Evidence::Missing => Some("No verified reading"),
+            Evidence::Stale => Some("Stale reading"),
+            Evidence::ResetUnknown => Some("Reset unconfirmed"),
+            Evidence::ResetDue => Some("Reset due"),
+            Evidence::InsufficientHistory => Some("Insufficient comparable history"),
+            Evidence::Ready if chart.projection.is_none() => {
+                Some("At 100% or forecast unavailable")
+            }
+            Evidence::Ready => None,
+        };
+        if let Some(reason) = reason {
+            lines.push(text(reason, p.muted));
+        } else if let Some((_, end)) = chart.projection {
+            let reset = if weekly { v.weekly } else { v.short_term }.and_then(|v| v.resets_at);
+            let reason = if end.used >= 100.0 {
+                "End at 100%"
+            } else if reset == Some(end.at) {
+                "End at reset"
+            } else {
+                "End at horizon"
+            };
+            lines.push(text(reason, p.muted));
+        }
+    }
+    lines.extend(details(a, p, w, now));
     let mut add = |line: String, style| {
         let mut row = String::new();
         for word in line.split_whitespace() {
@@ -345,7 +391,6 @@ pub(super) fn demand(a: &App, p: Palette, w: usize, now: i64) -> Vec<Text> {
         }
         lines.push(text(row, style));
     };
-    add("Source  Codex App Server".into(), p.muted);
     add(
         "Forecast assumes the measured pace continues.".into(),
         p.muted,
@@ -566,7 +611,7 @@ pub(super) fn online_details(
     lines: &mut Vec<Text>,
 ) -> std::ops::Range<usize> {
     let start = lines.len();
-    let clock_rows = if a.cfg.quota.enabled {
+    if a.cfg.quota.enabled {
         lines.extend(quota_details(a, p, w, now, false));
         for (name, weekly) in [("7d", true), ("5h", false)] {
             if if weekly {
@@ -583,8 +628,7 @@ pub(super) fn online_details(
         start + 1..lines.len()
     } else {
         start..start
-    };
-    clock_rows
+    }
 }
 
 pub(super) fn account_details(a: &App, p: Palette, w: usize, now: i64, lines: &mut Vec<Text>) {
@@ -694,14 +738,14 @@ pub(super) fn account_trend(a: &App, p: Palette, w: usize, h: usize) -> Vec<Text
     lines.push(text("Up/Down  Select day", p.muted));
     let count = h.saturating_sub(lines.len()).max(1).min(days.len());
     let start = k.saturating_sub(count / 2).min(days.len() - count);
-    for i in start..start + count {
+    for (i, day) in days.iter().enumerate().skip(start).take(count) {
         let style = if i == k { p.selected } else { p.secondary };
         let mark = if i == k { ">" } else { " " };
-        let row = format!("{mark} {}  {} tokens", days[i].start_date, value(i));
+        let row = format!("{mark} {}  {} tokens", day.start_date, value(i));
         if row.width() <= w {
             lines.push(text(row, style));
         } else {
-            lines.push(text(format!("{mark} {}", days[i].start_date), style));
+            lines.push(text(format!("{mark} {}", day.start_date), style));
             lines.push(text(format!("  {} tokens", value(i)), style));
         }
     }

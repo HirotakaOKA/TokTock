@@ -32,7 +32,7 @@ Press `Enter` for **Overview** or `2` for a larger **Trend** chart. Select an in
 
 ## Check Codex limits
 
-**Codex limits** starts off. To use it, install the official Codex CLI in a trusted location on `PATH`. Use `codex login` and choose ChatGPT. Confirm your sign-in with `codex login status`. TokTock uses the managed ChatGPT login for the built-in OpenAI provider. Token collection works without this setup. There is no Claude Code limit check.
+**Codex limits** starts off. To use it, sign in with ChatGPT in the official Codex CLI or the official Windows Codex app. For a standalone CLI, install it in a trusted location on `PATH`, choose ChatGPT in `codex login`, and confirm your sign-in with `codex login status`. TokTock uses the managed ChatGPT login for the built-in OpenAI provider. Token collection works without this setup. There is no Claude Code limit check.
 
 Press `4`, select **Codex limits** below **Shares**, press `Space`, then `s`. This allows the official CLI to connect for account verification and quota checks. It does not enable update downloads. Turn the same switch off to stop checks. Use the same TokTock home in the dashboard, CLI and MCP.
 
@@ -65,7 +65,7 @@ On Overview, Left/Right opens Trend and changes its range. Trend shows the selec
 
 TokTock hides stored readings when it cannot verify the current user and workspace, including after a logout or connection loss. It retries after failures with increasing delays. If another process changes the login or profile, restart the dashboard and connected MCP clients. The official CLI can cache a login and some credential stores do not signal changes.
 
-TokTock needs a Codex CLI that supplies the active user and workspace. On Windows, if Diagnostics asks for a newer CLI, run `where.exe codex` in the same launch environment and put a current official CLI installation first on `PATH`. Relaunch TokTock and any MCP clients after updating `PATH`. Use a trusted native installation or the supported Windows x64 npm layout. Relative paths, the current directory and the portable folder are skipped. A quota reply may omit its account ID. TokTock saves its figures only after verifying which user and workspace the reply belongs to. See [protocol details](LOG_FORMAT_RESEARCH.md#codex-account-limits-investigated-for-020).
+TokTock needs a Codex CLI that supplies the active user and workspace. On Windows, if the CLI is missing from `PATH` or its initial account response uses an older format, TokTock tries the CLI included with the official Codex app registered for the current Windows user. This also applies when you open `toktock.exe` directly. If Diagnostics still asks for a newer CLI, update the official Codex app or put a current standalone CLI first on `PATH`. Supported standalone layouts include the Windows x64 npm package. TokTock skips relative paths, the current directory and the portable folder. A quota reply may omit its account ID. TokTock saves its figures only after verifying which user and workspace the reply belongs to. See [protocol details](LOG_FORMAT_RESEARCH.md#codex-account-limits-investigated-for-020).
 
 ## Read Codex account usage
 

@@ -152,6 +152,7 @@ pub struct Ui {
     pub theme: String,
     pub start_view: String,
     pub hover_expand: bool,
+    pub auto_compact: bool,
     #[serde(skip_serializing_if = "is_true")]
     pub animate_logo: bool,
     pub compact_after_seconds: u64,
@@ -333,6 +334,7 @@ impl Default for Ui {
             theme: "dark".into(),
             start_view: "compact".into(),
             hover_expand: true,
+            auto_compact: false,
             animate_logo: true,
             logo_animation: LogoAnimation::default(),
             compact_after_seconds: 8,

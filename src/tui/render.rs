@@ -510,6 +510,25 @@ fn overview(
     (lines, logo_rows)
 }
 
+#[cfg(windows)]
+pub(super) fn overview_rows(a: &App, columns: u16) -> usize {
+    let w = usize::from(columns.min(160)).saturating_sub(2);
+    let w = if columns >= 34 {
+        w.saturating_sub(2)
+    } else {
+        w
+    };
+    let p = Palette::with_native_color(&a.cfg.ui, true);
+    let mut clock = None;
+    let lines = a.data.as_ref().map_or(2, |d| {
+        overview(a, d, p, w, 26, Timestamp::now().as_second(), &mut clock)
+            .0
+            .len()
+    });
+    // Border, tabs and the optional context line.
+    lines + 4
+}
+
 fn breakdown(a: &App, d: &Dashboard, p: Palette, w: usize) -> Vec<Text> {
     let t = d.mix;
     let mut lines = vec![heading(
@@ -1253,7 +1272,15 @@ pub(super) fn draw(frame: &mut Frame, a: &mut App) -> Option<wordmark::Mark> {
         Palette::new(&a.cfg.ui)
     };
     let compact = a.page == Page::Compact;
-    let rect = frame_size(frame.area(), compact);
+    let rect = if a.desktop_colors && !compact {
+        Rect {
+            width: frame.area().width.min(160),
+            height: frame.area().height.min(96),
+            ..frame.area()
+        }
+    } else {
+        frame_size(frame.area(), compact)
+    };
     a.area = rect;
     a.quota_target = Rect::default();
     a.countdown_visible = false;
@@ -1389,7 +1416,15 @@ pub(super) fn draw(frame: &mut Frame, a: &mut App) -> Option<wordmark::Mark> {
             0,
         ),
         (Some(d), Page::Compact) => cards(a, d, p, width, height, true),
-        (Some(d), Page::Summary) => overview(a, d, p, width, height, now, &mut clock_rows),
+        (Some(d), Page::Summary) => overview(
+            a,
+            d,
+            p,
+            width,
+            if a.desktop_colors { 26 } else { height.max(26) },
+            now,
+            &mut clock_rows,
+        ),
         (Some(d), Page::Activity) => (activity(a, d, p, width), 0),
         (Some(d), Page::Trend) => (trend(a, d, p, width, height), 0),
         (Some(d), Page::Models) => (breakdown(a, d, p, width), 0),

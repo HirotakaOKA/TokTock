@@ -14,6 +14,7 @@ paths = []
 theme = "dark"
 start_view = "compact"
 hover_expand = true
+auto_compact = false
 animate_logo = true
 compact_after_seconds = 8
 show_metrics = ["today", "week", "month", "model_share"]

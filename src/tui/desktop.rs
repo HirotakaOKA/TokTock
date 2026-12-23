@@ -68,6 +68,7 @@ enum Message {
     Focus(bool),
     Key(u16, bool, KeyModifiers),
     Mouse(u32, POINT),
+    Wheel(i16, POINT),
     Hotkey(usize),
 }
 
@@ -173,16 +174,12 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
         WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_MOUSEWHEEL => {
             let mut point = words(l);
             if msg == WM_MOUSEWHEEL {
-                unsafe {
-                    ScreenToClient(hwnd, &mut point);
+                if unsafe { ScreenToClient(hwnd, &mut point) } != 0 {
+                    enqueue(Message::Wheel((w >> 16) as u16 as i16, point));
                 }
-            }
-            let kind = if msg == WM_MOUSEWHEEL && ((w >> 16) as u16 as i16) < 0 {
-                WM_MOUSEHWHEEL
             } else {
-                msg
-            };
-            enqueue(Message::Mouse(kind, point));
+                enqueue(Message::Mouse(msg, point));
+            }
         }
         _ => return unsafe { DefWindowProcW(hwnd, msg, w, l) },
     }
@@ -455,6 +452,10 @@ struct Desktop {
     utf16: Option<u16>,
     last_second: i64,
     hidden: bool,
+    wheel: i32,
+    fit_overview: bool,
+    last_page: Page,
+    inline_height: Option<i32>,
 }
 
 impl Desktop {
@@ -514,11 +515,14 @@ impl Desktop {
             && r.bottom > r.top
         {
             let dpi = dpi(self.hwnd);
+            let height = self
+                .inline_height
+                .unwrap_or_else(|| dips(r.bottom - r.top, dpi));
             let current = self.edit();
             current.x = r.left;
             current.y = r.top;
             current.width = dips(r.right - r.left, dpi).clamp(300, 2048);
-            current.height = dips(r.bottom - r.top, dpi).clamp(130, 1400);
+            current.height = height.clamp(130, 1400);
             current.positioned = true;
         }
     }
@@ -528,8 +532,10 @@ impl Desktop {
             return;
         }
         self.save_rect();
+        self.inline_height = None;
         self.prefs.mode = mode;
         restore(self.hwnd, self.profile());
+        self.fit_overview = mode == Mode::Standard;
         self.apply_style();
         self.motion = render::Motion::default();
         if mode == Mode::Standard && self.rt.app.page == Page::Compact {
@@ -538,6 +544,7 @@ impl Desktop {
                 KeyModifiers::NONE,
             )));
         }
+        self.last_page = self.rt.app.page;
     }
 
     fn runtime_input(&mut self, event: Event) -> bool {
@@ -724,7 +731,17 @@ impl Desktop {
             26 => return Ok(false),
             _ => return Ok(true),
         }
-        if matches!(id, 8 | 9) && !p.locked {
+        if matches!(id, 8 | 9)
+            && !p.locked
+            && mode == Mode::Standard
+            && self.rt.app.page == Page::Summary
+        {
+            self.fit_overview = true;
+        }
+        if matches!(id, 8 | 9)
+            && !p.locked
+            && (mode != Mode::Standard || self.rt.app.page != Page::Summary)
+        {
             let enlarged = self.profile();
             let dpi = dpi(self.hwnd);
             let mut rect = RECT::default();
@@ -794,6 +811,9 @@ impl Desktop {
                     return Ok(true);
                 };
                 let (cw, ch) = surface.cell;
+                if p.x < 0 || p.y < 0 || p.x >= surface.size.0 || p.y >= surface.size.1 {
+                    return Ok(true);
+                }
                 if p.y < ch * 2 {
                     if kind == WM_LBUTTONDOWN {
                         let right = surface.size.0 - p.x;
@@ -811,8 +831,7 @@ impl Desktop {
                     let kind = match kind {
                         WM_MOUSEMOVE => MouseEventKind::Moved,
                         WM_LBUTTONDOWN => MouseEventKind::Down(MouseButton::Left),
-                        WM_MOUSEWHEEL => MouseEventKind::ScrollUp,
-                        _ => MouseEventKind::ScrollDown,
+                        _ => return Ok(true),
                     };
                     return Ok(self.runtime_input(Event::Mouse(MouseEvent {
                         kind,
@@ -820,6 +839,32 @@ impl Desktop {
                         row: ((p.y - ch * 2) / ch) as u16,
                         modifiers: modifiers(),
                     })));
+                }
+            }
+            Message::Wheel(delta, p) if self.mode() == Mode::Standard => {
+                let Some(surface) = &self.surface else {
+                    return Ok(true);
+                };
+                let (cw, ch) = surface.cell;
+                if p.x < 0 || p.y < ch * 2 || p.x >= surface.size.0 || p.y >= surface.size.1 {
+                    return Ok(true);
+                }
+                let column = (p.x / cw) as u16;
+                let row = ((p.y - ch * 2) / ch) as u16;
+                self.wheel += i32::from(delta);
+                while self.wheel.abs() >= 120 {
+                    let up = self.wheel > 0;
+                    self.wheel -= if up { 120 } else { -120 };
+                    self.runtime_input(Event::Mouse(MouseEvent {
+                        kind: if up {
+                            MouseEventKind::ScrollUp
+                        } else {
+                            MouseEventKind::ScrollDown
+                        },
+                        column,
+                        row,
+                        modifiers: modifiers(),
+                    }));
                 }
             }
             _ => {}
@@ -851,10 +896,62 @@ impl Desktop {
             self.dirty = true;
         }
         let mode = self.mode();
+        let page = self.rt.app.page;
+        if mode == Mode::Standard && self.last_page != page {
+            let mut rect = RECT::default();
+            if unsafe { GetWindowRect(hwnd, &mut rect) } != 0 {
+                if page == Page::Compact {
+                    self.inline_height = Some(dips(rect.bottom - rect.top, dpi));
+                    if !profile.locked {
+                        let ch = self.surface.as_ref().unwrap().cell.1;
+                        let compact_rows = if size.0 / self.surface.as_ref().unwrap().cell.0 >= 47 {
+                            5
+                        } else {
+                            8
+                        };
+                        rect.bottom = rect.top + (ch * (compact_rows + 2)).max(dp(130, dpi));
+                        position(hwnd, rect);
+                        self.last_page = page;
+                        self.dirty = true;
+                        return Ok(());
+                    }
+                } else if let Some(height) = self.inline_height.take() {
+                    if !profile.locked {
+                        rect.bottom = rect.top + dp(height, dpi);
+                        position(hwnd, rect);
+                        self.last_page = page;
+                        self.fit_overview = page == Page::Summary;
+                        self.dirty = true;
+                        return Ok(());
+                    }
+                }
+            }
+        }
         let surface = self.surface.as_mut().unwrap();
         let (cw, ch) = surface.cell;
         let cols = (size.0 / cw).clamp(1, 160) as u16;
         let rows = ((size.1 - ch * 2) / ch).clamp(1, 96) as u16;
+        if mode == Mode::Standard && self.last_page == Page::Compact && page == Page::Summary {
+            self.fit_overview = true;
+        }
+        self.last_page = page;
+        if mode == Mode::Standard
+            && self.fit_overview
+            && page == Page::Summary
+            && (self.rt.app.data.is_some() || self.rt.app.failure.is_some())
+        {
+            self.fit_overview = false;
+            if !profile.locked {
+                let needed = render::overview_rows(&self.rt.app, cols).min(96) as i32;
+                let mut rect = RECT::default();
+                if needed > i32::from(rows) && unsafe { GetWindowRect(hwnd, &mut rect) } != 0 {
+                    rect.bottom = rect.top + ch * (needed + 2);
+                    position(hwnd, rect);
+                    self.dirty = true;
+                    return Ok(());
+                }
+            }
+        }
         HIT.with(|h| {
             h.set(Hit {
                 title: ch * 2,
@@ -1074,6 +1171,10 @@ fn launch(home: Home) -> Result<()> {
         utf16: None,
         last_second: 0,
         hidden: false,
+        wheel: 0,
+        fit_overview: true,
+        last_page: Page::Summary,
+        inline_height: None,
     };
     if !hotkeys {
         app.prefs.profiles[2].passive = false;

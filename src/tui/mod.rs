@@ -386,7 +386,7 @@ pub fn run(home: Home, config_only: bool, single: bool) -> Result<()> {
         return once(&home, cfg);
     }
     let mut screen = Screen::enter()?;
-    screen.listen(cfg.ui.hover_expand);
+    screen.listen(true);
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
     let mut runtime = Runtime::new(home, cfg, config_only)?;
     let mut repaint = true;
@@ -398,7 +398,6 @@ pub fn run(home: Home, config_only: bool, single: bool) -> Result<()> {
             Tick::Idle => {}
             Tick::Quit => return Ok(()),
         }
-        screen.listen(runtime.app.cfg.ui.hover_expand);
         if repaint {
             terminal.draw(|frame| {
                 let mark = render::draw(frame, &mut runtime.app);

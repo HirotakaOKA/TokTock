@@ -140,6 +140,8 @@ def screen_png(window, output):
 
 def verify(app):
     preference = app.home / "config/desktop.toml"
+    app.cfg.parent.mkdir(parents=True, exist_ok=True)
+    app.cfg.write_text("[ui]\nhover_expand = false\n", encoding="utf-8")
     with desktop(app) as (window, process, startup):
         # Use the native command with neither a console nor an attached terminal.
         observe(lambda: app.db.is_file(), "desktop did not start the shared collector")
@@ -158,6 +160,17 @@ def verify(app):
         report = observe(finished, "desktop synthetic scan did not complete")
         require(report["total_tokens"] == 2727, "desktop and CLI disagree on the synthetic usage")
         change(window, 0x102, ord("1"))  # WM_CHAR opens Overview through the shared key handler.
+        expanded = window_rect(window)
+        change(window, 0x100, 0x1B)  # Escape selects the shared Compact page.
+        observe(lambda: window_rect(window)[3] < expanded[3], "Compact page did not shrink the window")
+        change(window, 0x100, 0x0D)  # Enter returns to Overview.
+
+        def overview_bounds():
+            current = window_rect(window)
+            return current if current[2] == expanded[2] and current[3] >= expanded[3] else None
+
+        standard = observe(overview_bounds, "Overview did not restore the expanded window")
+        new_size = standard[2:]
         change(window, 0x102, ord(" "))  # Pin the page before capturing or measuring it.
         out = ROOT / "dist" / "TokTock-desktop-synthetic.png"
         capture = screen_png(window,out)

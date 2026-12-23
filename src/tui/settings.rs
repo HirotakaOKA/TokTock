@@ -130,6 +130,11 @@ fn rows(cfg: &Config) -> Vec<Row> {
     items.extend([
         choice!("Start view", start_view, VIEWS),
         switch!("Expand on hover", ui.hover_expand, "Show details on hover"),
+        switch!(
+            "Auto compact",
+            ui.auto_compact,
+            "Return to compact when idle"
+        ),
         Row(
             "Collapse after (s)",
             ui.compact_after_seconds.to_string(),

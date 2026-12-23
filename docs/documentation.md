@@ -32,7 +32,7 @@ Press `Enter` for **Overview** or `2` for a larger **Trend** chart. Select an in
 
 ## Check Codex limits
 
-**Codex limits** starts off. To use it, install the official Codex CLI in a trusted location on `PATH`. Use `codex login` and choose ChatGPT. Confirm your sign-in with `codex login status`. TokTock uses the managed ChatGPT login for the built-in OpenAI provider. Token collection works without this setup. There is no Claude Code limit check.
+**Codex limits** starts off. To use it, sign in with ChatGPT in the official Codex CLI or the official Windows Codex app. For a standalone CLI, install it in a trusted location on `PATH`, choose ChatGPT in `codex login`, and confirm your sign-in with `codex login status`. TokTock uses the managed ChatGPT login for the built-in OpenAI provider. Token collection works without this setup. There is no Claude Code limit check.
 
 Press `4`, select **Codex limits**, press `Space`, then `s`. This allows the official CLI to connect for account verification and quota checks. Turn the same switch off to stop checks. Use the same TokTock home in the dashboard, CLI and MCP.
 
@@ -50,6 +50,7 @@ Left/Right changes the displayed range within **Overview** and **Trend**. Trend 
 
 - **Codex 7d** shows the percentage **used** in the official seven-day window. At 0% the track is empty. At 100% it is full. A narrow terminal can show a shorter bar or just the number. The meter is independent of **Week**, log folders, model and provider filters.
 - Open **Overview** with `Enter` or hover. **Read** shows the last successful capture. **Reset** and the countdown come from the time Codex supplied. Times use the time zone in **Settings**, initially `Asia/Tokyo`. Use **Show 7d limit** and **Show 5h limit** to control which windows appear in Overview and compact views. Demand and online reads still use the available windows.
+- When Codex reports usage for only one window, the other shows **UNKNOWN** in the Overview and Demand details if that row is visible.
 - A single `!` or double `!!` next to a percentage marks your warning or critical threshold. Only Codex can say whether ordinary usage is allowed or a limit was reached. Neither the color nor the countdown determines that.
 - The dashboard checks on startup, every five minutes and after change notifications. Press `l` (lowercase L) to refresh or click **l Refresh** in **Overview** or **Diagnostics**. Closing details keeps checks running. The countdown changes locally without contacting Codex.
 - To refresh without opening the dashboard, run `.\toktock.exe quota --refresh`. To read the last verified result, run `.\toktock.exe quota`. Both honor the switch. The [read-only MCP tool](MCP_CONTRACT.md#codex-quota) also works with the dashboard closed.
@@ -66,7 +67,7 @@ Left/Right changes the displayed range within **Overview** and **Trend**. Trend 
 
 TokTock hides stored readings when it cannot verify the current user and workspace, including after a logout or connection loss. It retries after failures with increasing delays. If another process changes the login or profile, restart the dashboard and connected MCP clients. The official CLI can cache a login and some credential stores do not signal changes.
 
-The tested protocol is Codex CLI 0.172.0-alpha.2. It uses experimental account and workspace fields. If a version or plan omits the identifiers, a provider is overridden, or an API key or alternate endpoint is selected in the environment, readings can be unavailable. Use a trusted native CLI installation or the supported Windows x64 npm layout. Relative paths, the current directory and the portable folder are skipped when finding the executable. TokTock never asks you to paste a token. See [protocol details](LOG_FORMAT_RESEARCH.md#codex-account-limits-investigated-for-020).
+TokTock needs a Codex CLI that supplies the active user and workspace. On Windows, if the CLI is missing from `PATH` or its initial account response uses an older format, TokTock tries the CLI included with the official Codex app registered for the current Windows user. This also applies when you open `toktock.exe` directly. If Diagnostics still asks for a newer CLI, update the official Codex app or put a current standalone CLI first on `PATH`. Supported standalone layouts include the Windows x64 npm package. TokTock skips relative paths, the current directory and the portable folder. A quota reply may omit its account ID. TokTock saves its figures only after verifying which user and workspace the reply belongs to. See [protocol details](LOG_FORMAT_RESEARCH.md#codex-account-limits-investigated-for-020).
 
 ## Read Codex account usage
 

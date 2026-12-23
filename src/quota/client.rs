@@ -14,7 +14,7 @@ use std::{
     process::{Child, Command, Stdio},
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
     },
     thread::{self, JoinHandle},
@@ -23,6 +23,55 @@ use std::{
 
 const RPC_TIMEOUT: Duration = Duration::from_secs(8);
 const MAX_LINE: usize = 1024 * 1024;
+
+pub(super) fn select_candidate<T>(
+    primary: Option<PathBuf>,
+    limits: bool,
+    mut open: impl FnMut(&Path) -> Result<T>,
+    mut verify: impl FnMut(&mut T) -> Result<()>,
+    fallback: impl FnOnce() -> Option<PathBuf>,
+    same_home: impl Fn(&T, &T) -> bool,
+) -> Result<T> {
+    let Some(path) = primary else {
+        if !limits {
+            return Err(Issue::Missing);
+        }
+        let mut candidate = open(&fallback().ok_or(Issue::Missing)?)?;
+        verify(&mut candidate)?;
+        return Ok(candidate);
+    };
+    let mut candidate = open(&path)?;
+    if !limits {
+        return Ok(candidate);
+    }
+    match verify(&mut candidate) {
+        Ok(()) => Ok(candidate),
+        Err(Issue::Incompatible) => {
+            let Some(other) = fallback() else {
+                return Err(Issue::Incompatible);
+            };
+            if path.as_os_str().eq_ignore_ascii_case(other.as_os_str())
+                || path
+                    .canonicalize()
+                    .ok()
+                    .zip(other.canonicalize().ok())
+                    .is_some_and(|(a, b)| a.as_os_str().eq_ignore_ascii_case(b.as_os_str()))
+            {
+                return Err(Issue::Incompatible);
+            }
+            let mut replacement = open(&other)?;
+            if !same_home(&candidate, &replacement) {
+                return Err(Issue::Identity);
+            }
+            verify(&mut replacement)?;
+            if !same_home(&candidate, &replacement) {
+                return Err(Issue::Changed);
+            }
+            Ok(replacement)
+        }
+        Err(error) => Err(error),
+    }
+}
 
 fn resolve(path: &OsStr, cwd: &Path, portable: &Path) -> Option<PathBuf> {
     let cwd = cwd.canonicalize().ok()?;
@@ -69,7 +118,7 @@ fn resolve(path: &OsStr, cwd: &Path, portable: &Path) -> Option<PathBuf> {
     })
 }
 
-fn command(portable: &Path) -> Result<Command> {
+fn validate_environment() -> Result<()> {
     // Never turn an environment-selected API/gateway identity into a different saved login.
     if [
         "OPENAI_API_KEY",
@@ -85,10 +134,11 @@ fn command(portable: &Path) -> Result<Command> {
     if env::var_os("CODEX_HOME").is_some_and(|home| !Path::new(&home).is_absolute()) {
         return Err(Issue::Identity);
     }
-    let cwd = env::current_dir().map_err(|_| Issue::Missing)?;
-    let exe = resolve(&env::var_os("PATH").ok_or(Issue::Missing)?, &cwd, portable)
-        .ok_or(Issue::Missing)?;
-    let mut cmd = Command::new(&exe);
+    Ok(())
+}
+
+fn command(exe: &Path) -> Result<Command> {
+    let mut cmd = Command::new(exe);
     cmd.current_dir(exe.parent().ok_or(Issue::Missing)?)
         .env_clear();
     for key in [
@@ -152,6 +202,7 @@ struct Signals {
     dirty: AtomicBool,
     changed: AtomicBool,
     closed: AtomicBool,
+    routing_ready: AtomicU64,
 }
 
 struct Reply {
@@ -167,7 +218,9 @@ fn incoming(mut v: Value, events: &Signals, tx: &SyncSender<Reply>) -> Result<()
         }
         match method {
             "account/rateLimits/updated" => events.dirty.store(true, Ordering::Release),
-            "account/updated" if v["params"]["reason"] == "workspaceRoutingReady" => (),
+            "account/updated" if v["params"]["reason"] == "workspaceRoutingReady" => {
+                events.routing_ready.fetch_add(1, Ordering::Release);
+            }
             "account/updated" | "account/login/completed" | "account/gatewayOAuth/changed" => {
                 events.changed.store(true, Ordering::Release)
             }
@@ -178,7 +231,8 @@ fn incoming(mut v: Value, events: &Signals, tx: &SyncSender<Reply>) -> Result<()
     let id = v["id"].as_u64().ok_or(Issue::Protocol)?;
     let result = if let Some(error) = v.get("error") {
         Err(match error["code"].as_i64() {
-            Some(-32601 | -32602) => Issue::Unsupported,
+            Some(-32601) => Issue::Unsupported,
+            Some(-32602) => Issue::Protocol,
             Some(-32600) => Issue::Unavailable,
             _ => Issue::Network,
         })
@@ -218,9 +272,7 @@ fn receive(
             events,
             tx,
         )?;
-        if events.changed.load(Ordering::Acquire) || events.dirty.load(Ordering::Acquire) {
-            worker.unpark();
-        }
+        worker.unpark();
     }
 }
 
@@ -266,11 +318,53 @@ pub(super) struct Client {
     events: Arc<Signals>,
     stop: Arc<AtomicBool>,
     watcher: Option<RecommendedWatcher>,
+    broken: bool,
+    session_supported: bool,
+    ready_seen: u64,
+    verified: bool,
+    home: PathBuf,
+    limits_selection: bool,
+    initial_owner: Option<Owner>,
 }
 
 impl Client {
-    pub fn open(root: &Path, stop: Arc<AtomicBool>) -> Result<Self> {
-        let child = command(root)?.spawn().map_err(|_| Issue::Missing)?;
+    pub fn open(root: &Path, stop: Arc<AtomicBool>, limits: bool) -> Result<Self> {
+        validate_environment()?;
+        let primary = env::current_dir()
+            .ok()
+            .and_then(|cwd| env::var_os("PATH").and_then(|path| resolve(&path, &cwd, root)));
+        select_candidate(
+            primary,
+            limits,
+            |exe| Self::open_at(exe, stop.clone(), limits),
+            |client| {
+                client.initial_owner = Some(client.owner()?);
+                Ok(())
+            },
+            || {
+                #[cfg(windows)]
+                {
+                    crate::windows::registered_codex()
+                }
+                #[cfg(not(windows))]
+                {
+                    None
+                }
+            },
+            |a, b| {
+                a.check().is_ok()
+                    && b.check().is_ok()
+                    && a.home
+                        .canonicalize()
+                        .ok()
+                        .zip(b.home.canonicalize().ok())
+                        .is_some_and(|(a, b)| a.as_os_str().eq_ignore_ascii_case(b.as_os_str()))
+            },
+        )
+    }
+
+    fn open_at(exe: &Path, stop: Arc<AtomicBool>, limits: bool) -> Result<Self> {
+        let child = command(exe)?.spawn().map_err(|_| Issue::Start)?;
         let (tx, rx) = mpsc::sync_channel(2);
         let events = Arc::new(Signals::default());
         let mut client = Self {
@@ -281,6 +375,13 @@ impl Client {
             events: events.clone(),
             stop,
             watcher: None,
+            broken: false,
+            session_supported: false,
+            ready_seen: 0,
+            verified: false,
+            home: PathBuf::new(),
+            limits_selection: limits,
+            initial_owner: None,
         };
         let pipe = client.child.stdout.take().ok_or(Issue::Closed)?;
         let worker = thread::current();
@@ -303,11 +404,14 @@ impl Client {
         let init = client.call("initialize", json!({
             "clientInfo": {"name":"toktock", "title":"TokTock", "version": env!("CARGO_PKG_VERSION")},
             "capabilities": {"experimentalApi":true, "requestAttestation":false, "explicitGatewayOauth":true}
-        }))?;
-        if let Some(home) = init["codexHome"].as_str() {
-            client.watcher = changes(Path::new(home), client.events.clone());
-        }
-        client.write(json!({"method":"initialized","params":{}}))?;
+        })).map_err(|_| Issue::Init)?;
+        let home = init["codexHome"].as_str().ok_or(Issue::Identity)?;
+        client.home = PathBuf::from(home);
+        client.watcher =
+            Some(changes(Path::new(home), client.events.clone()).ok_or(Issue::Identity)?);
+        client
+            .write(json!({"method":"initialized","params":{}}))
+            .map_err(|_| Issue::Init)?;
         Ok(client)
     }
 
@@ -324,9 +428,15 @@ impl Client {
         self.write(json!({"id":self.next,"method":method,"params":params}))?;
         let start = Instant::now();
         loop {
-            let remaining = RPC_TIMEOUT
-                .checked_sub(start.elapsed())
-                .ok_or(Issue::Timeout)?;
+            let timeout = if method == "account/read" {
+                Duration::from_secs(18)
+            } else {
+                RPC_TIMEOUT
+            };
+            let Some(remaining) = timeout.checked_sub(start.elapsed()) else {
+                self.broken = true;
+                return Err(Issue::Timeout);
+            };
             match self
                 .rx
                 .recv_timeout(remaining.min(Duration::from_millis(100)))
@@ -337,7 +447,10 @@ impl Client {
                     }
                     return r.result;
                 }
-                Ok(_) => return Err(Issue::Protocol),
+                Ok(_) => {
+                    self.broken = true;
+                    return Err(Issue::Protocol);
+                }
                 Err(RecvTimeoutError::Disconnected) => return Err(Issue::Closed),
                 Err(RecvTimeoutError::Timeout) => self.check()?,
             }
@@ -347,7 +460,10 @@ impl Client {
     pub fn check(&self) -> Result<()> {
         if self.events.changed.load(Ordering::Acquire) {
             Err(Issue::Changed)
-        } else if self.events.closed.load(Ordering::Acquire) || self.stop.load(Ordering::Acquire) {
+        } else if self.broken
+            || self.events.closed.load(Ordering::Acquire)
+            || self.stop.load(Ordering::Acquire)
+        {
             Err(Issue::Closed)
         } else {
             Ok(())
@@ -358,17 +474,99 @@ impl Client {
         self.stop.load(Ordering::Acquire)
     }
 
+    pub fn matches_limits(&self, limits: bool) -> bool {
+        self.limits_selection == limits
+    }
+
+    pub fn initial_owner(&mut self) -> Result<Owner> {
+        self.check()?;
+        match self.initial_owner.take() {
+            Some(owner) => Ok(owner),
+            None => self.owner(),
+        }
+    }
+
     pub fn notified(&self) -> bool {
         self.events.dirty.swap(false, Ordering::AcqRel)
     }
 
     pub fn owner(&mut self) -> Result<Owner> {
         protocol::provider(&self.call("config/read", json!({"includeLayers":false}))?)?;
-        let owner = Owner::managed(&self.call(
+        let session = match self.call(
             "accountSession/list",
             json!({"refreshWorkspaceMetadata":false}),
-        )?)?;
-        owner.check_account(&self.call("account/read", json!({"refreshToken":false}))?)?;
+        ) {
+            Ok(list) => Some(Owner::managed(&list)?),
+            Err(Issue::Unsupported) => None,
+            Err(Issue::Unavailable) => {
+                // Older servers use -32600 for this method. Probe only to diagnose them.
+                if let Ok(account) = self.call("account/read", json!({"refreshToken":false}))
+                    && account["account"]["type"] == "chatgpt"
+                    && (!self.limits_selection || account["requiresOpenaiAuth"] == true)
+                    && (account.get("userId").is_none()
+                        || account.get("workspaceRouting").is_none())
+                {
+                    return Err(if self.verified {
+                        Issue::Changed
+                    } else if self.limits_selection {
+                        Issue::Incompatible
+                    } else {
+                        Issue::Unsupported
+                    });
+                }
+                return Err(Issue::Unavailable);
+            }
+            Err(e) => return Err(e),
+        };
+        self.session_supported = session.is_some();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let mut attempts = 0;
+        let owner = loop {
+            let account = self.call("account/read", json!({"refreshToken":false}));
+            match &account {
+                Ok(account)
+                    if !self.session_supported
+                        && account["account"]["type"] == "chatgpt"
+                        && (!self.limits_selection || account["requiresOpenaiAuth"] == true)
+                        && (account.get("userId").is_none()
+                            || account.get("workspaceRouting").is_none()) =>
+                {
+                    return Err(if self.verified {
+                        Issue::Changed
+                    } else if self.limits_selection {
+                        Issue::Incompatible
+                    } else {
+                        Issue::Unsupported
+                    });
+                }
+                Ok(account)
+                    if !account["workspaceRouting"].is_null()
+                        || account["account"]["type"] != "chatgpt" =>
+                {
+                    break Owner::account(account)?;
+                }
+                Ok(_) | Err(Issue::Network) if self.verified => return Err(Issue::Changed),
+                Ok(_) | Err(Issue::Network) => (),
+                Err(e) => return Err(*e),
+            }
+            attempts += 1;
+            if attempts >= 3 || Instant::now() >= deadline {
+                return Err(account.err().unwrap_or(Issue::Identity));
+            }
+            while self.events.routing_ready.load(Ordering::Acquire) == self.ready_seen {
+                self.check()?;
+                let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                    return Err(account.err().unwrap_or(Issue::Identity));
+                };
+                thread::park_timeout(left.min(Duration::from_millis(100)));
+            }
+            self.ready_seen = self.events.routing_ready.load(Ordering::Acquire);
+        };
+        if session.as_ref().is_some_and(|s| !owner.matches_session(s)) {
+            return Err(Issue::Changed);
+        }
+        self.check()?;
+        self.verified = true;
         Ok(owner)
     }
 
@@ -385,7 +583,14 @@ impl Client {
     }
 
     pub fn read_account(&mut self) -> Result<Usage> {
+        if !self.session_supported {
+            return Err(Issue::Unsupported);
+        }
         Usage::read(self.call(METHOD, Value::Null)?)
+    }
+
+    pub fn session_supported(&self) -> bool {
+        self.session_supported
     }
 }
 

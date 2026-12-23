@@ -284,13 +284,24 @@ fn quota_details(a: &App, p: Palette, w: usize, now: i64, all: bool) -> Vec<Text
     } else if v.ordinary_allowed == Some(true) && w >= 64 {
         note("Ordinary usage allowed", p.muted);
     }
+    let has_week = v.weekly.and_then(|window| window.used_percent).is_some();
+    let has_short = v
+        .short_term
+        .and_then(|window| window.used_percent)
+        .is_some();
     if all || a.cfg.ui.show_weekly_limit {
-        lines.extend(row(a, p, w, "7d", v.weekly.unwrap_or_default(), now));
+        if has_short && !has_week {
+            lines.push(text(clip("7d UNKNOWN", w), p.muted));
+        } else {
+            lines.extend(row(a, p, w, "7d", v.weekly.unwrap_or_default(), now));
+        }
     }
-    if (all || a.cfg.ui.show_short_term_limit)
-        && let Some(window) = v.short_term
-    {
-        lines.extend(row(a, p, w, "5h", window, now));
+    if all || a.cfg.ui.show_short_term_limit {
+        if has_week && !has_short {
+            lines.push(text(clip("5h UNKNOWN", w), p.muted));
+        } else if let Some(window) = v.short_term {
+            lines.extend(row(a, p, w, "5h", window, now));
+        }
     }
     if let Some(message) = v.message() {
         lines.push(text(clip(message, w), p.warning));
@@ -785,13 +796,32 @@ mod tests {
         let first = render(&a, 1704067200);
         assert!(first.contains("Read 2024-01-01 09:00:00"), "{first}");
         assert!(first.contains("Reset 2024-01-02 03:30:00") && first.contains("in 18:30:00"));
-        assert!(!first.contains("5h "));
+        assert!(first.contains("5h UNKNOWN"));
         assert!(render(&a, 1704067201).contains("in 18:29:59"));
         let expired = render(&a, 1704133801);
         assert!(expired.contains("68%") && expired.contains("STALE") && expired.contains("due"));
         a.cfg.general.timezone = "UTC".parse().unwrap();
         assert!(render(&a, 1704067200).contains("Reset 2024-01-01 18:30:00"));
         assert_eq!(a.quota.captured_at, Some(1704067200));
+    }
+
+    #[test]
+    fn short_window_keeps_its_value_with_unknown_weekly_usage() {
+        let mut a = app();
+        a.quota.weekly.as_mut().unwrap().used_percent = None;
+        a.quota.short_term = Some(Window {
+            used_percent: Some(42),
+            window_duration_mins: Some(300),
+            resets_at: Some(1704074400),
+        });
+        let palette = Palette::new(&a.cfg.ui);
+        let lines = details(&a, palette, 80, 1704067200);
+        assert!(lines.iter().any(|line| line.to_string() == "7d UNKNOWN"));
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.to_string().starts_with("5h  42%"))
+        );
     }
 
     #[test]
@@ -891,6 +921,28 @@ mod tests {
             assert_eq!(has(&lines, "5h "), short);
             let demand = details(&a, p, 76, now);
             assert!(has(&demand, "7d ") && has(&demand, "5h "));
+        }
+    }
+
+    #[test]
+    fn overview_hides_an_unknown_window_without_hiding_it_in_demand() {
+        let mut a = app();
+        let now = a.quota.captured_at.unwrap();
+        let p = Palette::new(&a.cfg.ui);
+        for show_short in [false, true] {
+            a.cfg.ui.show_short_term_limit = show_short;
+            let mut overview = Vec::new();
+            online_details(&a, p, 76, now, &mut overview);
+            assert!(overview.iter().any(|line| line.to_string().contains("68%")));
+            assert_eq!(
+                overview.iter().any(|line| line.to_string() == "5h UNKNOWN"),
+                show_short,
+            );
+            assert!(
+                details(&a, p, 76, now)
+                    .iter()
+                    .any(|line| line.to_string() == "5h UNKNOWN")
+            );
         }
     }
 

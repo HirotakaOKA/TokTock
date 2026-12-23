@@ -19,7 +19,7 @@ fn read(
     refresh: bool,
     mut publish: impl FnMut(View),
 ) -> Result<View> {
-    let owner = client.owner()?;
+    let owner = client.initial_owner()?;
     let mut view = if cfg.enabled {
         store::load(home, &owner, cfg)
             .map(|value| value.unwrap_or_default())
@@ -27,7 +27,9 @@ fn read(
     } else {
         View::missing(Issue::Disabled)
     };
-    if cfg.account_usage {
+    if cfg.account_usage && !client.session_supported() {
+        view.account = AccountView::missing(Issue::Unsupported);
+    } else if cfg.account_usage {
         view.account =
             account::load(home, &owner).unwrap_or_else(|_| AccountView::missing(Issue::Storage));
     }
@@ -52,7 +54,9 @@ fn read(
     if cfg.enabled && view.issue != Some(Issue::Storage) {
         view = refresh_limits(home, client, &owner, view, cfg)?;
     }
-    view.account = if cfg.account_usage && account_view.issue != Some(Issue::Storage) {
+    view.account = if cfg.account_usage && !client.session_supported() {
+        AccountView::missing(Issue::Unsupported)
+    } else if cfg.account_usage && account_view.issue != Some(Issue::Storage) {
         refresh_account(home, client, &owner, account_view, cfg)?
     } else {
         account_view
@@ -117,6 +121,9 @@ fn refresh_account(
     if client.owner()? != *owner {
         return Err(Issue::Changed);
     }
+    if !client.session_supported() {
+        return Ok(AccountView::missing(Issue::Unsupported));
+    }
     client.check()?;
     match result {
         Ok(usage) => Ok(account::save(
@@ -147,8 +154,14 @@ fn cycle(
     publish: impl FnMut(View),
 ) -> View {
     let result = (|| {
+        if pipe
+            .as_ref()
+            .is_some_and(|client| !client.matches_limits(cfg.enabled))
+        {
+            *pipe = None;
+        }
         if pipe.is_none() {
-            *pipe = Some(Client::open(home.root(), stop.clone())?);
+            *pipe = Some(Client::open(home.root(), stop.clone(), cfg.enabled)?);
         }
         let client = pipe.as_mut().ok_or(Issue::Closed)?;
         let view = read(home, client, cfg, refresh, publish)?;
@@ -345,6 +358,7 @@ fn collect(home: Home, control: Arc<Control>, updates: watch::Sender<View>) {
                 | Issue::Provider
                 | Issue::Identity
                 | Issue::Unsupported
+                | Issue::Incompatible
                 | Issue::Unavailable => {
                     retry(failures).max(Duration::from_secs(cfg.refresh_interval_seconds))
                 }
@@ -398,16 +412,23 @@ impl VerifyWorker {
                     }
                     let mut batch = vec![first];
                     batch.extend(inbox.try_iter().take(15));
+                    if batch.iter().all(|request| request.is_closed()) {
+                        continue;
+                    }
                     if pipe.as_ref().is_some_and(|c| c.check().is_err()) {
                         pipe = None;
                     }
                     let cfg = home.read().map(|c| c.quota).unwrap_or_default();
-                    let value = if cfg.online() {
+                    let mut value = if cfg.online() {
                         cycle(&home, &mut pipe, &cancel, cfg, false, |_| {})
                     } else {
                         pipe = None;
                         View::missing(Issue::Disabled)
                     };
+                    if let Some(error) = pipe.as_ref().and_then(|client| client.check().err()) {
+                        pipe = None;
+                        value = View::missing(error);
+                    }
                     for request in batch {
                         let _ = request.send(value.clone());
                     }

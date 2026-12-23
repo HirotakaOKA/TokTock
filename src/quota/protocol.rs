@@ -56,22 +56,28 @@ fn identity(s: &Value) -> Result<&str> {
         .ok_or(Issue::Identity)
 }
 
+fn owner_key(workspace: &blake3::Hash, user: &str) -> String {
+    let mut key = blake3::Hasher::new_derive_key("TokTock Codex OpenAI managed workspace v1");
+    key.update(workspace.as_bytes());
+    key.update(user.as_bytes());
+    key.finalize().to_hex().to_string()
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Owner {
     pub key: String,
     workspace: blake3::Hash,
+    origin: Option<String>,
 }
 
 impl Owner {
     fn new(user: &Value, workspace: &Value) -> Result<Self> {
         let user = identity(user)?;
         let workspace = blake3::hash(identity(workspace)?.as_bytes());
-        let mut key = blake3::Hasher::new_derive_key("TokTock Codex OpenAI managed workspace v1");
-        key.update(workspace.as_bytes());
-        key.update(user.as_bytes());
         Ok(Self {
-            key: key.finalize().to_hex().to_string(),
+            key: owner_key(&workspace, user),
             workspace,
+            origin: None,
         })
     }
 
@@ -90,7 +96,7 @@ impl Owner {
         Self::new(&s["userId"], &s["selectedWorkspaceAccountId"])
     }
 
-    pub fn check_account(&self, r: &Value) -> Result<()> {
+    pub fn account(r: &Value) -> Result<Self> {
         if r["account"].is_null() {
             return Err(Issue::SignedOut);
         }
@@ -104,10 +110,13 @@ impl Owner {
         ) {
             return Err(Issue::Identity);
         }
-        if Self::new(&r["userId"], &routing["chatgptAccountId"])? != *self {
-            return Err(Issue::Changed);
-        }
-        Ok(())
+        let mut owner = Self::new(&r["userId"], &routing["chatgptAccountId"])?;
+        owner.origin = routing["backendOrigin"].as_str().map(str::to_owned);
+        Ok(owner)
+    }
+
+    pub fn matches_session(&self, session: &Self) -> bool {
+        self.key == session.key && self.workspace == session.workspace
     }
 }
 
@@ -171,8 +180,10 @@ pub(super) struct Snapshot {
 
 impl Snapshot {
     pub fn read(owner: &Owner, r: &Value) -> Result<Self> {
-        if blake3::hash(identity(&r["accountId"])?.as_bytes()) != owner.workspace
-            || (!r["userId"].is_null() && Owner::new(&r["userId"], &r["accountId"])? != *owner)
+        if (!r["accountId"].is_null()
+            && blake3::hash(identity(&r["accountId"])?.as_bytes()) != owner.workspace)
+            || (!r["userId"].is_null()
+                && owner_key(&owner.workspace, identity(&r["userId"])?) != owner.key)
         {
             return Err(Issue::Changed);
         }

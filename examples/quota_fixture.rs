@@ -21,11 +21,26 @@ fn reply(id: &Value, result: Value) {
     println!("{}", json!({"id":id,"result":result}));
 }
 
+fn rpc_error(id: &Value, code: i32) {
+    println!(
+        "{}",
+        json!({"id":id,"error":{"code":code,"message":"synthetic-private-secret"}})
+    );
+}
+
+fn routing_ready() {
+    println!(
+        "{}",
+        json!({"method":"account/updated","params":{"reason":"workspaceRoutingReady"}})
+    );
+}
+
 fn run(root: &Path) {
     let mut initialized = false;
     let mut n = 0;
     let mut reads = 0;
     let mut account_reads = 0;
+    let mut identity_reads = 0;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -38,7 +53,7 @@ fn run(root: &Path) {
         let params = &msg["params"];
         let mode = fs::read_to_string(root.join("mode")).unwrap();
         let mode = mode.trim();
-        let workspace = if mode == "south" {
+        let workspace = if mode == "south" || mode == "workspace-race" && reads > 0 {
             "workspace-south"
         } else {
             "workspace-north"
@@ -61,11 +76,19 @@ fn run(root: &Path) {
             "initialize" => {
                 assert_eq!(params["capabilities"]["experimentalApi"], true);
                 assert_eq!(params["capabilities"]["explicitGatewayOauth"], true);
-                reply(id, json!({"codexHome":root, "userAgent":"synthetic"}));
+                if mode == "init-failure" {
+                    eprintln!("synthetic-private-secret");
+                    rpc_error(id, -32603);
+                } else {
+                    reply(id, json!({"codexHome":root, "userAgent":"synthetic"}));
+                }
             }
             "initialized" => {
                 assert_eq!(n, 1);
                 initialized = true;
+                if mode == "routing-early" {
+                    routing_ready();
+                }
             }
             "config/read" => {
                 assert_eq!(params["includeLayers"], false);
@@ -81,7 +104,13 @@ fn run(root: &Path) {
             }
             "accountSession/list" => {
                 assert_eq!(params["refreshWorkspaceMetadata"], false);
-                if mode == "logout" {
+                if matches!(mode, "no-list" | "no-list-no-user") {
+                    rpc_error(id, -32601);
+                } else if mode == "legacy" {
+                    rpc_error(id, -32600);
+                } else if mode == "list-invalid-params" {
+                    rpc_error(id, -32602);
+                } else if mode == "logout" {
                     reply(id, json!({"activeSessionId":null,"sessions":[]}));
                 } else {
                     let user = if mode == "unverified" {
@@ -100,13 +129,36 @@ fn run(root: &Path) {
             }
             "account/read" => {
                 assert_eq!(params["refreshToken"], false);
+                identity_reads += 1;
                 let kind = if mode == "key" { "apiKey" } else { "chatgpt" };
+                let pending = mode == "routing-never"
+                    || matches!(mode, "routing-early" | "routing-late") && identity_reads == 1;
+                let routing = if pending {
+                    Value::Null
+                } else {
+                    json!({"chatgptAccountId":workspace,"backendOrigin":"https://chatgpt.com",
+                        "accountRoutingOverride":"NO_CONSTRAINT"})
+                };
                 reply(
                     id,
-                    json!({"account":{"type":kind,"email":"private@example.invalid","planType":"plus"},
-                    "userId":user,"requiresOpenaiAuth":true,
-                    "workspaceRouting":{"chatgptAccountId":workspace,"backendOrigin":"https://chatgpt.com","accountRoutingOverride":"NO_CONSTRAINT"}}),
+                    if mode == "logout" {
+                        json!({"account":null,"userId":null,"requiresOpenaiAuth":true,"workspaceRouting":null})
+                    } else if mode == "legacy" {
+                        json!({"account":{"type":"chatgpt"},"requiresOpenaiAuth":true})
+                    } else if mode == "owner-without-user" {
+                        json!({"account":{"type":"chatgpt"},"requiresOpenaiAuth":true,"workspaceRouting":routing})
+                    } else {
+                        json!({"account":{"type":kind,"email":"private@example.invalid","planType":"plus"},
+                            "userId":if mode == "no-list-no-user" { Value::Null } else { json!(user) },
+                            "requiresOpenaiAuth":true,"workspaceRouting":routing})
+                    },
                 );
+                if mode == "routing-late" && identity_reads == 1 {
+                    io::stdout().flush().unwrap();
+                    thread::sleep(Duration::from_millis(150));
+                    routing_ready();
+                    routing_ready();
+                }
             }
             "account/rateLimits/read" => {
                 assert_eq!(params, &json!({"excludeResetCreditDetails":true}));
@@ -148,6 +200,7 @@ fn run(root: &Path) {
                     "south" => 83,
                     "notify" if reads > 1 => 74,
                     "slow" => 71,
+                    "nullable-aba" | "workspace-race" => 97,
                     _ => 68,
                 };
                 let reset = match mode {
@@ -159,6 +212,9 @@ fn run(root: &Path) {
                     json!({"usedPercent":used,"windowDurationMins":10080,"resetsAt":reset});
                 let mut short =
                     json!({"usedPercent":23,"windowDurationMins":300,"resetsAt":now+9045});
+                if matches!(mode, "nullable" | "no-limit-owner") {
+                    short["usedPercent"] = json!(42);
+                }
                 if mode == "forecast" {
                     let fixed: Value =
                         serde_json::from_slice(&fs::read(root.join("forecast.json")).unwrap())
@@ -187,17 +243,28 @@ fn run(root: &Path) {
                 let extra = json!({"limitId":"codex_extra","primary":{"usedPercent":95,"windowDurationMins":10080}});
                 let data = json!({"limitId":"codex","limitName":"private@example.invalid","primary":weekly,"secondary":short,
                     "rateLimitReachedType": if mode=="blocked" {json!("rate_limit_reached")} else {Value::Null}});
-                if mode == "changed" {
-                    println!(
-                        "{}",
-                        json!({"method":"account/updated","params":{"reason":null}})
-                    );
+                if matches!(mode, "changed" | "nullable-aba") {
+                    for _ in 0..if mode == "nullable-aba" { 2 } else { 1 } {
+                        println!(
+                            "{}",
+                            json!({"method":"account/updated","params":{"reason":null}})
+                        );
+                    }
                 }
-                reply(
-                    id,
-                    json!({"accountId":response_owner,"ordinaryUsageAllowed":mode!="blocked",
-                    "rateLimits":extra,"rateLimitsByLimitId":{"codex":data,"codex_extra":extra}}),
-                );
+                let mut result = json!({"accountId":response_owner,"ordinaryUsageAllowed":mode!="blocked",
+                    "rateLimits":extra,"rateLimitsByLimitId":{"codex":data,"codex_extra":extra}});
+                if matches!(
+                    mode,
+                    "nullable" | "nullable-aba" | "workspace-race" | "no-list"
+                ) {
+                    result["accountId"] = Value::Null;
+                    result["ordinaryUsageAllowed"] = Value::Null;
+                } else if mode == "no-limit-owner" {
+                    let fields = result.as_object_mut().unwrap();
+                    fields.remove("accountId");
+                    fields.remove("ordinaryUsageAllowed");
+                }
+                reply(id, result);
                 if mode == "notify" && reads == 1 {
                     for _ in 0..64 {
                         println!(

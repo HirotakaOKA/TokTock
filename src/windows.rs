@@ -132,3 +132,85 @@ pub fn local_drive(path: &std::path::Path) -> bool {
     // SAFETY: root is the NUL-terminated UTF-16 drive root for the duration of the call.
     unsafe { GetDriveTypeW(root.as_ptr()) != DRIVE_REMOTE }
 }
+
+pub fn registered_codex() -> Option<std::path::PathBuf> {
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt, path::PathBuf, ptr};
+    use windows_sys::Win32::{
+        Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS},
+        Storage::Packaging::Appx::{
+            GetPackagePathByFullName, GetPackagesByPackageFamily, PackageFamilyNameFromFullName,
+        },
+    };
+    const FAMILY: &str = "OpenAI.Codex_2p2nqsd0c76g0";
+    let family: Vec<u16> = FAMILY.encode_utf16().chain(Some(0)).collect();
+    let (mut count, mut length) = (0, 0);
+    // SAFETY: first call queries buffer sizes for the current user's registrations.
+    let status = unsafe {
+        GetPackagesByPackageFamily(
+            family.as_ptr(),
+            &mut count,
+            ptr::null_mut(),
+            &mut length,
+            ptr::null_mut(),
+        )
+    };
+    if status != ERROR_INSUFFICIENT_BUFFER || count == 0 || count > 128 || length > 65536 {
+        return None;
+    }
+    let mut names = vec![ptr::null_mut(); count as usize];
+    let mut buffer = vec![0u16; length as usize];
+    // SAFETY: buffers have the sizes returned by the first call.
+    if unsafe {
+        GetPackagesByPackageFamily(
+            family.as_ptr(),
+            &mut count,
+            names.as_mut_ptr(),
+            &mut length,
+            buffer.as_mut_ptr(),
+        )
+    } != ERROR_SUCCESS
+    {
+        return None;
+    }
+    for name in names.into_iter().take(count as usize) {
+        if name.is_null() {
+            continue;
+        }
+        let mut family_length = 256;
+        let mut actual_family = vec![0u16; family_length as usize];
+        // SAFETY: name points into the live package-name buffer.
+        if unsafe {
+            PackageFamilyNameFromFullName(name, &mut family_length, actual_family.as_mut_ptr())
+        } != ERROR_SUCCESS
+            || actual_family.get(..family.len()) != Some(family.as_slice())
+        {
+            continue;
+        }
+        let mut path_length = 0;
+        // SAFETY: query required path length for the registered package.
+        let status = unsafe { GetPackagePathByFullName(name, &mut path_length, ptr::null_mut()) };
+        if status != ERROR_INSUFFICIENT_BUFFER || path_length == 0 || path_length > 32768 {
+            continue;
+        }
+        let mut path = vec![0u16; path_length as usize];
+        // SAFETY: path has the requested capacity.
+        if unsafe { GetPackagePathByFullName(name, &mut path_length, path.as_mut_ptr()) }
+            != ERROR_SUCCESS
+        {
+            continue;
+        }
+        let Some(end) = path.iter().position(|c| *c == 0) else {
+            continue;
+        };
+        let Ok(root) = PathBuf::from(OsString::from_wide(&path[..end])).canonicalize() else {
+            continue;
+        };
+        let Ok(exe) = root.join("app/resources/codex.exe").canonicalize() else {
+            continue;
+        };
+        if root.is_absolute() && local_drive(&root) && exe.starts_with(&root) && exe.is_file() {
+            return Some(exe);
+        }
+    }
+    None
+}

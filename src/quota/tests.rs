@@ -4,7 +4,144 @@ use super::{
 };
 use crate::config::{Config, Home};
 use rusqlite::Connection;
-use std::fs;
+use std::{
+    cell::{Cell, RefCell},
+    fs,
+    path::{Path, PathBuf},
+};
+
+fn candidate_attempt(
+    has_path: bool,
+    limits_enabled: bool,
+    path_owner: Result<()>,
+    package: Option<&str>,
+    same_home: bool,
+) -> (Result<PathBuf>, Vec<PathBuf>, bool) {
+    let opened = RefCell::new(Vec::new());
+    let checked_package = Cell::new(false);
+    let result = client::select_candidate(
+        has_path.then(|| PathBuf::from("path-codex")),
+        limits_enabled,
+        |path| {
+            opened.borrow_mut().push(path.to_owned());
+            Ok(path.to_owned())
+        },
+        |path| {
+            if path == Path::new("path-codex") {
+                path_owner
+            } else {
+                Ok(())
+            }
+        },
+        || {
+            checked_package.set(true);
+            package.map(PathBuf::from)
+        },
+        |_, _| same_home,
+    );
+    (result, opened.into_inner(), checked_package.get())
+}
+
+#[test]
+fn packaged_cli_is_used_only_if_path_is_missing_or_legacy() {
+    let path = PathBuf::from("path-codex");
+    let registered = PathBuf::from("registered-codex");
+    let package = Some("registered-codex");
+    assert_eq!(
+        candidate_attempt(true, true, Ok(()), package, true),
+        (Ok(path.clone()), vec![path.clone()], false),
+    );
+    assert_eq!(
+        candidate_attempt(true, true, Err(Issue::Incompatible), package, true),
+        (Ok(registered.clone()), vec![path, registered.clone()], true),
+    );
+    assert_eq!(
+        candidate_attempt(false, true, Ok(()), package, true),
+        (Ok(registered.clone()), vec![registered], true),
+    );
+    assert_eq!(
+        candidate_attempt(false, true, Ok(()), None, true),
+        (Err(Issue::Missing), vec![], true),
+    );
+    assert_eq!(
+        candidate_attempt(true, true, Err(Issue::Incompatible), None, true),
+        (
+            Err(Issue::Incompatible),
+            vec![PathBuf::from("path-codex")],
+            true
+        ),
+    );
+    assert_eq!(
+        candidate_attempt(false, false, Ok(()), package, true),
+        (Err(Issue::Missing), vec![], false),
+    );
+}
+
+#[test]
+fn packaged_cli_cannot_bypass_identity_or_transport_failures() {
+    let path = PathBuf::from("path-codex");
+    let registered = PathBuf::from("registered-codex");
+    let package = Some("registered-codex");
+    for issue in [
+        Issue::SignedOut,
+        Issue::Provider,
+        Issue::Identity,
+        Issue::Changed,
+        Issue::Unsupported,
+        Issue::Protocol,
+        Issue::Unavailable,
+        Issue::Network,
+        Issue::Timeout,
+        Issue::Closed,
+    ] {
+        assert_eq!(
+            candidate_attempt(true, true, Err(issue), package, true),
+            (Err(issue), vec![path.clone()], false),
+        );
+    }
+    assert_eq!(
+        candidate_attempt(true, false, Err(Issue::Incompatible), package, true),
+        (Ok(path.clone()), vec![path.clone()], false),
+    );
+    assert_eq!(
+        candidate_attempt(
+            true,
+            true,
+            Err(Issue::Incompatible),
+            Some("path-codex"),
+            true
+        ),
+        (Err(Issue::Incompatible), vec![path.clone()], true),
+    );
+    assert_eq!(
+        candidate_attempt(true, true, Err(Issue::Incompatible), package, false),
+        (Err(Issue::Identity), vec![path, registered], true),
+    );
+}
+
+#[test]
+fn broken_registered_cli_reports_its_launch_failure() {
+    let path = PathBuf::from("path-codex");
+    let package = PathBuf::from("registered-codex");
+    let mut opened = Vec::new();
+    let result = client::select_candidate(
+        Some(path.clone()),
+        true,
+        |exe| {
+            opened.push(exe.to_owned());
+            if exe == package.as_path() {
+                Err(Issue::Start)
+            } else {
+                Ok(())
+            }
+        },
+        |_| Err(Issue::Incompatible),
+        || Some(package.clone()),
+        |_, _| true,
+    );
+    assert_eq!(result, Err(Issue::Start));
+    assert_eq!(opened, vec![path, package]);
+}
 
 fn owner(user: &str, workspace: &str) -> Owner {
     Owner::managed(&json!({
@@ -147,19 +284,48 @@ fn only_managed_openai_with_consistent_user_and_workspace_is_eligible() {
     assert!(a != owner("u", "south") && a != owner("v", "north"));
     let mut account = json!({"requiresOpenaiAuth":true,"userId":"u","account":{"type":"chatgpt"},
         "workspaceRouting":{"chatgptAccountId":"north","backendOrigin":"https://chatgpt.com"}});
-    a.check_account(&account).unwrap();
+    assert!(Owner::account(&account).unwrap().matches_session(&a));
     account["workspaceRouting"]["chatgptAccountId"] = json!("south");
-    assert_eq!(a.check_account(&account), Err(Issue::Changed));
+    assert!(!Owner::account(&account).unwrap().matches_session(&a));
     account["workspaceRouting"] = Value::Null;
-    assert!(a.check_account(&account).is_err());
+    assert!(Owner::account(&account).is_err());
     account["account"]["type"] = json!("apiKey");
-    assert_eq!(a.check_account(&account), Err(Issue::Provider));
-    for id in [Value::Null, json!("south"), json!("hidden@example.invalid")] {
+    assert_eq!(Owner::account(&account).err(), Some(Issue::Provider));
+    for id in [json!("south"), json!("hidden@example.invalid"), json!(42)] {
         let mut r = sample();
         r["accountId"] = id;
         assert!(Snapshot::read(&a, &r).is_err());
     }
     assert!(Owner::managed(&json!({"activeSessionId":"login","sessions":[{"isActive":true,"sessionId":"login","selectedWorkspaceAccountId":"north","email":"hidden@example.invalid"}]})).is_err());
+}
+
+#[test]
+fn nullable_limit_owner_keeps_windows_and_checks_any_present_user() {
+    let key = owner("u", "north");
+    let mut data = sample();
+    data["accountId"] = Value::Null;
+    assert_eq!(
+        Snapshot::read(&key, &data)
+            .unwrap()
+            .view(1)
+            .weekly
+            .unwrap()
+            .used_percent,
+        Some(68)
+    );
+    data.as_object_mut().unwrap().remove("accountId");
+    data["userId"] = json!("u");
+    assert_eq!(
+        Snapshot::read(&key, &data)
+            .unwrap()
+            .view(1)
+            .short_term
+            .unwrap()
+            .used_percent,
+        Some(21)
+    );
+    data["userId"] = json!("different-user");
+    assert!(Snapshot::read(&key, &data).is_err());
 }
 
 #[test]

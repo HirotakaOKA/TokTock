@@ -42,4 +42,5 @@ jobs:
           python3 -m venv .venv
           .venv/bin/python -m pip install pexpect==4.9.0 pyte==0.8.2
           cargo build --locked --bin toktock --example quota_fixture
+          .venv/bin/python scripts/quota_check.py target/debug/toktock target/debug/examples/quota_fixture
           .venv/bin/python scripts/demand_check.py target/debug/toktock target/debug/examples/quota_fixture

@@ -1,6 +1,6 @@
 # Update or restore TokTock on Windows x64
 
-TokTock 0.3.0 uses the 0.2.1 settings, token index and Codex limits database without a schema change. It also reads the 0.1.2 settings and token index. Limits still start off for new installations. An existing `animate_logo = false` keeps both logos still. You can upgrade with a local ZIP and stay offline.
+TokTock 0.4.0 reads the 0.3.0 settings, token index and Codex limits database without a schema change. It also reads the 0.1.2 settings and token index. Limits still start off for new installations. An existing `animate_logo = false` keeps both logos still. You can upgrade with a local ZIP and stay offline.
 
 TokTock checks for updates only if you opt in or run an online update command. You can use the dashboard without GitHub CLI.
 
@@ -11,7 +11,7 @@ TokTock checks for updates only if you opt in or run an online update command. Y
 3. Quit TokTock and close any clients that use its MCP server. Stop any scans. Keep the old folder intact.
 4. Extract the ZIP into a new local folder that only you can write to. Open the new `TokTock-Windows-x64` folder.
 5. Copy the old `config` and `data` folders beside the new `toktock.exe`. If you chose a different database path, also copy that folder to the same relative location.
-6. In the new folder, run `.\toktock.exe --version`. Check for `0.3.0`, then run `.\toktock.exe`.
+6. In the new folder, run `.\toktock.exe --version`. Check for `0.4.0`, then run `.\toktock.exe`.
 7. Press `4` to check the display order and log folders. Press `Esc`, then `d` to check the latest scan. Compare the totals with your previous installation.
 8. Update shortcuts and [MCP client registrations](MCP_CONTRACT.md) that point to the old executable.
 
@@ -77,6 +77,8 @@ To inspect a local release ZIP, compare `Get-FileHash .\TokTock-Windows-x64.zip 
 ## Restore the previous version
 
 Quit the dashboard, scans, and MCP clients. Make a separate backup of the current home before you restore anything.
+
+For 0.3.0, restore the 0.3.0 configuration backup. Version 0.4.0 can save settings for Overview, token formatting and Demand that older builds cannot read.
 
 For a build that predates the logo timing settings, remove `animate_unfocused`, `period_ms`, `duration_ms`, and `jitter_percent` from `[ui.logo_animation]` in the configuration copy for that build.
 

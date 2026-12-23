@@ -28,6 +28,10 @@ def build_pair(folder, cross):
     work = folder / "project"
     work.mkdir(parents=True)
     shutil.copytree(ROOT / "src", work / "src")
+    shutil.copyfile(ROOT / "build.rs", work / "build.rs")
+    icon = Path("packaging/windows/toktock.ico")
+    (work / icon).parent.mkdir(parents=True)
+    shutil.copyfile(ROOT / icon, work / icon)
     shutil.copyfile(Path(__file__).with_name("gh_stub.rs"), work / "gh.rs")
     for name in ["Cargo.toml", "Cargo.lock"]:
         content = (ROOT / name).read_text(encoding="utf-8")

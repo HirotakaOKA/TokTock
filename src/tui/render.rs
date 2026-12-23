@@ -31,9 +31,14 @@ const ASCII: border::Set<'static> = border::Set {
 
 type Text = Line<'static>;
 
+mod amount;
 mod chart;
+mod demand_chart;
+mod intro;
+pub(super) use intro::Phase;
 mod limits;
 mod motion;
+mod navigation;
 mod wordmark;
 pub(super) use motion::Motion;
 
@@ -75,35 +80,8 @@ fn cell(s: &str, width: usize) -> String {
     value.push_str(&" ".repeat(width.saturating_sub(value.width())));
     value
 }
-fn amount(n: i64, units: &str) -> String {
-    let (base, suffix) = match units {
-        "k" => (1000., "K"),
-        "m" => (1_000_000., "M"),
-        "exact" => return n.to_string(),
-        _ if n >= 1_000_000_000 => (1_000_000_000., "B"),
-        _ if n >= 1_000_000 => (1_000_000., "M"),
-        _ if n >= 1_000 => (1_000., "K"),
-        _ => return n.to_string(),
-    };
-    let v = n as f64 / base;
-    let decimals = if v >= 1000. {
-        0
-    } else if v >= 100. {
-        1
-    } else {
-        2
-    };
-    let text = format!("{v:.decimals$}");
-    let value = if decimals > 0 {
-        text.trim_end_matches('0').trim_end_matches('.')
-    } else {
-        &text
-    };
-    if value == "0" && n > 0 {
-        format!("<0.01{suffix}")
-    } else {
-        format!("{value}{suffix}")
-    }
+fn amount(n: impl Into<i128>, units: &str, places: u8) -> String {
+    amount::format(n.into(), units, places)
 }
 fn text(value: impl Into<String>, style: Style) -> Text {
     Line::styled(value.into(), style)
@@ -275,9 +253,9 @@ fn cards(
     let n = metrics.len().max(1);
     let more_space = || (vec![text("Resize", p.secondary)], 0);
     let fit_value = |count, room| {
-        let mut value = amount(count, &ui.units);
+        let mut value = amount(count, &ui.units, ui.decimal_places);
         if value.width() > room {
-            value = amount(count, "auto");
+            value = amount(count, "si", ui.decimal_places);
         }
         (value.width() <= room).then_some(value)
     };
@@ -289,7 +267,8 @@ fn cards(
         && h >= 3
         && w >= 56
         && metrics.iter().enumerate().all(|(i, (_, _, count, _))| {
-            amount(*count, &ui.units).width() <= column_width(w - wordmark::MINI_WIDTH, n, i)
+            amount(*count, &ui.units, ui.decimal_places).width()
+                <= column_width(w - wordmark::MINI_WIDTH, n, i)
         });
     let w = if mini { w - wordmark::MINI_WIDTH } else { w };
     if compact && w >= n * 14 && h >= 3 {
@@ -381,10 +360,18 @@ fn cards(
     (lines, 0)
 }
 
-fn rank(row: &Row, group: Group, width: usize, p: Palette, unit: &str, tone: Style) -> Text {
+fn rank(
+    row: &Row,
+    group: Group,
+    width: usize,
+    p: Palette,
+    unit: &str,
+    places: u8,
+    tone: Style,
+) -> Text {
     let name = short_name(group, &row.name);
     let pct = ratio(row.share);
-    let value = amount(row.total, unit);
+    let value = amount(row.total, unit, places);
     let val_width = if width >= 23 {
         value.width().max(8).min(width - 12)
     } else {
@@ -468,10 +455,7 @@ fn overview(
     let logo_rows = lines.len();
     lines.extend(cards(a, d, p, w, h, false).0);
     lines.push(text(
-        format!(
-            "Trend range {}  |  Left/Right opens Trend",
-            d.selection.range.label()
-        ),
+        format!("Range {}  |  Left/Right", d.selection.range.label()),
         p.muted,
     ));
     if a.cfg.quota.online() {
@@ -482,7 +466,7 @@ fn overview(
     let title = format!(
         "Trend  {}  {} tokens",
         d.selection.range.label(),
-        amount(d.trend.total, &a.cfg.ui.units)
+        amount(d.trend.total, &a.cfg.ui.units, a.cfg.ui.decimal_places)
     );
     let period = period_label(d);
     if w >= title.width() + period.width() + 6 {
@@ -495,6 +479,7 @@ fn overview(
     }
     let stats = breakdown(a, d, p, w);
     let room = h.saturating_sub(lines.len() + stats.len() + 1);
+    lines.extend(stats);
     let ticks = if room >= 3 {
         chart::scale(d, w, p)
     } else {
@@ -506,22 +491,49 @@ fn overview(
     lines.extend(chart::history(&d.series, w, rows, p, None));
     lines.extend(ticks);
     lines.push(Line::default());
-    lines.extend(stats);
+    if a.cfg.quota.account_usage {
+        lines.push(Line::default());
+        limits::account_details(a, p, w, now, &mut lines);
+    }
     (lines, logo_rows)
+}
+
+#[cfg(windows)]
+pub(super) fn overview_rows(a: &App, columns: u16) -> usize {
+    let w = usize::from(columns.min(160)).saturating_sub(2);
+    let w = if columns >= 34 {
+        w.saturating_sub(2)
+    } else {
+        w
+    };
+    let p = Palette::with_native_color(&a.cfg.ui, true);
+    let mut clock = None;
+    let lines = a.data.as_ref().map_or(2, |d| {
+        overview(a, d, p, w, 26, Timestamp::now().as_second(), &mut clock)
+            .0
+            .len()
+    });
+    // Border, tabs and the optional context line.
+    lines + 4
 }
 
 fn breakdown(a: &App, d: &Dashboard, p: Palette, w: usize) -> Vec<Text> {
     let t = d.mix;
-    let mut lines = vec![heading(
+    let mut lines = if a.page == Page::Models {
+        navigation::ranges(a, p, w)
+    } else {
+        Vec::new()
+    };
+    lines.push(heading(
         &format!(
             "{} by {}   {} tokens",
             a.scope(),
             group_name(d.selection.by),
-            t.total
+            amount(t.total, &a.cfg.ui.units, a.cfg.ui.decimal_places)
         ),
         p,
         w,
-    )];
+    ));
     if d.ranking.is_empty() {
         lines.push(text("No matching usage.", p.muted));
     } else {
@@ -532,6 +544,7 @@ fn breakdown(a: &App, d: &Dashboard, p: Palette, w: usize) -> Vec<Text> {
                 w,
                 p,
                 &a.cfg.ui.units,
+                a.cfg.ui.decimal_places,
                 p.series[i % p.series.len()],
             ))
         }
@@ -571,7 +584,15 @@ fn breakdown(a: &App, d: &Dashboard, p: Palette, w: usize) -> Vec<Text> {
             .ranking
             .get(a.scroll.min(d.ranking.len().saturating_sub(1)))
         {
-            lines.push(pair("Item", format!("{}   {} tokens", r.name, r.total), p))
+            lines.push(pair(
+                "Item",
+                format!(
+                    "{}   {} tokens",
+                    r.name,
+                    amount(r.total, &a.cfg.ui.units, a.cfg.ui.decimal_places)
+                ),
+                p,
+            ))
         }
     }
     lines
@@ -614,7 +635,10 @@ fn activity(a: &App, d: &Dashboard, p: Palette, width: usize) -> Vec<Text> {
             p.muted,
         ),
         text(
-            format!("{recorded} days with records  |  Peak {max} tokens"),
+            format!(
+                "{recorded} days with records  |  Peak {} tokens",
+                amount(max, &a.cfg.ui.units, a.cfg.ui.decimal_places)
+            ),
             p.secondary,
         ),
         text("? No records  0 Zero  1-4 Relative tokens", p.muted),
@@ -679,15 +703,20 @@ fn activity(a: &App, d: &Dashboard, p: Palette, width: usize) -> Vec<Text> {
 
 fn trend(a: &App, d: &Dashboard, p: Palette, w: usize, h: usize) -> Vec<Text> {
     let total = d.trend.total;
-    let mut lines = vec![
+    let mut lines = navigation::ranges(a, p, w);
+    lines.extend([
         heading(
-            &format!("Range {}   {total} tokens", d.selection.range.label()),
+            &format!(
+                "Range {}   {} tokens",
+                d.selection.range.label(),
+                amount(total, &a.cfg.ui.units, a.cfg.ui.decimal_places)
+            ),
             p,
             w,
         ),
         text(period_label(d), p.muted),
         text(format!("Filter {}", a.filter_name()), p.muted),
-    ];
+    ]);
     let series = &d.series;
     if series.is_empty() {
         return lines;
@@ -723,7 +752,7 @@ fn trend(a: &App, d: &Dashboard, p: Palette, w: usize, h: usize) -> Vec<Text> {
         format!(
             "> {}  {}  ({} {})",
             label(selected),
-            selected.total,
+            amount(selected.total, &a.cfg.ui.units, a.cfg.ui.decimal_places),
             selected.events,
             if selected.events == 1 {
                 "event"
@@ -752,7 +781,7 @@ fn trend(a: &App, d: &Dashboard, p: Palette, w: usize, h: usize) -> Vec<Text> {
     let start = k.saturating_sub(n / 2).min(series.len() - n);
     let peak = series.iter().map(|b| b.total).max().unwrap_or(0);
     for (j, b) in series[start..start + n].iter().enumerate() {
-        let value = amount(b.total, &a.cfg.ui.units);
+        let value = amount(b.total, &a.cfg.ui.units, a.cfg.ui.decimal_places);
         let mark = if j + start == k { ">" } else { " " };
         let time = format!("{mark} {} ", label(b));
         let count = value.width().max(8).min(w.saturating_sub(time.width()));
@@ -839,7 +868,9 @@ fn diagnostics(a: &App, d: &Dashboard, p: Palette, w: usize) -> Vec<Text> {
             "Totals",
             format!(
                 "Lines {}   Events {}   Tokens {}",
-                s.lines, s.events, s.total_tokens
+                s.lines,
+                s.events,
+                amount(s.total_tokens, &a.cfg.ui.units, a.cfg.ui.decimal_places)
             ),
             p,
         ),
@@ -883,7 +914,8 @@ fn diagnostics(a: &App, d: &Dashboard, p: Palette, w: usize) -> Vec<Text> {
             "Undated events",
             format!(
                 "{}   Excluded tokens {}",
-                s.undated_events, s.undated_tokens
+                s.undated_events,
+                amount(s.undated_tokens, &a.cfg.ui.units, a.cfg.ui.decimal_places)
             ),
             p,
         ),
@@ -909,7 +941,9 @@ fn diagnostics(a: &App, d: &Dashboard, p: Palette, w: usize) -> Vec<Text> {
             "Counter resets",
             format!(
                 "{}   Gaps {}   Excluded tokens {}",
-                i.resets, i.gaps, i.excluded_tokens
+                i.resets,
+                i.gaps,
+                amount(i.excluded_tokens, &a.cfg.ui.units, a.cfg.ui.decimal_places)
             ),
             p,
         ),
@@ -917,7 +951,12 @@ fn diagnostics(a: &App, d: &Dashboard, p: Palette, w: usize) -> Vec<Text> {
             "Possible duplicates",
             format!(
                 "{}   Unallocated tokens {}",
-                s.ambiguous_records, s.unallocated_tokens
+                s.ambiguous_records,
+                amount(
+                    s.unallocated_tokens,
+                    &a.cfg.ui.units,
+                    a.cfg.ui.decimal_places
+                )
             ),
             p,
         ),
@@ -1060,52 +1099,6 @@ fn compact_status(a: &App, p: Palette, w: usize) -> Text {
     Line::from(parts)
 }
 
-fn tabs(page: Page, p: Palette, w: usize) -> Text {
-    if page == Page::Activity {
-        return text("[6 Activity]  1 Overview  2 Trend", p.selected);
-    }
-    if page == Page::Demand {
-        return text("[5 Demand]  1 Overview  2 Trend", p.selected);
-    }
-    let options = [
-        (Page::Summary, "1", "Overview"),
-        (Page::Trend, "2", "Trend"),
-        (Page::Models, "3", "Breakdown"),
-        (Page::Settings, "4", "Settings"),
-        (Page::Diagnostics, "d", "Diagnostics"),
-        (Page::Help, "?", "Help"),
-    ];
-    let mut parts = Vec::new();
-    for (item, k, label) in options {
-        let active = page == item;
-        if w < 30 && !active {
-            continue;
-        }
-        if active {
-            let title = if w < label.width() + 4 {
-                label.to_string()
-            } else {
-                format!("[{k} {label}]")
-            };
-            if (65..69).contains(&w) && !parts.is_empty() {
-                parts.push(Span::raw(" "));
-            }
-            parts.push(Span::styled(title, p.selected));
-        } else {
-            parts.push(Span::styled(format!(" {k}"), p.key));
-            let label = if w >= 69 {
-                format!(" {label} ")
-            } else if w >= 65 {
-                format!(" {label}")
-            } else {
-                " ".into()
-            };
-            parts.push(Span::styled(label, p.secondary));
-        }
-    }
-    Line::from(parts)
-}
-
 fn key_hints(keys: &[(&'static str, &'static str)], p: Palette) -> Text {
     let mut spans = vec![Span::raw(" ")];
     for (i, (key, label)) in keys.iter().enumerate() {
@@ -1203,8 +1196,10 @@ fn hint(a: &App, p: Palette, w: usize) -> Text {
     }
     let (status, style) = if a.pinned {
         (" Pinned ", p.accent)
-    } else {
+    } else if a.cfg.ui.auto_compact {
         (if w >= 17 { " Auto-collapse " } else { " Auto " }, p.muted)
+    } else {
+        ("", p.muted)
     };
     let mut line = text(status, style);
     if w >= 30 {
@@ -1247,13 +1242,35 @@ fn put_line(frame: &mut Frame, area: &mut Rect, line: Text) {
 }
 
 pub(super) fn draw(frame: &mut Frame, a: &mut App) -> Option<wordmark::Mark> {
+    draw_phase(frame, a, None)
+}
+
+pub(super) fn draw_phase(
+    frame: &mut Frame,
+    a: &mut App,
+    phase: Option<intro::Phase>,
+) -> Option<wordmark::Mark> {
     let p = if a.desktop_colors {
         Palette::with_native_color(&a.cfg.ui, true)
     } else {
         Palette::new(&a.cfg.ui)
     };
     let compact = a.page == Page::Compact;
-    let rect = frame_size(frame.area(), compact);
+    let rect = if a.desktop_colors && !compact {
+        Rect {
+            width: frame.area().width.min(160),
+            height: frame.area().height.min(96),
+            ..frame.area()
+        }
+    } else if a.page == Page::Summary {
+        Rect {
+            width: frame.area().width.min(96),
+            height: frame.area().height.min(96),
+            ..frame.area()
+        }
+    } else {
+        frame_size(frame.area(), compact)
+    };
     a.area = rect;
     a.quota_target = Rect::default();
     a.countdown_visible = false;
@@ -1306,10 +1323,14 @@ pub(super) fn draw(frame: &mut Frame, a: &mut App) -> Option<wordmark::Mark> {
     }
     let width = area.width as usize;
     if !compact && area.height >= 3 {
-        let mut menu = tabs(a.page, p, width);
+        let mut menu = navigation::tabs(a.page, p, width);
         if area.height >= 7 && a.settings.is_none() && a.dates.is_none() && a.page != Page::Help {
             let timezone = a.cfg.general.timezone.to_string();
-            let emoji = a.scan_status_emoji(p.ascii);
+            let emoji = if a.desktop_colors {
+                if a.scanning { "*" } else { "" }
+            } else {
+                a.scan_status_emoji(p.ascii)
+            };
             let filter = a.filter_name();
             let remaining = width.saturating_sub(menu.width() + 3);
             let status_width = timezone.width() + STATUS_PREFIX_WIDTH;
@@ -1347,6 +1368,7 @@ pub(super) fn draw(frame: &mut Frame, a: &mut App) -> Option<wordmark::Mark> {
     let height = area.height as usize;
     let mut clock_rows = None;
     let (mut lines, logo_rows) = match (&a.data, a.page) {
+        (_, Page::Trend) if a.trend_account => (limits::account_trend(a, p, width, height), 0),
         (_, Page::Demand) => {
             let lines = limits::demand(a, p, width, now);
             clock_rows = Some(0..lines.len());
@@ -1389,17 +1411,59 @@ pub(super) fn draw(frame: &mut Frame, a: &mut App) -> Option<wordmark::Mark> {
             0,
         ),
         (Some(d), Page::Compact) => cards(a, d, p, width, height, true),
-        (Some(d), Page::Summary) => overview(a, d, p, width, height, now, &mut clock_rows),
+        (Some(d), Page::Summary) => overview(a, d, p, width, height.min(26), now, &mut clock_rows),
         (Some(d), Page::Activity) => (activity(a, d, p, width), 0),
         (Some(d), Page::Trend) => (trend(a, d, p, width, height), 0),
         (Some(d), Page::Models) => (breakdown(a, d, p, width), 0),
         (Some(d), Page::Diagnostics) => (diagnostics(a, d, p, width), 0),
         (_, Page::Settings) => (Vec::new(), 0),
     };
+    if a.page == Page::Trend && !a.trend_account {
+        lines.insert(0, text("a App Server daily usage", p.key));
+    }
     // A slow first import, changed filter or damaged token index must not hide
     // the independently verified account reading.
     if a.page == Page::Summary && a.cfg.quota.online() && clock_rows.is_none() {
         clock_rows = Some(limits::online_details(a, p, width, now, &mut lines));
+        if a.cfg.quota.account_usage {
+            limits::account_details(a, p, width, now, &mut lines);
+        }
+    }
+    let intro = if a.page == Page::Summary && logo_rows > 0 {
+        phase.filter(|phase| *phase != intro::Phase::Hold)
+    } else {
+        None
+    };
+    let mut mark_target = None;
+    if let Some(phase) = intro {
+        lines.drain(..logo_rows);
+        let room = area.width as usize;
+        // Keep the small mark clear of both the first body lines and their time labels.
+        let fits = room >= wordmark::WIDTH + 4
+            && area.height >= 4
+            && lines
+                .iter()
+                .take(2)
+                .all(|line| line.to_string().trim_end().width() + 7 <= room);
+        let gap = match phase {
+            intro::Phase::Transition(t) => ((1.0 - t) * logo_rows as f32).ceil() as usize,
+            _ => 0,
+        };
+        lines.splice(0..0, std::iter::repeat_n(Line::default(), gap));
+        if let Some(rows) = &mut clock_rows {
+            rows.start = rows.start.saturating_sub(logo_rows) + gap;
+            rows.end = rows.end.saturating_sub(logo_rows) + gap;
+        }
+        if fits && a.scroll == 0 {
+            let source = Rect::new(
+                area.x + area.width.saturating_sub(wordmark::WIDTH as u16) / 2,
+                area.y,
+                wordmark::WIDTH as u16,
+                wordmark::HEIGHT as u16,
+            );
+            let destination = Rect::new(area.right() - 5, area.y, 4, 2);
+            mark_target = Some((source, destination, phase));
+        }
     }
     a.scroll = if compact || a.page == Page::Trend {
         0
@@ -1413,9 +1477,17 @@ pub(super) fn draw(frame: &mut Frame, a: &mut App) -> Option<wordmark::Mark> {
         .flatten()
         .any(|w| w.resets_at.is_some_and(|s| s > now));
     frame.render_widget(Paragraph::new(lines).scroll((a.scroll as u16, 0)), area);
+    if let Some((source, destination, phase)) = mark_target {
+        let t = match phase {
+            intro::Phase::Transition(t) => t,
+            _ => 1.0,
+        };
+        wordmark::intro(frame.buffer_mut(), source, destination, p, t);
+    }
     let ui = &a.cfg.ui;
     let options = ui.logo_animation;
-    if logo_rows == 0
+    if intro.is_some()
+        || logo_rows == 0
         || a.scroll != 0
         || a.dates.is_some()
         || !ui.animate_logo

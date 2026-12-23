@@ -133,7 +133,10 @@ def console_helper(app, mode="--bridge"):
     )
 
 
-def exercise(app):
+def exercise(app, auto_compact):
+    if auto_compact:
+        app.cfg.parent.mkdir(parents=True, exist_ok=True)
+        app.cfg.write_text("[ui]\nauto_compact = true\ncompact_after_seconds = 2\n", encoding="utf-8")
     with ExitStack() as stack:
         ui = Interactive(console_helper(app, "--driver"), stack)
         ui.expect("Enter Details")
@@ -142,14 +145,20 @@ def exercise(app):
             stays_hidden(ui, "[1Overview]", 1)
             send(app.cwd, "inside")
             ui.expect("[1Overview]")
-            # The header can arrive before the compact footer has been erased.
-            ui.expect("Auto-collapse")
-            print("PASS  Windows movement outside and inside the widget")
-            send(app.cwd, "blur")
-            stays_hidden(ui, "Enter Details", 9)
-            send(app.cwd, "focus")
-            ui.expect("Enter Details", 12)
-            print("PASS  Windows focus loss, return and idle collapse")
+            if auto_compact:
+                # The header can arrive before the compact footer has been erased.
+                ui.expect("Auto-collapse")
+                send(app.cwd, "blur")
+                stays_hidden(ui, "Enter Details", 3)
+                send(app.cwd, "focus")
+                ui.expect("Enter Details", 6)
+                print("PASS  Windows focus loss, return and opt-in idle collapse")
+            else:
+                ui.expect("Esc Compact")
+                stays_hidden(ui, "Enter Details", 9)
+                ui.send("\x1b")
+                ui.expect("Enter Details")
+                print("PASS  Windows hover expansion, default expanded view and manual collapse")
         finally:
             ui.quit()
 
@@ -157,5 +166,6 @@ def exercise(app):
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] in ("--driver", "--bridge", "--relay"):
         raise SystemExit(exercise_child(sys.argv[2], sys.argv[1]))
-    with tempfile.TemporaryDirectory() as temp:
-        exercise(Portable(Path(temp), ROOT / "dist" / (ARCHIVE + ".zip")))
+    for auto_compact in (False, True):
+        with tempfile.TemporaryDirectory() as temp:
+            exercise(Portable(Path(temp), ROOT / "dist" / (ARCHIVE + ".zip")), auto_compact)

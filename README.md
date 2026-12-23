@@ -8,7 +8,7 @@
 
 TokTock shows how many tokens Codex CLI and Claude Code used on this PC. The compact dashboard shows **Today**, **Week**, and **Month** together, with this week's model shares below. Press `Enter` to see the trend and cache breakdown.
 
-**Version 0.3.0 is portable on Windows x64.** Press `5` for Codex demand forecasts and `6` for local token activity. Codex limits use your existing Codex CLI. No Codex executable or credentials come with the ZIP.
+**TokTock is portable on Windows x64.** Press `5` for Codex demand forecasts and `6` for local token activity. Codex limits use your existing Codex CLI. No Codex executable or credentials come with the ZIP.
 
 If you use an earlier version, follow the [offline upgrade steps](docs/UPDATES.md#upgrade-from-an-offline-zip) to keep your settings and database.
 
@@ -31,25 +31,25 @@ Use `.\toktock.exe desktop` for the standalone Windows window. The desktop share
 
 ## Read the dashboard
 
-Try 76 columns by 5 rows for the compact view. The bar segments follow the same order as the model names. Read the percentages for shares too small to fill a cell. At 70 columns by 23 rows or larger, **Overview** has room for the full TOKTOCK logo. A face beside the time zone switches to 🧐 during log scans.
+Try 76 columns by 5 rows for the compact view. The bar segments follow the same order as the model names. Read the percentages for shares too small to fill a cell. On the first **Overview** visit, the opening wordmark shrinks into a small T when there is room. A face beside the time zone switches to 🧐 during terminal scans. Desktop uses `*` for scans.
 
 | Task | Keys |
 |---|---|
 | Open **Overview** | Press `Enter` or `1`. You can also move the pointer inside the compact frame if your terminal reports mouse movement. |
-| Keep details open | Press `Space` to pin or unpin. Unpinned details collapse after 8 seconds of inactivity by default. |
+| Keep details open | Overview stays expanded by default. To enable idle collapse, turn on **Auto compact** in Settings. Press `Space` to pin or unpin. |
 | Inspect usage | Press `2` for **Trend** or `3` for **Breakdown**. Press `b` to group by model, provider, agent, or project. |
 | Change log folders or time zone | Press `4` for **Settings** and `s` to save. The default zone is `Asia/Tokyo`. Weeks start on Monday and months on the first. |
 | Investigate a scan warning | Press `d` for **Diagnostics** when you see `!` next to the scan time. Check for missing logs or a late scan. Press `r` to scan again. |
 | Get help or quit | Press `?` for **Help**, `Esc` to go back, or `q` to quit. |
 
-Motion plays once on entry. To stop it, press `4`, turn on **Reduce motion** with `Space` and press `s`. The older **Animate logo** switch still works. The logo stays still in ASCII, monochrome and 16-color modes, or when `NO_COLOR` is set. See [logo settings](docs/documentation.md#adjust-the-logo-colors-and-layout) for startup and looping options.
+To stop logo motion, press `4`, turn on **Reduce motion** with `Space` and press `s`. The logo stays still in ASCII, monochrome and 16-color modes, or when `NO_COLOR` is set. See [logo settings](docs/documentation.md#adjust-the-logo-colors-and-layout) for startup and looping options.
 
 For a light terminal, select the light theme in **Settings**. If the borders look uneven, choose ASCII borders. To print one snapshot, run `.\toktock.exe tui --once`.
 
 ## Check your Codex limit
 
 1. Use `codex login status` to check your ChatGPT sign-in. Use the built-in OpenAI provider. Keep your Codex CLI installation on `PATH`.
-2. Press `4`, select **Codex limits** just below **Shares**, press `Space` to turn it on and `s` to save. **This allows online checks.** Leave it off for offline use.
+2. Press `4`, select **Codex limits**, press `Space` to turn it on and `s` to save. **This allows online checks.** Leave it off for offline use.
 3. Read **Codex 7d** in the top border. At 68% used, the bar fills 17 of 25 cells. **Week** still counts tokens since Monday. Only Codex sets the reset time.
 4. Press `Enter` to see the last reading, local reset times, countdowns and the five-hour limit when available. Press `l` (lowercase L) to refresh. Closing details keeps checks running every five minutes by default.
 

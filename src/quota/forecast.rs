@@ -61,6 +61,162 @@ pub struct Forecast {
     pub cap_reached: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ChartPoint {
+    pub at: i64,
+    pub used: f64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct DemandChart {
+    pub segments: Vec<Vec<ChartPoint>>,
+    pub projection: Option<(ChartPoint, ChartPoint)>,
+    pub now: i64,
+    pub evidence: Evidence,
+}
+
+pub(super) fn chart(
+    view: &View,
+    cfg: Quota,
+    now: i64,
+    weekly: bool,
+    lookback: i64,
+    horizon: i64,
+) -> DemandChart {
+    let (window, history) = if weekly {
+        (view.weekly, &view.history[0])
+    } else {
+        (view.short_term, &view.history[1])
+    };
+    let mut out = DemandChart {
+        segments: Vec::new(),
+        projection: None,
+        now,
+        evidence: Evidence::Missing,
+    };
+    let (Some(captured), Some(window), Some(used)) = (
+        view.captured_at,
+        window,
+        window.and_then(|w| w.used_percent),
+    ) else {
+        return out;
+    };
+    if captured > now
+        || used > 100
+        || lookback <= 0
+        || jiff::Timestamp::from_second(captured).is_err()
+        || jiff::Timestamp::from_second(now).is_err()
+    {
+        return out;
+    }
+    let valid_cycle = window
+        .resets_at
+        .is_some_and(|t| jiff::Timestamp::from_second(t).is_ok())
+        && window
+            .window_duration_mins
+            .is_some_and(|m| m > 0 && m.checked_mul(60).is_some());
+    out.evidence = if valid_cycle {
+        evaluate(view, cfg, now, weekly).evidence
+    } else {
+        Evidence::ResetUnknown
+    };
+    let max_gap = (cfg.refresh_interval_seconds as i64).saturating_mul(3);
+    let cutoff = captured.saturating_sub(lookback.min(MAX_HISTORY_SECONDS));
+    let point = |at, used: u8| ChartPoint {
+        at,
+        used: f64::from(used),
+    };
+    let mut segment = vec![point(captured, used)];
+    let (mut newer_at, mut newer_used, mut newer_reset) = (captured, used, window.resets_at);
+    for sample in history {
+        let Some(w) = sample.window else {
+            if !segment.is_empty() {
+                out.segments.push(std::mem::take(&mut segment));
+            }
+            newer_at = sample.first;
+            continue;
+        };
+        let Some(value) = w.used_percent.filter(|v| *v <= 100) else {
+            if !segment.is_empty() {
+                out.segments.push(std::mem::take(&mut segment));
+            }
+            newer_at = sample.first;
+            continue;
+        };
+        if sample.first > sample.last || sample.last > newer_at {
+            if !segment.is_empty() {
+                out.segments.push(std::mem::take(&mut segment));
+            }
+            continue;
+        }
+        if sample.last < cutoff {
+            break;
+        }
+        let linked = !segment.is_empty()
+            && newer_reset.is_some()
+            && w.resets_at == newer_reset
+            && value <= newer_used
+            && (sample.last != newer_at || value == newer_used)
+            && newer_at.saturating_sub(sample.last) <= max_gap;
+        if !linked && !segment.is_empty() {
+            out.segments.push(std::mem::take(&mut segment));
+        }
+        if segment.last().is_none_or(|p| p.at != sample.last) {
+            segment.push(point(sample.last, value));
+        }
+        if sample.first >= cutoff && sample.first != sample.last {
+            if sample.last.saturating_sub(sample.first) <= max_gap {
+                segment.push(point(sample.first, value));
+            } else {
+                out.segments.push(std::mem::take(&mut segment));
+                segment.push(point(sample.first, value));
+            }
+        }
+        newer_at = sample.first;
+        newer_used = value;
+        newer_reset = w.resets_at;
+    }
+    if !segment.is_empty() {
+        out.segments.push(segment);
+    }
+    out.segments.reverse();
+    for segment in &mut out.segments {
+        segment.reverse();
+    }
+    if matches!(
+        out.evidence,
+        Evidence::Ready | Evidence::InsufficientHistory
+    ) {
+        out.evidence = Evidence::InsufficientHistory;
+        if lookback <= MAX_HISTORY_SECONDS {
+            let rate = paces(history, window, captured, max_gap, [lookback; 2])[0];
+            if let (Some(rate), Some(reset)) = (rate, window.resets_at) {
+                out.evidence = Evidence::Ready;
+                let end = captured.saturating_add(horizon).min(reset);
+                let seconds = end.saturating_sub(captured);
+                let to = (f64::from(used) + rate.pp_per_hour * seconds as f64 / 3600.0).min(100.0);
+                if end > captured && used < 100 {
+                    let end = if rate.pp_per_hour > 0.0 && to >= 100.0 {
+                        captured
+                            .saturating_add(
+                                ((100.0 - f64::from(used)) * 3600.0 / rate.pp_per_hour).ceil()
+                                    as i64,
+                            )
+                            .min(end)
+                    } else {
+                        end
+                    };
+                    if end > captured {
+                        out.projection =
+                            Some((point(captured, used), ChartPoint { at: end, used: to }));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 // A coalesced row gives two confirmed endpoints. Missing readings, clock
 // reversals, wide gaps, reset changes and corrections end the usable run.
 fn paces(

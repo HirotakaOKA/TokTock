@@ -1,6 +1,10 @@
 use super::{Palette, Settings, rows};
 use crate::config::Config;
-use crossterm::event::{KeyCode, KeyCode::{BackTab, Enter, Esc, Tab}, KeyEvent, KeyModifiers};
+use crossterm::event::{
+    KeyCode,
+    KeyCode::{BackTab, Enter, Esc, Tab},
+    KeyEvent, KeyModifiers,
+};
 use ratatui::{Terminal, backend::TestBackend};
 
 fn key(editor: &mut Settings, code: KeyCode) {
@@ -20,7 +24,9 @@ fn focus(editor: &mut Settings, label: &str) {
 fn render(editor: &Settings, width: u16, height: u16) -> String {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     let palette = Palette::new(&editor.draft.ui);
-    terminal.draw(|f| editor.draw(f, f.area(), palette)).unwrap();
+    terminal
+        .draw(|f| editor.draw(f, f.area(), palette))
+        .unwrap();
     crate::tui::plain(terminal.backend().buffer())
 }
 

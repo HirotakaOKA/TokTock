@@ -127,3 +127,44 @@ pub(super) fn render(chart: &DemandChart, zone: &Zone, width: usize, p: Palette)
     }
     lines
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        config::Ui,
+        quota::{ChartPoint, Evidence},
+    };
+
+    #[test]
+    fn lines_and_time_labels_fit_each_supported_width() {
+        let point = |at, used| ChartPoint { at, used };
+        let chart = DemandChart {
+            segments: vec![vec![point(600, 25.0), point(1200, 50.0)]],
+            projection: Some((point(1200, 50.0), point(2400, 100.0))),
+            now: 1380,
+            evidence: Evidence::Ready,
+        };
+        let zone = "UTC".parse().unwrap();
+        let palette = Palette::new(&Ui::default());
+        for width in [12, 19, 20, 42, 80] {
+            let lines = render(&chart, &zone, width, palette);
+            assert!(
+                lines.iter().all(|line| line.width() <= width),
+                "width {width}"
+            );
+            let plain = lines
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(plain.contains("50%") && plain.contains("Now"), "{plain}");
+            if width >= 20 {
+                assert!(
+                    plain.contains('#') && plain.contains('.') && plain.contains('|'),
+                    "{plain}"
+                );
+            }
+        }
+    }
+}

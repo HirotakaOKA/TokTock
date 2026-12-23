@@ -177,8 +177,7 @@ def verify(app):
             current = window_rect(window)
             return current if current[2] == expanded[2] and current[3] >= expanded[3] else None
 
-        standard = observe(overview_bounds, "Overview did not restore the expanded window")
-        new_size = standard[2:]
+        observe(overview_bounds, "Overview did not restore the expanded window")
         change(window, 0x102, ord(" "))  # Pin the page before capturing or measuring it.
         out = ROOT / "dist" / "TokTock-desktop-synthetic.png"
         capture = screen_png(window,out)
@@ -193,6 +192,10 @@ def verify(app):
             desktop_metrics = idle(handle,15,1)
         finally:
             close_handle(handle)
+        # Fit Overview once its content arrives. Save the settled geometry that
+        # the application will persist as it leaves Standard for Compact.
+        standard = window_rect(window)
+        new_size = standard[2:]
         change(window,0x100,0x77)  # F8
         observe(lambda: window_rect(window)[2:] != new_size, "Compact profile was not selected")
         change(window,0x100,0x78)  # F9
@@ -220,7 +223,8 @@ def verify(app):
         require(window_rect(window)[0] > -200000, "off-screen restore failed")
         require(style(window,-20) & 8, "overlay mode was not restored")
         change(window, 0x100, 0x76)  # F7
-        observe(lambda: window_rect(window) == standard, "Standard geometry was not restored")
+        observe(lambda: window_rect(window) == standard,
+                f"Standard geometry was not restored to {standard!r}")
     with ExitStack() as stack:
         terminal = Interactive(console_helper(app),stack)
         terminal.expect("Enter Details")

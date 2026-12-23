@@ -31,6 +31,7 @@ const ASCII: border::Set<'static> = border::Set {
 
 type Text = Line<'static>;
 
+mod amount;
 mod chart;
 mod limits;
 mod motion;
@@ -76,35 +77,8 @@ fn cell(s: &str, width: usize) -> String {
     value.push_str(&" ".repeat(width.saturating_sub(value.width())));
     value
 }
-fn amount(n: i64, units: &str) -> String {
-    let (base, suffix) = match units {
-        "k" => (1000., "K"),
-        "m" => (1_000_000., "M"),
-        "exact" => return n.to_string(),
-        _ if n >= 1_000_000_000 => (1_000_000_000., "B"),
-        _ if n >= 1_000_000 => (1_000_000., "M"),
-        _ if n >= 1_000 => (1_000., "K"),
-        _ => return n.to_string(),
-    };
-    let v = n as f64 / base;
-    let decimals = if v >= 1000. {
-        0
-    } else if v >= 100. {
-        1
-    } else {
-        2
-    };
-    let text = format!("{v:.decimals$}");
-    let value = if decimals > 0 {
-        text.trim_end_matches('0').trim_end_matches('.')
-    } else {
-        &text
-    };
-    if value == "0" && n > 0 {
-        format!("<0.01{suffix}")
-    } else {
-        format!("{value}{suffix}")
-    }
+fn amount(n: impl Into<i128>, units: &str, places: u8) -> String {
+    amount::format(n.into(), units, places)
 }
 fn text(value: impl Into<String>, style: Style) -> Text {
     Line::styled(value.into(), style)
@@ -276,9 +250,9 @@ fn cards(
     let n = metrics.len().max(1);
     let more_space = || (vec![text("Resize", p.secondary)], 0);
     let fit_value = |count, room| {
-        let mut value = amount(count, &ui.units);
+        let mut value = amount(count, &ui.units, ui.decimal_places);
         if value.width() > room {
-            value = amount(count, "auto");
+            value = amount(count, "si", ui.decimal_places);
         }
         (value.width() <= room).then_some(value)
     };
@@ -290,7 +264,8 @@ fn cards(
         && h >= 3
         && w >= 56
         && metrics.iter().enumerate().all(|(i, (_, _, count, _))| {
-            amount(*count, &ui.units).width() <= column_width(w - wordmark::MINI_WIDTH, n, i)
+            amount(*count, &ui.units, ui.decimal_places).width()
+                <= column_width(w - wordmark::MINI_WIDTH, n, i)
         });
     let w = if mini { w - wordmark::MINI_WIDTH } else { w };
     if compact && w >= n * 14 && h >= 3 {
@@ -382,10 +357,18 @@ fn cards(
     (lines, 0)
 }
 
-fn rank(row: &Row, group: Group, width: usize, p: Palette, unit: &str, tone: Style) -> Text {
+fn rank(
+    row: &Row,
+    group: Group,
+    width: usize,
+    p: Palette,
+    unit: &str,
+    places: u8,
+    tone: Style,
+) -> Text {
     let name = short_name(group, &row.name);
     let pct = ratio(row.share);
-    let value = amount(row.total, unit);
+    let value = amount(row.total, unit, places);
     let val_width = if width >= 23 {
         value.width().max(8).min(width - 12)
     } else {
@@ -480,7 +463,7 @@ fn overview(
     let title = format!(
         "Trend  {}  {} tokens",
         d.selection.range.label(),
-        amount(d.trend.total, &a.cfg.ui.units)
+        amount(d.trend.total, &a.cfg.ui.units, a.cfg.ui.decimal_places)
     );
     let period = period_label(d);
     if w >= title.width() + period.width() + 6 {
@@ -543,7 +526,7 @@ fn breakdown(a: &App, d: &Dashboard, p: Palette, w: usize) -> Vec<Text> {
             "{} by {}   {} tokens",
             a.scope(),
             group_name(d.selection.by),
-            t.total
+            amount(t.total, &a.cfg.ui.units, a.cfg.ui.decimal_places)
         ),
         p,
         w,
@@ -558,6 +541,7 @@ fn breakdown(a: &App, d: &Dashboard, p: Palette, w: usize) -> Vec<Text> {
                 w,
                 p,
                 &a.cfg.ui.units,
+                a.cfg.ui.decimal_places,
                 p.series[i % p.series.len()],
             ))
         }
@@ -597,7 +581,15 @@ fn breakdown(a: &App, d: &Dashboard, p: Palette, w: usize) -> Vec<Text> {
             .ranking
             .get(a.scroll.min(d.ranking.len().saturating_sub(1)))
         {
-            lines.push(pair("Item", format!("{}   {} tokens", r.name, r.total), p))
+            lines.push(pair(
+                "Item",
+                format!(
+                    "{}   {} tokens",
+                    r.name,
+                    amount(r.total, &a.cfg.ui.units, a.cfg.ui.decimal_places)
+                ),
+                p,
+            ))
         }
     }
     lines
@@ -640,7 +632,10 @@ fn activity(a: &App, d: &Dashboard, p: Palette, width: usize) -> Vec<Text> {
             p.muted,
         ),
         text(
-            format!("{recorded} days with records  |  Peak {max} tokens"),
+            format!(
+                "{recorded} days with records  |  Peak {} tokens",
+                amount(max, &a.cfg.ui.units, a.cfg.ui.decimal_places)
+            ),
             p.secondary,
         ),
         text("? No records  0 Zero  1-4 Relative tokens", p.muted),
@@ -708,7 +703,11 @@ fn trend(a: &App, d: &Dashboard, p: Palette, w: usize, h: usize) -> Vec<Text> {
     let mut lines = navigation::ranges(a, p, w);
     lines.extend([
         heading(
-            &format!("Range {}   {total} tokens", d.selection.range.label()),
+            &format!(
+                "Range {}   {} tokens",
+                d.selection.range.label(),
+                amount(total, &a.cfg.ui.units, a.cfg.ui.decimal_places)
+            ),
             p,
             w,
         ),
@@ -750,7 +749,7 @@ fn trend(a: &App, d: &Dashboard, p: Palette, w: usize, h: usize) -> Vec<Text> {
         format!(
             "> {}  {}  ({} {})",
             label(selected),
-            selected.total,
+            amount(selected.total, &a.cfg.ui.units, a.cfg.ui.decimal_places),
             selected.events,
             if selected.events == 1 {
                 "event"
@@ -779,7 +778,7 @@ fn trend(a: &App, d: &Dashboard, p: Palette, w: usize, h: usize) -> Vec<Text> {
     let start = k.saturating_sub(n / 2).min(series.len() - n);
     let peak = series.iter().map(|b| b.total).max().unwrap_or(0);
     for (j, b) in series[start..start + n].iter().enumerate() {
-        let value = amount(b.total, &a.cfg.ui.units);
+        let value = amount(b.total, &a.cfg.ui.units, a.cfg.ui.decimal_places);
         let mark = if j + start == k { ">" } else { " " };
         let time = format!("{mark} {} ", label(b));
         let count = value.width().max(8).min(w.saturating_sub(time.width()));
@@ -866,7 +865,9 @@ fn diagnostics(a: &App, d: &Dashboard, p: Palette, w: usize) -> Vec<Text> {
             "Totals",
             format!(
                 "Lines {}   Events {}   Tokens {}",
-                s.lines, s.events, s.total_tokens
+                s.lines,
+                s.events,
+                amount(s.total_tokens, &a.cfg.ui.units, a.cfg.ui.decimal_places)
             ),
             p,
         ),
@@ -910,7 +911,8 @@ fn diagnostics(a: &App, d: &Dashboard, p: Palette, w: usize) -> Vec<Text> {
             "Undated events",
             format!(
                 "{}   Excluded tokens {}",
-                s.undated_events, s.undated_tokens
+                s.undated_events,
+                amount(s.undated_tokens, &a.cfg.ui.units, a.cfg.ui.decimal_places)
             ),
             p,
         ),
@@ -936,7 +938,9 @@ fn diagnostics(a: &App, d: &Dashboard, p: Palette, w: usize) -> Vec<Text> {
             "Counter resets",
             format!(
                 "{}   Gaps {}   Excluded tokens {}",
-                i.resets, i.gaps, i.excluded_tokens
+                i.resets,
+                i.gaps,
+                amount(i.excluded_tokens, &a.cfg.ui.units, a.cfg.ui.decimal_places)
             ),
             p,
         ),
@@ -944,7 +948,12 @@ fn diagnostics(a: &App, d: &Dashboard, p: Palette, w: usize) -> Vec<Text> {
             "Possible duplicates",
             format!(
                 "{}   Unallocated tokens {}",
-                s.ambiguous_records, s.unallocated_tokens
+                s.ambiguous_records,
+                amount(
+                    s.unallocated_tokens,
+                    &a.cfg.ui.units,
+                    a.cfg.ui.decimal_places
+                )
             ),
             p,
         ),

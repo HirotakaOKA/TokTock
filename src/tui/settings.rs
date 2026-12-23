@@ -35,6 +35,7 @@ enum Input {
     Refresh,
     Collapse,
     Limit,
+    DecimalPlaces,
     QuotaRefresh,
     QuotaHistory,
     QuotaWarning,
@@ -222,6 +223,11 @@ fn rows(cfg: &Config) -> Vec<Row> {
         choice!("Trend range", range, RANGES),
         choice!("Trend interval", granularity, GRAINS),
         choice!("Units", units, UNITS),
+        Row(
+            "Decimal places",
+            ui.decimal_places.to_string(),
+            Text(DecimalPlaces),
+        ),
         choice!("Theme", theme, THEMES),
         choice!("Border", border, BORDERS),
         choice!("Color depth", color, COLORS),
@@ -327,6 +333,8 @@ fn label(value: &str) -> &str {
         "day" => "Day",
         "hour" => "Hour",
         "auto" => "Auto",
+        "si" => "SI",
+        "scientific" => "Scientific",
         "exact" => "Exact",
         "k" => "Thousands (K)",
         "m" => "Millions (M)",
@@ -382,6 +390,12 @@ impl Input {
             }
             Self::Collapse => cfg.ui.compact_after_seconds = value.trim().parse().unwrap_or(0),
             Self::Limit => cfg.ui.max_models = value.trim().parse().unwrap_or(0),
+            Self::DecimalPlaces => {
+                cfg.ui.decimal_places = value
+                    .trim()
+                    .parse()
+                    .map_err(|_| anyhow::anyhow!("Use 0 to 6 decimal places."))?;
+            }
             Self::QuotaRefresh => {
                 cfg.quota.refresh_interval_seconds = value.trim().parse().unwrap_or(0)
             }
@@ -594,6 +608,7 @@ impl Row {
             Control::Text(Input::QuotaCritical) => "Above warning to 100%",
             Control::Text(Input::WeeklyCap | Input::FiveHourCap) => "0 to 100% used",
             Control::Text(Input::PlanMinutes) => "0 disables, up to 1440",
+            Control::Text(Input::DecimalPlaces) => "Use 0 to 6 decimal places",
             Control::Text(Input::Limit) => "1 to 50 models",
             Control::Text(Input::Database) if narrow => "DB relative *.sqlite3",
             Control::Text(Input::Database) => "Use a relative path such as data/usage.sqlite3",

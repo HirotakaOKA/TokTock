@@ -167,6 +167,7 @@ pub struct Ui {
     pub range: String,
     pub granularity: String,
     pub units: String,
+    pub decimal_places: u8,
     pub border: String,
     pub color: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -350,7 +351,8 @@ impl Default for Ui {
             provider: "all".into(),
             range: "7d".into(),
             granularity: "auto".into(),
-            units: "auto".into(),
+            units: "si".into(),
+            decimal_places: 2,
             border: "rounded".into(),
             color: "auto".into(),
             extra_idle_emoji: Vec::new(),
@@ -375,7 +377,7 @@ impl Ui {
     pub const RANGES: &'static [&'static str] =
         &["24h", "7d", "30d", "12w", "12m", "today", "week", "month"];
     pub const GRAINS: &'static [&'static str] = &["auto", "hour", "day", "week", "month"];
-    pub const UNITS: &'static [&'static str] = &["auto", "exact", "k", "m"];
+    pub const UNITS: &'static [&'static str] = &["si", "exact", "scientific", "k", "m", "auto"];
     pub const BORDERS: &'static [&'static str] = &["rounded", "plain", "ascii"];
     pub const COLORS: &'static [&'static str] = &["auto", "truecolor", "256", "16", "mono"];
 }
@@ -427,6 +429,7 @@ impl Config {
             "Use 0 to 100 for voluntary quota caps."
         );
         ensure!((1..=50).contains(&ui.max_models), "Show 1 to 50 models.");
+        ensure!(ui.decimal_places <= 6, "Use 0 to 6 decimal places.");
         ensure!(
             (30..=3600).contains(&self.quota.refresh_interval_seconds),
             "Refresh Codex limits every 30 to 3600 seconds."

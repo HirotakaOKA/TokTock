@@ -601,7 +601,12 @@ pub(super) fn account_details(a: &App, p: Palette, w: usize, now: i64, lines: &m
         .usage
         .as_ref()
         .and_then(|data| data.summary.lifetime_tokens);
-    let amount = |tokens: Option<u64>| tokens.map_or_else(|| "--".into(), |n| n.to_string());
+    let amount = |tokens: Option<u64>| {
+        tokens.map_or_else(
+            || "--".into(),
+            |n| super::amount::format(n.into(), &a.cfg.ui.units, a.cfg.ui.decimal_places),
+        )
+    };
     let mut line = |label: String, style| {
         if label.width() <= w {
             lines.push(text(label, style));
@@ -665,9 +670,10 @@ pub(super) fn account_trend(a: &App, p: Palette, w: usize, h: usize) -> Vec<Text
     }
     let k = a.selected.min(days.len() - 1);
     let value = |i: usize| {
-        days[i]
-            .tokens
-            .map_or_else(|| "Missing".into(), |n| n.to_string())
+        days[i].tokens.map_or_else(
+            || "Missing".into(),
+            |n| super::amount::format(n.into(), &a.cfg.ui.units, a.cfg.ui.decimal_places),
+        )
     };
     let selected = format!("{}  {} tokens", days[k].start_date, value(k));
     if selected.width() > w || h < 6 {

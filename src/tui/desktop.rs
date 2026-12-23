@@ -464,7 +464,7 @@ struct Desktop {
     wheel: i32,
     fit_overview: bool,
     last_page: Page,
-    inline_height: Option<i32>,
+    inline_size: Option<(i32, i32)>,
 }
 
 impl Desktop {
@@ -589,13 +589,13 @@ impl Desktop {
             && r.bottom > r.top
         {
             let dpi = dpi(self.hwnd);
-            let height = self
-                .inline_height
-                .unwrap_or_else(|| dips(r.bottom - r.top, dpi));
+            let (width, height) = self
+                .inline_size
+                .unwrap_or_else(|| (dips(r.right - r.left, dpi), dips(r.bottom - r.top, dpi)));
             let current = self.edit();
             current.x = r.left;
             current.y = r.top;
-            current.width = dips(r.right - r.left, dpi).clamp(300, 2048);
+            current.width = width.clamp(300, 2048);
             current.height = height.clamp(130, 1400);
             current.positioned = true;
         }
@@ -609,12 +609,12 @@ impl Desktop {
             return;
         }
         self.save_rect();
-        self.inline_height = None;
+        self.inline_size = None;
         self.prefs.mode = mode;
         restore(self.hwnd, self.profile());
         self.fit_overview = mode == Mode::Standard;
         self.apply_style();
-        self.motion = render::Motion::default();
+        self.motion.reset();
         if mode == Mode::Standard && self.rt.app.page == Page::Compact {
             self.runtime_input(Event::Key(KeyEvent::new(
                 KeyCode::Char('1'),
@@ -981,9 +981,14 @@ impl Desktop {
             let mut rect = RECT::default();
             if unsafe { GetWindowRect(hwnd, &mut rect) } != 0 {
                 if page == Page::Compact {
-                    self.inline_height = Some(dips(rect.bottom - rect.top, dpi));
+                    self.inline_size = Some((
+                        dips(rect.right - rect.left, dpi),
+                        dips(rect.bottom - rect.top, dpi),
+                    ));
                     if !profile.locked {
                         let ch = self.surface.as_ref().unwrap().cell.1;
+                        let cw = self.surface.as_ref().unwrap().cell.0;
+                        rect.right = rect.right.min(rect.left + (cw * 76).max(dp(300, dpi)));
                         let compact_rows = if size.0 / self.surface.as_ref().unwrap().cell.0 >= 47 {
                             5
                         } else {
@@ -995,15 +1000,16 @@ impl Desktop {
                         self.dirty = true;
                         return Ok(());
                     }
-                } else if let Some(height) = self.inline_height.take() {
-                    if !profile.locked {
-                        rect.bottom = rect.top + dp(height, dpi);
-                        position(hwnd, rect);
-                        self.last_page = page;
-                        self.fit_overview = page == Page::Summary;
-                        self.dirty = true;
-                        return Ok(());
-                    }
+                } else if let Some((width, height)) = self.inline_size.take()
+                    && !profile.locked
+                {
+                    rect.right = rect.left + dp(width, dpi);
+                    rect.bottom = rect.top + dp(height, dpi);
+                    position(hwnd, rect);
+                    self.last_page = page;
+                    self.fit_overview = page == Page::Summary;
+                    self.dirty = true;
+                    return Ok(());
                 }
             }
         }
@@ -1050,7 +1056,8 @@ impl Desktop {
             }
             self.terminal.draw(|f| {
                 if mode == Mode::Standard {
-                    let mark = render::draw(f, &mut self.rt.app);
+                    let phase = self.motion.intro_phase(&self.rt.app, now);
+                    let mark = render::draw_phase(f, &mut self.rt.app, Some(phase));
                     self.motion.sync(f, &self.rt.app, mark, now);
                 } else {
                     f.render_widget(
@@ -1154,13 +1161,57 @@ impl Desktop {
     }
 }
 
-struct Window(HWND);
+struct Icons {
+    large: HICON,
+    small: HICON,
+}
+
+impl Icons {
+    fn load() -> Self {
+        // ICO entries contain PNG images. This also works for GNU builds without resources.
+        let ico = include_bytes!("../../packaging/windows/toktock.ico");
+        let load = |entry: usize, size: i32| unsafe {
+            let entry = &ico[6 + entry * 16..][..16];
+            let length = u32::from_le_bytes(entry[8..12].try_into().unwrap());
+            let offset = u32::from_le_bytes(entry[12..16].try_into().unwrap()) as usize;
+            let words: Vec<u32> = ico[offset..offset + length as usize]
+                .chunks(4)
+                .map(|chunk| {
+                    let mut bytes = [0; 4];
+                    bytes[..chunk.len()].copy_from_slice(chunk);
+                    u32::from_le_bytes(bytes)
+                })
+                .collect();
+            CreateIconFromResourceEx(words.as_ptr().cast(), length, 1, 0x00030000, size, size, 0)
+        };
+        Self {
+            large: load(0, 32),
+            small: load(1, 16),
+        }
+    }
+}
+
+impl Drop for Icons {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.large.is_null() {
+                DestroyIcon(self.large);
+            }
+            if !self.small.is_null() {
+                DestroyIcon(self.small);
+            }
+        }
+    }
+}
+
+struct Window(HWND, #[allow(dead_code)] Icons);
 impl Drop for Window {
     fn drop(&mut self) {
         unsafe {
             UnregisterHotKey(self.0, GLOBAL_SHOW as i32);
             UnregisterHotKey(self.0, GLOBAL_EDIT as i32);
             DestroyWindow(self.0);
+            UnregisterClassW(wide("TokTock.Desktop").as_ptr(), GetModuleHandleW(null()));
         }
     }
 }
@@ -1168,6 +1219,7 @@ impl Drop for Window {
 fn open_window(p: Profile) -> Result<Window> {
     let class = wide("TokTock.Desktop");
     let title = wide(TITLE);
+    let icons = Icons::load();
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let instance = GetModuleHandleW(null());
@@ -1176,6 +1228,7 @@ fn open_window(p: Profile) -> Result<Window> {
             lpfnWndProc: Some(window_proc),
             lpszClassName: class.as_ptr(),
             hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+            hIcon: icons.large,
             ..WNDCLASSW::default()
         };
         ensure!(
@@ -1201,7 +1254,9 @@ fn open_window(p: Profile) -> Result<Window> {
             "Cannot open the desktop window: {}",
             std::io::Error::last_os_error()
         );
-        Ok(Window(hwnd))
+        SendMessageW(hwnd, WM_SETICON, ICON_SMALL as usize, icons.small as LPARAM);
+        SendMessageW(hwnd, WM_SETICON, ICON_BIG as usize, icons.large as LPARAM);
+        Ok(Window(hwnd, icons))
     }
 }
 
@@ -1273,7 +1328,7 @@ fn launch(home: Home) -> Result<()> {
         wheel: 0,
         fit_overview: true,
         last_page: Page::Summary,
-        inline_height: None,
+        inline_size: None,
     };
     if !hotkeys {
         app.prefs.profiles[2].passive = false;

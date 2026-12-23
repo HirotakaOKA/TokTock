@@ -43,6 +43,9 @@ style = api(user, "GetWindowLongPtrW", longptr, hwnd, c.c_int)
 resize = api(user, "SetWindowPos", w.BOOL, hwnd, hwnd, c.c_int, c.c_int, c.c_int, c.c_int, w.UINT)
 post = api(user, "PostMessageW", w.BOOL, hwnd, w.UINT, w.WPARAM, w.LPARAM)
 send = api(user, "SendMessageW", w.LPARAM, hwnd, w.UINT, w.WPARAM, w.LPARAM)
+class_value = api(user, "GetClassLongPtrW", w.WPARAM, hwnd, c.c_int)
+extract_icon = api(c.WinDLL("shell32"), "ExtractIconExW", w.UINT, w.LPCWSTR,
+                   c.c_int, ptr, ptr, w.UINT)
 dc = api(user, "GetDC", w.HDC, hwnd)
 release_dc = api(user, "ReleaseDC", c.c_int, hwnd, w.HDC)
 compatible_dc = api(gdi, "CreateCompatibleDC", w.HDC, w.HDC)
@@ -140,9 +143,14 @@ def screen_png(window, output):
 
 def verify(app):
     preference = app.home / "config/desktop.toml"
+    require(extract_icon(str(app.exe), -1, None, None, 0) >= 1,
+            "portable executable has no Windows icon resource")
     app.cfg.parent.mkdir(parents=True, exist_ok=True)
     app.cfg.write_text("[ui]\nhover_expand = false\n", encoding="utf-8")
     with desktop(app) as (window, process, startup):
+        for kind, class_property in [(0, -34), (1, -14)]:
+            require(send(window, 0x7F, kind, 0) or class_value(window, class_property),
+                    "desktop window has no custom icon for a required size")
         # Use the native command with neither a console nor an attached terminal.
         observe(lambda: app.db.is_file(), "desktop did not start the shared collector")
         before = window_rect(window)

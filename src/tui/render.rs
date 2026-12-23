@@ -34,6 +34,7 @@ type Text = Line<'static>;
 mod amount;
 mod chart;
 mod demand_chart;
+mod intro;
 mod limits;
 mod motion;
 mod navigation;
@@ -1194,8 +1195,10 @@ fn hint(a: &App, p: Palette, w: usize) -> Text {
     }
     let (status, style) = if a.pinned {
         (" Pinned ", p.accent)
-    } else {
+    } else if a.cfg.ui.auto_compact {
         (if w >= 17 { " Auto-collapse " } else { " Auto " }, p.muted)
+    } else {
+        ("", p.muted)
     };
     let mut line = text(status, style);
     if w >= 30 {
@@ -1238,6 +1241,14 @@ fn put_line(frame: &mut Frame, area: &mut Rect, line: Text) {
 }
 
 pub(super) fn draw(frame: &mut Frame, a: &mut App) -> Option<wordmark::Mark> {
+    draw_phase(frame, a, None)
+}
+
+pub(super) fn draw_phase(
+    frame: &mut Frame,
+    a: &mut App,
+    phase: Option<intro::Phase>,
+) -> Option<wordmark::Mark> {
     let p = if a.desktop_colors {
         Palette::with_native_color(&a.cfg.ui, true)
     } else {
@@ -1247,6 +1258,12 @@ pub(super) fn draw(frame: &mut Frame, a: &mut App) -> Option<wordmark::Mark> {
     let rect = if a.desktop_colors && !compact {
         Rect {
             width: frame.area().width.min(160),
+            height: frame.area().height.min(96),
+            ..frame.area()
+        }
+    } else if a.page == Page::Summary {
+        Rect {
+            width: frame.area().width.min(96),
             height: frame.area().height.min(96),
             ..frame.area()
         }
@@ -1308,7 +1325,11 @@ pub(super) fn draw(frame: &mut Frame, a: &mut App) -> Option<wordmark::Mark> {
         let mut menu = navigation::tabs(a.page, p, width);
         if area.height >= 7 && a.settings.is_none() && a.dates.is_none() && a.page != Page::Help {
             let timezone = a.cfg.general.timezone.to_string();
-            let emoji = a.scan_status_emoji(p.ascii);
+            let emoji = if a.desktop_colors {
+                if a.scanning { "*" } else { "" }
+            } else {
+                a.scan_status_emoji(p.ascii)
+            };
             let filter = a.filter_name();
             let remaining = width.saturating_sub(menu.width() + 3);
             let status_width = timezone.width() + STATUS_PREFIX_WIDTH;
@@ -1389,15 +1410,7 @@ pub(super) fn draw(frame: &mut Frame, a: &mut App) -> Option<wordmark::Mark> {
             0,
         ),
         (Some(d), Page::Compact) => cards(a, d, p, width, height, true),
-        (Some(d), Page::Summary) => overview(
-            a,
-            d,
-            p,
-            width,
-            if a.desktop_colors { 26 } else { height.max(26) },
-            now,
-            &mut clock_rows,
-        ),
+        (Some(d), Page::Summary) => overview(a, d, p, width, 26, now, &mut clock_rows),
         (Some(d), Page::Activity) => (activity(a, d, p, width), 0),
         (Some(d), Page::Trend) => (trend(a, d, p, width, height), 0),
         (Some(d), Page::Models) => (breakdown(a, d, p, width), 0),
@@ -1415,6 +1428,42 @@ pub(super) fn draw(frame: &mut Frame, a: &mut App) -> Option<wordmark::Mark> {
             limits::account_details(a, p, width, now, &mut lines);
         }
     }
+    let intro = if a.page == Page::Summary && logo_rows > 0 {
+        phase.filter(|phase| *phase != intro::Phase::Hold)
+    } else {
+        None
+    };
+    let mut mark_target = None;
+    if let Some(phase) = intro {
+        lines.drain(..logo_rows);
+        let room = area.width as usize;
+        // Keep the small mark clear of both the first body lines and their time labels.
+        let fits = room >= wordmark::WIDTH + 4
+            && area.height >= 4
+            && lines
+                .iter()
+                .take(2)
+                .all(|line| line.to_string().trim_end().width() + 7 <= room);
+        let gap = match phase {
+            intro::Phase::Transition(t) => ((1.0 - t) * logo_rows as f32).ceil() as usize,
+            _ => 0,
+        };
+        lines.splice(0..0, std::iter::repeat_n(Line::default(), gap));
+        if let Some(rows) = &mut clock_rows {
+            rows.start = rows.start.saturating_sub(logo_rows) + gap;
+            rows.end = rows.end.saturating_sub(logo_rows) + gap;
+        }
+        if fits && a.scroll == 0 {
+            let source = Rect::new(
+                area.x + area.width.saturating_sub(wordmark::WIDTH as u16) / 2,
+                area.y,
+                wordmark::WIDTH as u16,
+                wordmark::HEIGHT as u16,
+            );
+            let destination = Rect::new(area.right() - 5, area.y, 4, 2);
+            mark_target = Some((source, destination, phase));
+        }
+    }
     a.scroll = if compact || a.page == Page::Trend {
         0
     } else {
@@ -1427,9 +1476,17 @@ pub(super) fn draw(frame: &mut Frame, a: &mut App) -> Option<wordmark::Mark> {
         .flatten()
         .any(|w| w.resets_at.is_some_and(|s| s > now));
     frame.render_widget(Paragraph::new(lines).scroll((a.scroll as u16, 0)), area);
+    if let Some((source, destination, phase)) = mark_target {
+        let t = match phase {
+            intro::Phase::Transition(t) => t,
+            _ => 1.0,
+        };
+        wordmark::intro(frame.buffer_mut(), source, destination, p, t);
+    }
     let ui = &a.cfg.ui;
     let options = ui.logo_animation;
-    if logo_rows == 0
+    if intro.is_some()
+        || logo_rows == 0
         || a.scroll != 0
         || a.dates.is_some()
         || !ui.animate_logo

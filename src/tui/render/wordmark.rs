@@ -30,7 +30,7 @@ pub(in crate::tui) fn intro(
     p: Palette,
     progress: f32,
 ) {
-    if p.ascii {
+    if !p.can_animate() {
         for (row, line) in ["####", " ## "].iter().enumerate() {
             for (col, ch) in line.chars().enumerate() {
                 let pos = (destination.x + col as u16, destination.y + row as u16);

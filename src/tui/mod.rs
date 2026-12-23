@@ -507,6 +507,33 @@ mod tests {
     }
 
     #[test]
+    fn overview_intro_uses_a_static_mark_at_low_color_depths() {
+        for color in ["16", "mono"] {
+            let mut app = sample_app();
+            app.page = Page::Summary;
+            app.cfg.ui.color = color.into();
+            let mut motion = render::Motion::default();
+            let mut terminal = Terminal::new(TestBackend::new(96, 20)).unwrap();
+            let now = Instant::now();
+            terminal
+                .draw(|frame| {
+                    let phase = motion.intro_phase(&app, now);
+                    let mark = render::draw_phase(frame, &mut app, Some(phase));
+                    assert!(mark.is_none());
+                    motion.sync(frame, &app, mark, now);
+                })
+                .unwrap();
+            assert!(motion.deadline().is_none(), "{color}");
+            let buffer = terminal.backend().buffer();
+            assert!(plain(buffer).contains("Range 7 days"), "{color}");
+            assert!(
+                (1..=6).any(|y| (88..=93).any(|x| buffer[(x, y)].symbol() == "#")),
+                "missing static logo in {color}"
+            );
+        }
+    }
+
+    #[test]
     fn changing_scan_emoji_keeps_the_timezone_and_overview_in_place() {
         use crate::config::Ui;
 

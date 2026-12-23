@@ -145,6 +145,8 @@ fn run(root: &Path) {
                         json!({"account":null,"userId":null,"requiresOpenaiAuth":true,"workspaceRouting":null})
                     } else if mode == "legacy" {
                         json!({"account":{"type":"chatgpt"},"requiresOpenaiAuth":true})
+                    } else if mode == "owner-without-user" {
+                        json!({"account":{"type":"chatgpt"},"requiresOpenaiAuth":true,"workspaceRouting":routing})
                     } else {
                         json!({"account":{"type":kind,"email":"private@example.invalid","planType":"plus"},
                             "userId":if mode == "no-list-no-user" { Value::Null } else { json!(user) },

@@ -19,7 +19,7 @@ fn read(
     refresh: bool,
     mut publish: impl FnMut(View),
 ) -> Result<View> {
-    let owner = client.owner()?;
+    let owner = client.initial_owner()?;
     let mut view = if cfg.enabled {
         store::load(home, &owner, cfg)
             .map(|value| value.unwrap_or_default())
@@ -154,8 +154,14 @@ fn cycle(
     publish: impl FnMut(View),
 ) -> View {
     let result = (|| {
+        if pipe
+            .as_ref()
+            .is_some_and(|client| !client.matches_limits(cfg.enabled))
+        {
+            *pipe = None;
+        }
         if pipe.is_none() {
-            *pipe = Some(Client::open(home.root(), stop.clone())?);
+            *pipe = Some(Client::open(home.root(), stop.clone(), cfg.enabled)?);
         }
         let client = pipe.as_mut().ok_or(Issue::Closed)?;
         let view = read(home, client, cfg, refresh, publish)?;
@@ -352,6 +358,7 @@ fn collect(home: Home, control: Arc<Control>, updates: watch::Sender<View>) {
                 | Issue::Provider
                 | Issue::Identity
                 | Issue::Unsupported
+                | Issue::Incompatible
                 | Issue::Unavailable => {
                     retry(failures).max(Duration::from_secs(cfg.refresh_interval_seconds))
                 }

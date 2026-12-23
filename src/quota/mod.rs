@@ -28,6 +28,7 @@ enum Issue {
     Identity,
     Changed,
     Unsupported,
+    Incompatible,
     Protocol,
     Unavailable,
     Network,
@@ -52,6 +53,9 @@ impl Issue {
             Self::Changed => "Codex sign-in changed. Checking again.",
             Self::Unsupported => {
                 "Put a current official Codex CLI with workspace support first on PATH."
+            }
+            Self::Incompatible => {
+                "Update the official Codex app or put a CLI with workspace support first on PATH."
             }
             Self::Protocol => "Unexpected reply from Codex. Check the CLI version.",
             Self::Unavailable => "Codex did not provide limits for this account.",

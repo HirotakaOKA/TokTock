@@ -4,7 +4,144 @@ use super::{
 };
 use crate::config::{Config, Home};
 use rusqlite::Connection;
-use std::fs;
+use std::{
+    cell::{Cell, RefCell},
+    fs,
+    path::{Path, PathBuf},
+};
+
+fn candidate_attempt(
+    has_path: bool,
+    limits_enabled: bool,
+    path_owner: Result<()>,
+    package: Option<&str>,
+    same_home: bool,
+) -> (Result<PathBuf>, Vec<PathBuf>, bool) {
+    let opened = RefCell::new(Vec::new());
+    let checked_package = Cell::new(false);
+    let result = client::select_candidate(
+        has_path.then(|| PathBuf::from("path-codex")),
+        limits_enabled,
+        |path| {
+            opened.borrow_mut().push(path.to_owned());
+            Ok(path.to_owned())
+        },
+        |path| {
+            if path == Path::new("path-codex") {
+                path_owner
+            } else {
+                Ok(())
+            }
+        },
+        || {
+            checked_package.set(true);
+            package.map(PathBuf::from)
+        },
+        |_, _| same_home,
+    );
+    (result, opened.into_inner(), checked_package.get())
+}
+
+#[test]
+fn packaged_cli_is_used_only_if_path_is_missing_or_legacy() {
+    let path = PathBuf::from("path-codex");
+    let registered = PathBuf::from("registered-codex");
+    let package = Some("registered-codex");
+    assert_eq!(
+        candidate_attempt(true, true, Ok(()), package, true),
+        (Ok(path.clone()), vec![path.clone()], false),
+    );
+    assert_eq!(
+        candidate_attempt(true, true, Err(Issue::Incompatible), package, true),
+        (Ok(registered.clone()), vec![path, registered.clone()], true),
+    );
+    assert_eq!(
+        candidate_attempt(false, true, Ok(()), package, true),
+        (Ok(registered.clone()), vec![registered], true),
+    );
+    assert_eq!(
+        candidate_attempt(false, true, Ok(()), None, true),
+        (Err(Issue::Missing), vec![], true),
+    );
+    assert_eq!(
+        candidate_attempt(true, true, Err(Issue::Incompatible), None, true),
+        (
+            Err(Issue::Incompatible),
+            vec![PathBuf::from("path-codex")],
+            true
+        ),
+    );
+    assert_eq!(
+        candidate_attempt(false, false, Ok(()), package, true),
+        (Err(Issue::Missing), vec![], false),
+    );
+}
+
+#[test]
+fn packaged_cli_cannot_bypass_identity_or_transport_failures() {
+    let path = PathBuf::from("path-codex");
+    let registered = PathBuf::from("registered-codex");
+    let package = Some("registered-codex");
+    for issue in [
+        Issue::SignedOut,
+        Issue::Provider,
+        Issue::Identity,
+        Issue::Changed,
+        Issue::Unsupported,
+        Issue::Protocol,
+        Issue::Unavailable,
+        Issue::Network,
+        Issue::Timeout,
+        Issue::Closed,
+    ] {
+        assert_eq!(
+            candidate_attempt(true, true, Err(issue), package, true),
+            (Err(issue), vec![path.clone()], false),
+        );
+    }
+    assert_eq!(
+        candidate_attempt(true, false, Err(Issue::Incompatible), package, true),
+        (Ok(path.clone()), vec![path.clone()], false),
+    );
+    assert_eq!(
+        candidate_attempt(
+            true,
+            true,
+            Err(Issue::Incompatible),
+            Some("path-codex"),
+            true
+        ),
+        (Err(Issue::Incompatible), vec![path.clone()], true),
+    );
+    assert_eq!(
+        candidate_attempt(true, true, Err(Issue::Incompatible), package, false),
+        (Err(Issue::Identity), vec![path, registered], true),
+    );
+}
+
+#[test]
+fn broken_registered_cli_reports_its_launch_failure() {
+    let path = PathBuf::from("path-codex");
+    let package = PathBuf::from("registered-codex");
+    let mut opened = Vec::new();
+    let result = client::select_candidate(
+        Some(path.clone()),
+        true,
+        |exe| {
+            opened.push(exe.to_owned());
+            if exe == package.as_path() {
+                Err(Issue::Start)
+            } else {
+                Ok(())
+            }
+        },
+        |_| Err(Issue::Incompatible),
+        || Some(package.clone()),
+        |_, _| true,
+    );
+    assert_eq!(result, Err(Issue::Start));
+    assert_eq!(opened, vec![path, package]);
+}
 
 fn owner(user: &str, workspace: &str) -> Owner {
     Owner::managed(&json!({

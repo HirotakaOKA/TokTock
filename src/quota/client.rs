@@ -24,6 +24,55 @@ use std::{
 const RPC_TIMEOUT: Duration = Duration::from_secs(8);
 const MAX_LINE: usize = 1024 * 1024;
 
+pub(super) fn select_candidate<T>(
+    primary: Option<PathBuf>,
+    limits: bool,
+    mut open: impl FnMut(&Path) -> Result<T>,
+    mut verify: impl FnMut(&mut T) -> Result<()>,
+    fallback: impl FnOnce() -> Option<PathBuf>,
+    same_home: impl Fn(&T, &T) -> bool,
+) -> Result<T> {
+    let Some(path) = primary else {
+        if !limits {
+            return Err(Issue::Missing);
+        }
+        let mut candidate = open(&fallback().ok_or(Issue::Missing)?)?;
+        verify(&mut candidate)?;
+        return Ok(candidate);
+    };
+    let mut candidate = open(&path)?;
+    if !limits {
+        return Ok(candidate);
+    }
+    match verify(&mut candidate) {
+        Ok(()) => Ok(candidate),
+        Err(Issue::Incompatible) => {
+            let Some(other) = fallback() else {
+                return Err(Issue::Incompatible);
+            };
+            if path.as_os_str().eq_ignore_ascii_case(other.as_os_str())
+                || path
+                    .canonicalize()
+                    .ok()
+                    .zip(other.canonicalize().ok())
+                    .is_some_and(|(a, b)| a.as_os_str().eq_ignore_ascii_case(b.as_os_str()))
+            {
+                return Err(Issue::Incompatible);
+            }
+            let mut replacement = open(&other)?;
+            if !same_home(&candidate, &replacement) {
+                return Err(Issue::Identity);
+            }
+            verify(&mut replacement)?;
+            if !same_home(&candidate, &replacement) {
+                return Err(Issue::Changed);
+            }
+            Ok(replacement)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 fn resolve(path: &OsStr, cwd: &Path, portable: &Path) -> Option<PathBuf> {
     let cwd = cwd.canonicalize().ok()?;
     let portable = portable.canonicalize().ok()?;
@@ -69,7 +118,7 @@ fn resolve(path: &OsStr, cwd: &Path, portable: &Path) -> Option<PathBuf> {
     })
 }
 
-fn command(portable: &Path) -> Result<Command> {
+fn validate_environment() -> Result<()> {
     // Never turn an environment-selected API/gateway identity into a different saved login.
     if [
         "OPENAI_API_KEY",
@@ -85,10 +134,11 @@ fn command(portable: &Path) -> Result<Command> {
     if env::var_os("CODEX_HOME").is_some_and(|home| !Path::new(&home).is_absolute()) {
         return Err(Issue::Identity);
     }
-    let cwd = env::current_dir().map_err(|_| Issue::Missing)?;
-    let path = env::var_os("PATH").ok_or(Issue::Missing)?;
-    let exe = resolve(&path, &cwd, portable).ok_or(Issue::Missing)?;
-    let mut cmd = Command::new(&exe);
+    Ok(())
+}
+
+fn command(exe: &Path) -> Result<Command> {
+    let mut cmd = Command::new(exe);
     cmd.current_dir(exe.parent().ok_or(Issue::Missing)?)
         .env_clear();
     for key in [
@@ -272,11 +322,49 @@ pub(super) struct Client {
     session_supported: bool,
     ready_seen: u64,
     verified: bool,
+    home: PathBuf,
+    limits_selection: bool,
+    initial_owner: Option<Owner>,
 }
 
 impl Client {
-    pub fn open(root: &Path, stop: Arc<AtomicBool>) -> Result<Self> {
-        let child = command(root)?.spawn().map_err(|_| Issue::Start)?;
+    pub fn open(root: &Path, stop: Arc<AtomicBool>, limits: bool) -> Result<Self> {
+        validate_environment()?;
+        let primary = env::current_dir()
+            .ok()
+            .and_then(|cwd| env::var_os("PATH").and_then(|path| resolve(&path, &cwd, root)));
+        select_candidate(
+            primary,
+            limits,
+            |exe| Self::open_at(exe, stop.clone(), limits),
+            |client| {
+                client.initial_owner = Some(client.owner()?);
+                Ok(())
+            },
+            || {
+                #[cfg(windows)]
+                {
+                    crate::windows::registered_codex()
+                }
+                #[cfg(not(windows))]
+                {
+                    None
+                }
+            },
+            |a, b| {
+                a.check().is_ok()
+                    && b.check().is_ok()
+                    && a.home
+                        .canonicalize()
+                        .ok()
+                        .zip(b.home.canonicalize().ok())
+                        .is_some_and(|(a, b)| a.as_os_str().eq_ignore_ascii_case(b.as_os_str()))
+            },
+        )
+    }
+
+    fn open_at(exe: &Path, stop: Arc<AtomicBool>, limits: bool) -> Result<Self> {
+        let child = command(exe)?.spawn().map_err(|_| Issue::Start)?;
         let (tx, rx) = mpsc::sync_channel(2);
         let events = Arc::new(Signals::default());
         let mut client = Self {
@@ -291,6 +379,9 @@ impl Client {
             session_supported: false,
             ready_seen: 0,
             verified: false,
+            home: PathBuf::new(),
+            limits_selection: limits,
+            initial_owner: None,
         };
         let pipe = client.child.stdout.take().ok_or(Issue::Closed)?;
         let worker = thread::current();
@@ -315,6 +406,7 @@ impl Client {
             "capabilities": {"experimentalApi":true, "requestAttestation":false, "explicitGatewayOauth":true}
         })).map_err(|_| Issue::Init)?;
         let home = init["codexHome"].as_str().ok_or(Issue::Identity)?;
+        client.home = PathBuf::from(home);
         client.watcher =
             Some(changes(Path::new(home), client.events.clone()).ok_or(Issue::Identity)?);
         client
@@ -382,6 +474,18 @@ impl Client {
         self.stop.load(Ordering::Acquire)
     }
 
+    pub fn matches_limits(&self, limits: bool) -> bool {
+        self.limits_selection == limits
+    }
+
+    pub fn initial_owner(&mut self) -> Result<Owner> {
+        self.check()?;
+        match self.initial_owner.take() {
+            Some(owner) => Ok(owner),
+            None => self.owner(),
+        }
+    }
+
     pub fn notified(&self) -> bool {
         self.events.dirty.swap(false, Ordering::AcqRel)
     }
@@ -398,10 +502,17 @@ impl Client {
                 // Older servers use -32600 for this method. Probe only to diagnose them.
                 if let Ok(account) = self.call("account/read", json!({"refreshToken":false}))
                     && account["account"]["type"] == "chatgpt"
+                    && (!self.limits_selection || account["requiresOpenaiAuth"] == true)
                     && (account.get("userId").is_none()
                         || account.get("workspaceRouting").is_none())
                 {
-                    return Err(Issue::Unsupported);
+                    return Err(if self.verified {
+                        Issue::Changed
+                    } else if self.limits_selection {
+                        Issue::Incompatible
+                    } else {
+                        Issue::Unsupported
+                    });
                 }
                 return Err(Issue::Unavailable);
             }
@@ -416,10 +527,17 @@ impl Client {
                 Ok(account)
                     if !self.session_supported
                         && account["account"]["type"] == "chatgpt"
+                        && (!self.limits_selection || account["requiresOpenaiAuth"] == true)
                         && (account.get("userId").is_none()
                             || account.get("workspaceRouting").is_none()) =>
                 {
-                    return Err(Issue::Unsupported);
+                    return Err(if self.verified {
+                        Issue::Changed
+                    } else if self.limits_selection {
+                        Issue::Incompatible
+                    } else {
+                        Issue::Unsupported
+                    });
                 }
                 Ok(account)
                     if !account["workspaceRouting"].is_null()

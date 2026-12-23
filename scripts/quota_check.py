@@ -34,6 +34,18 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).digest()
 
 
+def has_registered_windows_codex():
+    if os.name != "nt":
+        return False
+    import ctypes as c
+
+    query = c.WinDLL("kernel32.dll").GetPackagesByPackageFamily
+    count, size = c.c_uint32(), c.c_uint32()
+    status = query(c.c_wchar_p("OpenAI.Codex_2p2nqsd0c76g0"), c.byref(count), None, c.byref(size), None)
+    assert status in (0, 122), f"Windows package registration query failed: {status}"
+    return count.value > 0
+
+
 def prepare(root, exe, stub):
     if exe.suffix == ".zip":
         app = Portable(root, exe)
@@ -64,6 +76,7 @@ def prepare(root, exe, stub):
     app.mode.write_text("healthy", encoding="ascii")
     app.calls = cx / "calls"
     app.quota = app.home / "data/codex-quota.sqlite"
+    app.registered_codex = has_registered_windows_codex()
     app.env.update(
         CODEX_HOME=str(cx), CLAUDE_CONFIG_DIR=str(root / "cc"), HOME=str(root), LANG="C.UTF-8",
         TERM="xterm-256color", COLORTERM="truecolor", PATH=str(tools),
@@ -125,10 +138,12 @@ def exercise(app):
     check_limits(run(), None, None, "unavailable")
     assert not app.quota.exists() and not app.calls.exists()
     configure(app)
-    save = app.env["PATH"]
-    app.env["PATH"] = str(app.cwd / "not-installed")
-    assert "PATH" in run()["message"]
-    app.env["PATH"] = save
+    # Leave the real registered executable to the live test. The selector tests inject its candidate.
+    if not app.registered_codex:
+        save = app.env["PATH"]
+        app.env["PATH"] = str(app.cwd / "not-installed")
+        assert "PATH" in run()["message"]
+        app.env["PATH"] = save
     for name in ("OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL", "CODEX_ACCESS_TOKEN"):
         app.env[name] = "synthetic-private-secret"
         check_limits(run(), None, None, "unavailable")
@@ -272,10 +287,14 @@ def exercise_routing(app):
     assert digest(app.quota) == saved
 
     check_limits(refresh("no-list-no-user"), None, None, "unavailable")
+    missing_user = refresh("owner-without-user")
+    check_limits(missing_user, None, None, "unavailable")
+    assert "Cannot verify the active Codex user and workspace" in missing_user["message"]
     check_limits(refresh("list-invalid-params"), None, None, "error")
-    legacy = refresh("legacy")
-    check_limits(legacy, None, None, "unavailable")
-    assert "workspace support" in legacy["message"] and "PATH" in legacy["message"]
+    if not app.registered_codex:
+        legacy = refresh("legacy")
+        check_limits(legacy, None, None, "unavailable")
+        assert "workspace support" in legacy["message"] and "PATH" in legacy["message"]
     assert count(app) == limits
     assert digest(app.quota) == saved
 

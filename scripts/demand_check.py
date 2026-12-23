@@ -111,12 +111,17 @@ def check(exe, stub, root):
     (app.mode.parent / "forecast.json").write_text(json.dumps(frozen), encoding="ascii")
     app.mode.write_text("forecast", encoding="ascii")
     ui_env = dict(app.env, NO_COLOR="1", COLORTERM="")
-    ui = Console(exe, app.home, ui_env, width=98, height=72)
+    ui = Console(exe, app.home, ui_env, width=98, height=36)
     try:
         ui.key("5", "# observed . forecast | now")
-        ui.wait("Projected to reach 100%")
-        ui.wait("Service threshold first 5h")
-        ui.wait("Voluntary cap reached")
+        visible = ui.wait("End at 100%")
+        assert "#####" in visible and ". . ." in visible, visible
+        alerts = ("Service threshold first 5h", "Voluntary cap reached", "Projected to reach 100%")
+        for _ in range(10):
+            if all(alert in visible for alert in alerts):
+                break
+            visible += "\n" + ui.key("\x1b[6~")
+        assert all(alert in visible for alert in alerts), visible
         ui.close()
     finally:
         if ui.child.isalive():

@@ -48,7 +48,7 @@ On Overview, Left/Right opens Trend and changes its range. Trend shows the selec
 
 
 - **Codex 7d** shows the percentage **used** in the official seven-day window. At 0% the track is empty. At 100% it is full. A narrow terminal can show a shorter bar or just the number. The meter is independent of **Week**, log folders, model and provider filters.
-- Open **Overview** with `Enter` or hover. **Read** shows the last successful capture. **Reset** and the countdown come from the time Codex supplied. Times use the time zone in **Settings**, initially `Asia/Tokyo`. **5h** appears only when Codex supplies a five-hour window. Scroll if the lines do not fit. Press `Space` to keep the view open.
+- Open **Overview** with `Enter` or hover. **Read** shows the last successful capture. **Reset** and the countdown come from the time Codex supplied. Times use the time zone in **Settings**, initially `Asia/Tokyo`. When Codex reports only one window, the other shows **UNKNOWN**. Scroll if the lines do not fit. Press `Space` to keep the view open.
 - A single `!` or double `!!` next to a percentage marks your warning or critical threshold. Only Codex can say whether ordinary usage is allowed or a limit was reached. Neither the color nor the countdown determines that.
 - The dashboard checks on startup, every five minutes and after change notifications. Press `l` (lowercase L) to refresh or click **l Refresh** in **Overview** or **Diagnostics**. Closing details keeps checks running. The countdown changes locally without contacting Codex.
 - To refresh without opening the dashboard, run `.\toktock.exe quota --refresh`. To read the last verified result, run `.\toktock.exe quota`. Both honor the switch. The [read-only MCP tool](MCP_CONTRACT.md#codex-quota) also works with the dashboard closed.
@@ -65,7 +65,7 @@ On Overview, Left/Right opens Trend and changes its range. Trend shows the selec
 
 TokTock hides stored readings when it cannot verify the current user and workspace, including after a logout or connection loss. It retries after failures with increasing delays. If another process changes the login or profile, restart the dashboard and connected MCP clients. The official CLI can cache a login and some credential stores do not signal changes.
 
-The tested protocol is Codex CLI 0.172.0-alpha.2. It uses experimental account and workspace fields. If a version or plan omits the identifiers, a provider is overridden, or an API key or alternate endpoint is selected in the environment, readings can be unavailable. Use a trusted native CLI installation or the supported Windows x64 npm layout. Relative paths, the current directory and the portable folder are skipped when finding the executable. TokTock never asks you to paste a token. See [protocol details](LOG_FORMAT_RESEARCH.md#codex-account-limits-investigated-for-020).
+TokTock needs a Codex CLI that supplies the active user and workspace. On Windows, if Diagnostics asks for a newer CLI, run `where.exe codex` in the same launch environment and put a current official CLI installation first on `PATH`. Relaunch TokTock and any MCP clients after updating `PATH`. Use a trusted native installation or the supported Windows x64 npm layout. Relative paths, the current directory and the portable folder are skipped. A quota reply may omit its account ID. TokTock saves its figures only after verifying which user and workspace the reply belongs to. See [protocol details](LOG_FORMAT_RESEARCH.md#codex-account-limits-investigated-for-020).
 
 ## Read Codex account usage
 

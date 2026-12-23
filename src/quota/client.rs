@@ -14,7 +14,7 @@ use std::{
     process::{Child, Command, Stdio},
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
     },
     thread::{self, JoinHandle},
@@ -86,8 +86,8 @@ fn command(portable: &Path) -> Result<Command> {
         return Err(Issue::Identity);
     }
     let cwd = env::current_dir().map_err(|_| Issue::Missing)?;
-    let exe = resolve(&env::var_os("PATH").ok_or(Issue::Missing)?, &cwd, portable)
-        .ok_or(Issue::Missing)?;
+    let path = env::var_os("PATH").ok_or(Issue::Missing)?;
+    let exe = resolve(&path, &cwd, portable).ok_or(Issue::Missing)?;
     let mut cmd = Command::new(&exe);
     cmd.current_dir(exe.parent().ok_or(Issue::Missing)?)
         .env_clear();
@@ -152,6 +152,7 @@ struct Signals {
     dirty: AtomicBool,
     changed: AtomicBool,
     closed: AtomicBool,
+    routing_ready: AtomicU64,
 }
 
 struct Reply {
@@ -167,7 +168,9 @@ fn incoming(mut v: Value, events: &Signals, tx: &SyncSender<Reply>) -> Result<()
         }
         match method {
             "account/rateLimits/updated" => events.dirty.store(true, Ordering::Release),
-            "account/updated" if v["params"]["reason"] == "workspaceRoutingReady" => (),
+            "account/updated" if v["params"]["reason"] == "workspaceRoutingReady" => {
+                events.routing_ready.fetch_add(1, Ordering::Release);
+            }
             "account/updated" | "account/login/completed" | "account/gatewayOAuth/changed" => {
                 events.changed.store(true, Ordering::Release)
             }
@@ -178,7 +181,8 @@ fn incoming(mut v: Value, events: &Signals, tx: &SyncSender<Reply>) -> Result<()
     let id = v["id"].as_u64().ok_or(Issue::Protocol)?;
     let result = if let Some(error) = v.get("error") {
         Err(match error["code"].as_i64() {
-            Some(-32601 | -32602) => Issue::Unsupported,
+            Some(-32601) => Issue::Unsupported,
+            Some(-32602) => Issue::Protocol,
             Some(-32600) => Issue::Unavailable,
             _ => Issue::Network,
         })
@@ -218,9 +222,7 @@ fn receive(
             events,
             tx,
         )?;
-        if events.changed.load(Ordering::Acquire) || events.dirty.load(Ordering::Acquire) {
-            worker.unpark();
-        }
+        worker.unpark();
     }
 }
 
@@ -266,11 +268,15 @@ pub(super) struct Client {
     events: Arc<Signals>,
     stop: Arc<AtomicBool>,
     watcher: Option<RecommendedWatcher>,
+    broken: bool,
+    session_supported: bool,
+    ready_seen: u64,
+    verified: bool,
 }
 
 impl Client {
     pub fn open(root: &Path, stop: Arc<AtomicBool>) -> Result<Self> {
-        let child = command(root)?.spawn().map_err(|_| Issue::Missing)?;
+        let child = command(root)?.spawn().map_err(|_| Issue::Start)?;
         let (tx, rx) = mpsc::sync_channel(2);
         let events = Arc::new(Signals::default());
         let mut client = Self {
@@ -281,6 +287,10 @@ impl Client {
             events: events.clone(),
             stop,
             watcher: None,
+            broken: false,
+            session_supported: false,
+            ready_seen: 0,
+            verified: false,
         };
         let pipe = client.child.stdout.take().ok_or(Issue::Closed)?;
         let worker = thread::current();
@@ -303,11 +313,13 @@ impl Client {
         let init = client.call("initialize", json!({
             "clientInfo": {"name":"toktock", "title":"TokTock", "version": env!("CARGO_PKG_VERSION")},
             "capabilities": {"experimentalApi":true, "requestAttestation":false, "explicitGatewayOauth":true}
-        }))?;
-        if let Some(home) = init["codexHome"].as_str() {
-            client.watcher = changes(Path::new(home), client.events.clone());
-        }
-        client.write(json!({"method":"initialized","params":{}}))?;
+        })).map_err(|_| Issue::Init)?;
+        let home = init["codexHome"].as_str().ok_or(Issue::Identity)?;
+        client.watcher =
+            Some(changes(Path::new(home), client.events.clone()).ok_or(Issue::Identity)?);
+        client
+            .write(json!({"method":"initialized","params":{}}))
+            .map_err(|_| Issue::Init)?;
         Ok(client)
     }
 
@@ -324,9 +336,15 @@ impl Client {
         self.write(json!({"id":self.next,"method":method,"params":params}))?;
         let start = Instant::now();
         loop {
-            let remaining = RPC_TIMEOUT
-                .checked_sub(start.elapsed())
-                .ok_or(Issue::Timeout)?;
+            let timeout = if method == "account/read" {
+                Duration::from_secs(18)
+            } else {
+                RPC_TIMEOUT
+            };
+            let Some(remaining) = timeout.checked_sub(start.elapsed()) else {
+                self.broken = true;
+                return Err(Issue::Timeout);
+            };
             match self
                 .rx
                 .recv_timeout(remaining.min(Duration::from_millis(100)))
@@ -337,7 +355,10 @@ impl Client {
                     }
                     return r.result;
                 }
-                Ok(_) => return Err(Issue::Protocol),
+                Ok(_) => {
+                    self.broken = true;
+                    return Err(Issue::Protocol);
+                }
                 Err(RecvTimeoutError::Disconnected) => return Err(Issue::Closed),
                 Err(RecvTimeoutError::Timeout) => self.check()?,
             }
@@ -347,7 +368,10 @@ impl Client {
     pub fn check(&self) -> Result<()> {
         if self.events.changed.load(Ordering::Acquire) {
             Err(Issue::Changed)
-        } else if self.events.closed.load(Ordering::Acquire) || self.stop.load(Ordering::Acquire) {
+        } else if self.broken
+            || self.events.closed.load(Ordering::Acquire)
+            || self.stop.load(Ordering::Acquire)
+        {
             Err(Issue::Closed)
         } else {
             Ok(())
@@ -364,11 +388,67 @@ impl Client {
 
     pub fn owner(&mut self) -> Result<Owner> {
         protocol::provider(&self.call("config/read", json!({"includeLayers":false}))?)?;
-        let owner = Owner::managed(&self.call(
+        let session = match self.call(
             "accountSession/list",
             json!({"refreshWorkspaceMetadata":false}),
-        )?)?;
-        owner.check_account(&self.call("account/read", json!({"refreshToken":false}))?)?;
+        ) {
+            Ok(list) => Some(Owner::managed(&list)?),
+            Err(Issue::Unsupported) => None,
+            Err(Issue::Unavailable) => {
+                // Older servers use -32600 for this method. Probe only to diagnose them.
+                if let Ok(account) = self.call("account/read", json!({"refreshToken":false}))
+                    && account["account"]["type"] == "chatgpt"
+                    && (account.get("userId").is_none()
+                        || account.get("workspaceRouting").is_none())
+                {
+                    return Err(Issue::Unsupported);
+                }
+                return Err(Issue::Unavailable);
+            }
+            Err(e) => return Err(e),
+        };
+        self.session_supported = session.is_some();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let mut attempts = 0;
+        let owner = loop {
+            let account = self.call("account/read", json!({"refreshToken":false}));
+            match &account {
+                Ok(account)
+                    if !self.session_supported
+                        && account["account"]["type"] == "chatgpt"
+                        && (account.get("userId").is_none()
+                            || account.get("workspaceRouting").is_none()) =>
+                {
+                    return Err(Issue::Unsupported);
+                }
+                Ok(account)
+                    if !account["workspaceRouting"].is_null()
+                        || account["account"]["type"] != "chatgpt" =>
+                {
+                    break Owner::account(account)?;
+                }
+                Ok(_) | Err(Issue::Network) if self.verified => return Err(Issue::Changed),
+                Ok(_) | Err(Issue::Network) => (),
+                Err(e) => return Err(*e),
+            }
+            attempts += 1;
+            if attempts >= 3 || Instant::now() >= deadline {
+                return Err(account.err().unwrap_or(Issue::Identity));
+            }
+            while self.events.routing_ready.load(Ordering::Acquire) == self.ready_seen {
+                self.check()?;
+                let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                    return Err(account.err().unwrap_or(Issue::Identity));
+                };
+                thread::park_timeout(left.min(Duration::from_millis(100)));
+            }
+            self.ready_seen = self.events.routing_ready.load(Ordering::Acquire);
+        };
+        if session.as_ref().is_some_and(|s| !owner.matches_session(s)) {
+            return Err(Issue::Changed);
+        }
+        self.check()?;
+        self.verified = true;
         Ok(owner)
     }
 
@@ -385,7 +465,14 @@ impl Client {
     }
 
     pub fn read_account(&mut self) -> Result<Usage> {
+        if !self.session_supported {
+            return Err(Issue::Unsupported);
+        }
         Usage::read(self.call(METHOD, Value::Null)?)
+    }
+
+    pub fn session_supported(&self) -> bool {
+        self.session_supported
     }
 }
 

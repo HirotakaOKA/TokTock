@@ -253,8 +253,19 @@ pub(super) fn details(a: &App, p: Palette, w: usize, now: i64) -> Vec<Text> {
     } else if v.ordinary_allowed == Some(true) && w >= 64 {
         note("Ordinary usage allowed", p.muted);
     }
-    lines.extend(row(a, p, w, "7d", v.weekly.unwrap_or_default(), now));
-    if let Some(window) = v.short_term {
+    let has_week = v.weekly.and_then(|window| window.used_percent).is_some();
+    let has_short = v
+        .short_term
+        .and_then(|window| window.used_percent)
+        .is_some();
+    if has_short && !has_week {
+        lines.push(text(clip("7d UNKNOWN", w), p.muted));
+    } else {
+        lines.extend(row(a, p, w, "7d", v.weekly.unwrap_or_default(), now));
+    }
+    if has_week && !has_short {
+        lines.push(text(clip("5h UNKNOWN", w), p.muted));
+    } else if let Some(window) = v.short_term {
         lines.extend(row(a, p, w, "5h", window, now));
     }
     if let Some(message) = v.message() {
@@ -644,13 +655,32 @@ mod tests {
         let first = render(&a, 1704067200);
         assert!(first.contains("Read 2024-01-01 09:00:00"), "{first}");
         assert!(first.contains("Reset 2024-01-02 03:30:00") && first.contains("in 18:30:00"));
-        assert!(!first.contains("5h "));
+        assert!(first.contains("5h UNKNOWN"));
         assert!(render(&a, 1704067201).contains("in 18:29:59"));
         let expired = render(&a, 1704133801);
         assert!(expired.contains("68%") && expired.contains("STALE") && expired.contains("due"));
         a.cfg.general.timezone = "UTC".parse().unwrap();
         assert!(render(&a, 1704067200).contains("Reset 2024-01-01 18:30:00"));
         assert_eq!(a.quota.captured_at, Some(1704067200));
+    }
+
+    #[test]
+    fn short_window_keeps_its_value_with_unknown_weekly_usage() {
+        let mut a = app();
+        a.quota.weekly.as_mut().unwrap().used_percent = None;
+        a.quota.short_term = Some(Window {
+            used_percent: Some(42),
+            window_duration_mins: Some(300),
+            resets_at: Some(1704074400),
+        });
+        let palette = Palette::new(&a.cfg.ui);
+        let lines = details(&a, palette, 80, 1704067200);
+        assert!(lines.iter().any(|line| line.to_string() == "7d UNKNOWN"));
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.to_string().starts_with("5h  42%"))
+        );
     }
 
     #[test]

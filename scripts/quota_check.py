@@ -47,9 +47,11 @@ def prepare(root, exe, stub):
         sessions = root / "cx/sessions"
         sessions.mkdir(parents=True)
         shutil.copy(source, sessions / "sample.jsonl")
+        system = {"WINDIR", "SYSTEMROOT", "TEMP", "TMP", "SYSTEMDRIVE", "COMSPEC"}
         app = SimpleNamespace(
             cmd=[str(exe), "--home", str(home)], exe=exe, home=home, cwd=root, version=VERSION,
-            cfg=home / "config/config.toml", db=home / "data/usage.sqlite3", env={},
+            cfg=home / "config/config.toml", db=home / "data/usage.sqlite3",
+            env={key: value for key, value in os.environ.items() if key.upper() in system},
         )
     tools = root / "mock tools"
     tools.mkdir()
@@ -88,9 +90,9 @@ def mode(app, name):
     temp.replace(app.mode)
 
 
-def command(app, *argv):
+def command(app, *argv, timeout=18):
     p = subprocess.run([*app.cmd, *argv], env=app.env, cwd=app.cwd, capture_output=True,
-                       stdin=subprocess.DEVNULL, check=True, timeout=18)
+                       stdin=subprocess.DEVNULL, check=True, timeout=timeout)
     assert not p.stderr
     text = p.stdout.decode()
     safe(text)
@@ -105,8 +107,10 @@ def check_limits(data, weekly, short, status):
         assert window["used_percent"] == used
         assert window["remaining_percent"] == (None if used is None else 100 - used)
         if used is not None:
-            reset = dt.datetime.fromisoformat(window["resets_at"])
-            now = dt.datetime.fromisoformat(data["as_of_utc"])
+            reset = dt.datetime.fromisoformat(window["resets_at"].replace("Z", "+00:00"))
+            now_utc = data["as_of_utc"]
+            assert now_utc.endswith("Z")
+            now = dt.datetime.fromisoformat(now_utc[:-1].split(".")[0] + "+00:00")
             assert reset.utcoffset() == dt.timedelta(0)
             assert window["remaining_seconds"] == max(0, int(reset.timestamp()) - int(now.timestamp()))
 
@@ -164,6 +168,8 @@ def exercise(app):
     assert digest(app.db) == before
     print("PASS windows, resets, permissions, no token DB writes, identity fencing and restart")
 
+    exercise_routing(app)
+    run()
     for failure in ("method-removed", "denied", "network"):
         check_limits(run(failure), 68, 23, "stale")
         check_limits(run("healthy", False), 68, 23, "stale")
@@ -222,6 +228,79 @@ def exercise(app):
         print("PASS linked SQLite sidecars rejected before any usage read")
 
 
+def exercise_routing(app):
+    def refresh(name, timeout=18):
+        mode(app, name)
+        return json.loads(command(app, "quota", "--refresh", timeout=timeout))
+
+    for name in ("routing-early", "routing-late"):
+        starts = count(app, "start")
+        reads = count(app)
+        identity_reads = count(app, "account/read")
+        check_limits(refresh(name), 68, 23, "available")
+        assert count(app, "start") == starts + 1
+        assert count(app) == reads + 1
+        assert count(app, "account/read") >= identity_reads + 3
+
+    for name, short in (("no-list", 23), ("no-limit-owner", 42), ("nullable", 42)):
+        check_limits(refresh(name), 68, short, "available")
+    saved = digest(app.quota)
+    limits = count(app)
+    usage = count(app, ACCOUNT_USAGE)
+    check_limits(json.loads(command(app, "quota")), 68, 42, "available")
+    with mcp(app) as rpc:
+        for idx, (name, weekly, short, status) in enumerate((
+            ("no-list", 68, 42, "available"),
+            ("other", 32, 23, "available"),
+            ("no-list-no-user", None, None, "unavailable"),
+            ("logout", None, None, "unavailable"),
+            ("healthy", 68, 42, "available"),
+        ), 2):
+            mode(app, name)
+            reply = rpc("tools/call", dict(name=TOOL, arguments={}), idx)
+            check_limits(reply["structuredContent"], weekly, short, status)
+    assert count(app) == limits and count(app, ACCOUNT_USAGE) == usage
+    assert digest(app.quota) == saved
+
+    for name in ("nullable-aba", "workspace-race"):
+        check_limits(refresh(name), None, None, "unavailable")
+        assert digest(app.quota) == saved
+    limits = count(app)
+    starts = count(app, "start")
+    check_limits(refresh("routing-never", timeout=35), None, None, "unavailable")
+    assert count(app) == limits and count(app, "start") == starts + 1
+    assert digest(app.quota) == saved
+
+    check_limits(refresh("no-list-no-user"), None, None, "unavailable")
+    check_limits(refresh("list-invalid-params"), None, None, "error")
+    legacy = refresh("legacy")
+    check_limits(legacy, None, None, "unavailable")
+    assert "workspace support" in legacy["message"] and "PATH" in legacy["message"]
+    assert count(app) == limits
+    assert digest(app.quota) == saved
+
+    initialized = refresh("init-failure")
+    check_limits(initialized, None, None, "error")
+    assert "initializ" in initialized["message"].lower()
+    broken = app.cwd / "broken CLI"
+    broken.mkdir()
+    launcher = broken / ("codex.exe" if os.name == "nt" else "codex")
+    launcher.write_bytes(b"synthetic-private-secret")
+    launcher.chmod(0o700)
+    path = app.env["PATH"]
+    try:
+        app.env["PATH"] = str(broken)
+        spawned = refresh("healthy")
+        check_limits(spawned, None, None, "error")
+        assert spawned["message"] != initialized["message"]
+        assert "PATH" not in spawned["message"]
+    finally:
+        app.env["PATH"] = path
+    assert count(app) == limits
+    assert digest(app.quota) == saved
+    print("PASS nullable owner persistence, restart, read-only MCP, routing, account races and launch diagnostics")
+
+
 def exercise_account(app):
     db = app.home / "data/codex-account-usage.sqlite"
     assert not db.exists() and count(app, ACCOUNT_USAGE) == 0
@@ -263,6 +342,12 @@ def exercise_account(app):
             assert data["status"] == "unavailable" and data["summary"]["lifetime_tokens"] is None
         mode(app, "healthy")
         assert get(rpc, 6)["status"] == "available"
+    assert digest(db) == cached and count(app, ACCOUNT_USAGE) == 2
+
+    mode(app, "no-list")
+    command(app, "quota", "--refresh")
+    with mcp(app) as rpc:
+        assert get(rpc, 2)["status"] == "unavailable"
     assert digest(db) == cached and count(app, ACCOUNT_USAGE) == 2
 
     mode(app, "account-race")
@@ -383,6 +468,12 @@ def windows_ui(app):
             ui.expect("68%")
             ui.send(" ")
             ui.expect("Reset")
+            mode(app, "weekly")
+            ui.send("l")
+            ui.expect("5h UNKNOWN")
+            mode(app, "partial")
+            ui.send("l")
+            ui.expect("7d UNKNOWN")
             mode(app, "slow")
             ui.send("l")
             ui.expect("71%")

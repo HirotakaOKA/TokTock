@@ -21,6 +21,8 @@ pub use worker::{Monitor, Verifier, query};
 enum Issue {
     Disabled,
     Missing,
+    Start,
+    Init,
     SignedOut,
     Provider,
     Identity,
@@ -42,12 +44,14 @@ impl Issue {
         match self {
             Self::Disabled => "Off. Enable Codex limits in Settings to connect.",
             Self::Missing => "Install Codex CLI and add it to PATH.",
+            Self::Start => "Cannot start Codex CLI. Check the installation.",
+            Self::Init => "Cannot initialize Codex App Server. Check the CLI version.",
             Self::SignedOut => "Sign in with codex login, then refresh.",
             Self::Provider => "Limits require the built-in OpenAI provider and a ChatGPT login.",
             Self::Identity => "Cannot verify the active Codex user and workspace.",
             Self::Changed => "Codex sign-in changed. Checking again.",
             Self::Unsupported => {
-                "Update Codex CLI to a version with account and workspace support."
+                "Put a current official Codex CLI with workspace support first on PATH."
             }
             Self::Protocol => "Unexpected reply from Codex. Check the CLI version.",
             Self::Unavailable => "Codex did not provide limits for this account.",
@@ -62,7 +66,13 @@ impl Issue {
     fn is_error(self) -> bool {
         matches!(
             self,
-            Self::Protocol | Self::Network | Self::Timeout | Self::Closed | Self::Storage
+            Self::Start
+                | Self::Init
+                | Self::Protocol
+                | Self::Network
+                | Self::Timeout
+                | Self::Closed
+                | Self::Storage
         )
     }
 }

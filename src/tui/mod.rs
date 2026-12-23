@@ -469,7 +469,7 @@ mod tests {
             return;
         }
         let mut motion = render::Motion::default();
-        let mut terminal = Terminal::new(TestBackend::new(96, 20)).unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(96, 26)).unwrap();
         let now = Instant::now();
         let draw = |terminal: &mut Terminal<TestBackend>,
                     app: &mut App,
@@ -517,7 +517,7 @@ mod tests {
             app.page = Page::Summary;
             app.cfg.ui.color = color.into();
             let mut motion = render::Motion::default();
-            let mut terminal = Terminal::new(TestBackend::new(96, 20)).unwrap();
+            let mut terminal = Terminal::new(TestBackend::new(96, 26)).unwrap();
             let now = Instant::now();
             terminal
                 .draw(|frame| {

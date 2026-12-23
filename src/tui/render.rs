@@ -1411,7 +1411,7 @@ pub(super) fn draw_phase(
             0,
         ),
         (Some(d), Page::Compact) => cards(a, d, p, width, height, true),
-        (Some(d), Page::Summary) => overview(a, d, p, width, 26, now, &mut clock_rows),
+        (Some(d), Page::Summary) => overview(a, d, p, width, height.min(26), now, &mut clock_rows),
         (Some(d), Page::Activity) => (activity(a, d, p, width), 0),
         (Some(d), Page::Trend) => (trend(a, d, p, width, height), 0),
         (Some(d), Page::Models) => (breakdown(a, d, p, width), 0),

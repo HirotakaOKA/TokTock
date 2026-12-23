@@ -503,6 +503,8 @@ impl Surface {
 
 impl Drop for Surface {
     fn drop(&mut self) {
+        // Release the DC render target before its bound text-mask DC.
+        self.text.take();
         unsafe {
             SelectObject(self.mask.dc, self.prior_font);
             DeleteObject(self.regular);

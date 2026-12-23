@@ -1,6 +1,6 @@
 # TokTock user guide
 
-TokTock 0.4.0 is a portable app for Windows x64. It reads usage from local Codex CLI and Claude Code session logs. Normal scans work offline. The dashboard collects changes while it runs and catches up on the next launch.
+TokTock 0.4.1 is a portable app for Windows x64. It reads usage from local Codex CLI and Claude Code session logs. Normal scans work offline. The dashboard collects changes while it runs and catches up on the next launch.
 
 ## Start and exit
 

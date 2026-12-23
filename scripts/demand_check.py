@@ -74,7 +74,11 @@ def seed_adaptive(db, captured):
 
 def check(exe, stub, root):
     app = prepare(root, exe, stub)
-    configure(app, extra="weekly_cap_percent=25\nfive_hour_cap_percent=90\nadaptive_forecast=true\nplan_minutes=30\n")
+    configure(app, extra=(
+        "weekly_cap_percent=25\nfive_hour_cap_percent=90\n"
+        "adaptive_forecast=true\nplan_minutes=30\n"
+        "demand_lookback_minutes=60\ndemand_horizon_minutes=120\n"
+    ))
     command(app, "quota", "--refresh")
     captured = int(time.time())
     seed(app.quota, captured)
@@ -107,9 +111,10 @@ def check(exe, stub, root):
     (app.mode.parent / "forecast.json").write_text(json.dumps(frozen), encoding="ascii")
     app.mode.write_text("forecast", encoding="ascii")
     ui_env = dict(app.env, NO_COLOR="1", COLORTERM="")
-    ui = Console(exe, app.home, ui_env, width=98, height=36)
+    ui = Console(exe, app.home, ui_env, width=98, height=72)
     try:
-        ui.key("5", "Projected to reach 100%")
+        ui.key("5", "# observed . forecast | now")
+        ui.wait("Projected to reach 100%")
         ui.wait("Service threshold first 5h")
         ui.wait("Voluntary cap reached")
         ui.close()
@@ -136,9 +141,12 @@ def check(exe, stub, root):
     ui = Console(exe, root / "tui-logs", env, width=96, height=34)
     try:
         ui.wait("demo-large")
-        ui.key("1", "Trend range 7 days")
-        ui.key("\x1b[C", "Range 30 days")
+        ui.key("1", "Range 7 days")
+        overview = ui.key("\x1b[C", "Range 30 days")
+        assert "[1 Overview]" in overview, overview
+        ui.key("2", "[30d]")
         ui.wait("Filter All")
+        ui.key("1", "Range 30 days")
         ui.key("\x1b[D", "Range 7 days")
         ui.key("6", "Local token activity")
         ui.wait("? No records")

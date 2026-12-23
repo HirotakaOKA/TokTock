@@ -56,6 +56,7 @@ impl Run {
 }
 
 impl Motion {
+    #[cfg(windows)]
     pub fn reset(&mut self) {
         *self = Self {
             intro_seen: self.intro_seen,

@@ -122,6 +122,7 @@ pub(super) fn overview_scale(
     let format = match preset {
         "today" => "%H:%M",
         "30d" => "%d",
+        "month" if d.grain == Granularity::Day => "%d",
         "12m" => "%Y/%m",
         _ => return None,
     };

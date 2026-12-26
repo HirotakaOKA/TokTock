@@ -1585,6 +1585,8 @@ mod tests {
             ("30d", rollover, "03", "01", Some("2026/12–2027/01")),
             ("12m", rollover, "2026/02", "2027/01", None),
             ("30d", "2027-01-30T06:00:00Z", "01", "30", Some("2027/01")),
+            ("month", "2027-01-30T06:00:00Z", "01", "31", Some("2027/01")),
+            ("month", "2028-02-15T06:00:00Z", "01", "29", Some("2028/02")),
             (
                 "30d",
                 "2027-03-01T06:00:00Z",
@@ -1630,11 +1632,11 @@ mod tests {
                 let bars = screen[ticks - 1].trim();
                 assert!(!bars.is_empty() && bars.chars().all(|c| c == '.' || c == ' '));
                 if let Some(month) = month {
-                    assert!(
-                        screen[..ticks - 1]
-                            .iter()
-                            .any(|line| line.trim_end() == month)
-                    );
+                    assert!(screen[..ticks - 1].iter().any(|line| if preset == "month" {
+                        line.trim_end().ends_with(&format!("{month}  Daily"))
+                    } else {
+                        line.trim_end() == month
+                    }));
                 }
             }
         }

@@ -1,4 +1,6 @@
 use super::{Bucket, Dashboard, Granularity, Line, Modifier, Palette, Span, Style, Text};
+use crate::config::Ui;
+use jiff::SignedDuration as Duration;
 
 pub(super) fn meter(share: f64, width: usize, p: Palette, tone: Style) -> [Span<'static>; 2] {
     let fill = if share <= 0. || width == 0 {
@@ -106,4 +108,64 @@ pub(super) fn scale(d: &Dashboard, width: usize, p: Palette) -> Option<Text> {
         line.push_span(Span::styled(format!("{tick:^cols$}"), p.muted));
     }
     Some(line)
+}
+
+pub(super) fn overview_scale(
+    d: &Dashboard,
+    width: usize,
+    p: Palette,
+) -> Option<(Option<Text>, Text)> {
+    let crate::dashboard::Range::Preset(index) = d.selection.range else {
+        return None;
+    };
+    let preset = Ui::RANGES[index];
+    let format = match preset {
+        "today" => "%H:%M",
+        "30d" => "%d",
+        "month" if d.grain == Granularity::Day => "%d",
+        "12m" => "%Y/%m",
+        _ => return None,
+    };
+    let n = width.min(d.series.len());
+    if n == 0 {
+        return None;
+    }
+
+    let tz = &d.summary.timezone;
+    let mut cells = vec![' '; width];
+    let last = n - 1;
+    // Keep both endpoints when the labels fit, following the bar groups in history().
+    for i in [0, last].into_iter().chain(1..last) {
+        let bucket = &d.series[i * d.series.len() / n];
+        let label = tz.local(bucket.start).strftime(format).to_string();
+        if label.len() > width {
+            continue;
+        }
+        let center = width * i / n + slot(width, n, i) / 2;
+        let start = center
+            .saturating_sub(label.len() / 2)
+            .min(width - label.len());
+        let end = start + label.len();
+        if cells[start.saturating_sub(1)..(end + 1).min(width)]
+            .iter()
+            .all(|&cell| cell == ' ')
+        {
+            for (cell, value) in cells[start..end].iter_mut().zip(label.chars()) {
+                *cell = value;
+            }
+        }
+    }
+    let month = (preset == "30d").then(|| {
+        let start_month = tz.local(d.window.start).strftime("%Y/%m").to_string();
+        let end = d.window.end - Duration::from_millis(1);
+        let end_month = tz.local(end).strftime("%Y/%m").to_string();
+        let label = if start_month == end_month {
+            start_month
+        } else {
+            format!("{start_month}–{end_month}")
+        };
+        Line::styled(label, p.muted)
+    });
+    let ticks = Line::styled(cells.into_iter().collect::<String>(), p.muted);
+    Some((month, ticks))
 }

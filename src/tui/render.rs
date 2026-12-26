@@ -468,26 +468,36 @@ fn overview(
         d.selection.range.label(),
         amount(d.trend.total, &a.cfg.ui.units, a.cfg.ui.decimal_places)
     );
-    let period = period_label(d);
+    let period = period_label(d, true);
     if w >= title.width() + period.width() + 6 {
         let mut label = heading(&title, p, w - period.width() - 2);
         label.push_span(Span::styled(format!("  {period}"), p.muted));
         lines.push(label);
     } else {
         lines.push(heading(&title, p, w));
-        lines.push(text(period, p.muted));
+        if period.width() > w
+            && let Some((start, end)) = period.split_once(" - ")
+        {
+            lines.push(text(start, p.muted));
+            lines.push(text(format!("- {end}"), p.muted));
+        } else {
+            lines.push(text(period, p.muted));
+        }
     }
     let stats = breakdown(a, d, p, w);
     let room = h.saturating_sub(lines.len() + stats.len() + 1);
     lines.extend(stats);
-    let ticks = if room >= 3 {
-        chart::scale(d, w, p)
+    let (month, ticks) = if let Some((month, ticks)) = chart::overview_scale(d, w, p) {
+        (month, Some(ticks))
+    } else if room >= 3 {
+        (None, chart::scale(d, w, p))
     } else {
-        None
+        (None, None)
     };
     let rows = room
-        .saturating_sub(usize::from(ticks.is_some()))
+        .saturating_sub(usize::from(month.is_some()) + usize::from(ticks.is_some()))
         .clamp(1, 4);
+    lines.extend(month);
     lines.extend(chart::history(&d.series, w, rows, p, None));
     lines.extend(ticks);
     lines.push(Line::default());
@@ -598,25 +608,37 @@ fn breakdown(a: &App, d: &Dashboard, p: Palette, w: usize) -> Vec<Text> {
     lines
 }
 
-fn period_label(d: &Dashboard) -> String {
+fn period_label(d: &Dashboard, overview: bool) -> String {
     let tz = &d.summary.timezone;
-    let format = if d.grain == Granularity::Hour {
-        "%m/%d %H:%M"
-    } else {
-        "%Y/%m/%d"
+    let preset = match d.selection.range {
+        crate::dashboard::Range::Preset(i) if overview => crate::config::Ui::RANGES[i],
+        _ => "",
     };
-    let start = tz.local(d.window.start).strftime(format).to_string();
-    let end = tz
-        .local(d.window.end - Duration::from_millis(1))
-        .strftime(format)
-        .to_string();
+    let format = match preset {
+        "today" => "%Y/%m/%d %a",
+        "24h" => "%m/%d %a %H:%M",
+        "month" | "12m" => "%Y/%m",
+        "30d" => "%Y/%m/%d",
+        _ if d.grain == Granularity::Hour => "%m/%d %H:%M",
+        _ => "%Y/%m/%d",
+    };
     let unit = match d.grain {
         Granularity::Hour => "Hourly",
         Granularity::Day => "Daily",
         Granularity::Week => "Weekly",
         Granularity::Month => "Monthly",
     };
-    format!("{start} - {end}  {unit}")
+    let start = tz.local(d.window.start).strftime(format).to_string();
+    if matches!(preset, "today" | "month") {
+        return format!("{start}  {unit}");
+    }
+    let end_offset = if preset == "24h" {
+        Duration::from_hours(1)
+    } else {
+        Duration::from_millis(1)
+    };
+    let end = tz.local(d.window.end - end_offset);
+    format!("{start} - {}  {unit}", end.strftime(format))
 }
 
 fn activity(a: &App, d: &Dashboard, p: Palette, width: usize) -> Vec<Text> {
@@ -714,7 +736,7 @@ fn trend(a: &App, d: &Dashboard, p: Palette, w: usize, h: usize) -> Vec<Text> {
             p,
             w,
         ),
-        text(period_label(d), p.muted),
+        text(period_label(d, false), p.muted),
         text(format!("Filter {}", a.filter_name()), p.muted),
     ]);
     let series = &d.series;
@@ -1505,6 +1527,120 @@ mod tests {
     use super::*;
     use crate::config::Ui;
     use ratatui::{buffer::Buffer, widgets::Widget};
+
+    #[test]
+    fn overview_period_labels_use_local_calendar_boundaries() {
+        use crate::{
+            config::Home,
+            dashboard::{Range, Selection},
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path().to_owned()).unwrap();
+        let mut cfg = home.init().unwrap();
+        cfg.general.timezone = "Asia/Tokyo".parse().unwrap();
+        let db = crate::db::writer(&home.database(&cfg).unwrap()).unwrap();
+        let now = "2026-12-31T21:30:00Z".parse().unwrap();
+        for (preset, expected) in [
+            ("today", "2027/01/01 Fri  Hourly"),
+            ("24h", "12/31 Thu 07:00 - 01/01 Fri 06:00  Hourly"),
+            ("month", "2027/01  Daily"),
+            ("30d", "2026/12/03 - 2027/01/01  Daily"),
+            ("12m", "2026/02 - 2027/01  Monthly"),
+        ] {
+            let mut selection = Selection::new(&cfg);
+            selection.range =
+                Range::Preset(Ui::RANGES.iter().position(|&key| key == preset).unwrap());
+            let dashboard = Dashboard::read(&db, &cfg, selection, now).unwrap();
+            assert_eq!(period_label(&dashboard, true), expected, "{preset}");
+            if preset == "24h" {
+                assert_eq!(
+                    period_label(&dashboard, false),
+                    "12/31 07:00 - 01/01 06:59  Hourly"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn overview_axis_labels_render_at_narrow_and_wide_widths() {
+        use crate::{
+            config::Home,
+            dashboard::{Range, Selection},
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path().to_owned()).unwrap();
+        let mut cfg = home.init().unwrap();
+        cfg.general.timezone = "Asia/Tokyo".parse().unwrap();
+        let db = crate::db::writer(&home.database(&cfg).unwrap()).unwrap();
+        let app = App::new(cfg.clone(), false);
+        let p = Palette::new(&Ui {
+            border: "ascii".into(),
+            ..cfg.ui.clone()
+        });
+        let rollover = "2026-12-31T21:30:00Z";
+        for (preset, now, first, last, month) in [
+            ("today", rollover, "00:00", "23:00", None),
+            ("30d", rollover, "03", "01", Some("2026/12–2027/01")),
+            ("12m", rollover, "2026/02", "2027/01", None),
+            ("30d", "2027-01-30T06:00:00Z", "01", "30", Some("2027/01")),
+            ("month", "2027-01-30T06:00:00Z", "01", "31", Some("2027/01")),
+            ("month", "2028-02-15T06:00:00Z", "01", "29", Some("2028/02")),
+            (
+                "30d",
+                "2027-03-01T06:00:00Z",
+                "31",
+                "01",
+                Some("2027/01–2027/03"),
+            ),
+        ] {
+            let now: Timestamp = now.parse().unwrap();
+            let mut selection = Selection::new(&cfg);
+            selection.range =
+                Range::Preset(Ui::RANGES.iter().position(|&key| key == preset).unwrap());
+            let dashboard = Dashboard::read(&db, &cfg, selection, now).unwrap();
+            for width in [44, 96] {
+                let mut clock_rows = None;
+                let lines = overview(
+                    &app,
+                    &dashboard,
+                    p,
+                    width,
+                    26,
+                    now.as_second(),
+                    &mut clock_rows,
+                )
+                .0;
+                let area = Rect::new(0, 0, width as u16, lines.len() as u16);
+                let mut buffer = Buffer::empty(area);
+                Paragraph::new(lines).render(area, &mut buffer);
+                let screen: Vec<String> = (0..area.height)
+                    .map(|y| {
+                        (0..area.width)
+                            .map(|x| buffer[(x, y)].symbol())
+                            .collect::<String>()
+                    })
+                    .collect();
+                let ticks = screen
+                    .iter()
+                    .position(|line| {
+                        let mut labels = line.split_whitespace();
+                        labels.next() == Some(first) && labels.next_back() == Some(last)
+                    })
+                    .unwrap_or_else(|| panic!("{preset} {width}: {screen:?}"));
+                let bars = screen[ticks - 1].trim();
+                assert!(!bars.is_empty() && bars.chars().all(|c| c == '.' || c == ' '));
+                if let Some(month) = month {
+                    assert!(screen[..ticks - 1].iter().any(|line| if preset == "month" {
+                        line.trim_end().ends_with(&format!("{month}  Daily"))
+                    } else {
+                        line.trim_end() == month
+                    }));
+                }
+            }
+        }
+    }
 
     #[test]
     fn selecting_a_trend_bar_keeps_its_height_and_background() {

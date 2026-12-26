@@ -487,14 +487,17 @@ fn overview(
     let stats = breakdown(a, d, p, w);
     let room = h.saturating_sub(lines.len() + stats.len() + 1);
     lines.extend(stats);
-    let ticks = if room >= 3 {
-        chart::scale(d, w, p)
+    let (month, ticks) = if let Some((month, ticks)) = chart::overview_scale(d, w, p) {
+        (month, Some(ticks))
+    } else if room >= 3 {
+        (None, chart::scale(d, w, p))
     } else {
-        None
+        (None, None)
     };
     let rows = room
-        .saturating_sub(usize::from(ticks.is_some()))
+        .saturating_sub(usize::from(month.is_some()) + usize::from(ticks.is_some()))
         .clamp(1, 4);
+    lines.extend(month);
     lines.extend(chart::history(&d.series, w, rows, p, None));
     lines.extend(ticks);
     lines.push(Line::default());
@@ -1555,6 +1558,84 @@ mod tests {
                     period_label(&dashboard, false),
                     "12/31 07:00 - 01/01 06:59  Hourly"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn overview_axis_labels_render_at_narrow_and_wide_widths() {
+        use crate::{
+            config::Home,
+            dashboard::{Range, Selection},
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path().to_owned()).unwrap();
+        let mut cfg = home.init().unwrap();
+        cfg.general.timezone = "Asia/Tokyo".parse().unwrap();
+        let db = crate::db::writer(&home.database(&cfg).unwrap()).unwrap();
+        let app = App::new(cfg.clone(), false);
+        let p = Palette::new(&Ui {
+            border: "ascii".into(),
+            ..cfg.ui.clone()
+        });
+        let rollover = "2026-12-31T21:30:00Z";
+        for (preset, now, first, last, month) in [
+            ("today", rollover, "00:00", "23:00", None),
+            ("30d", rollover, "03", "01", Some("2026/12–2027/01")),
+            ("12m", rollover, "2026/02", "2027/01", None),
+            ("30d", "2027-01-30T06:00:00Z", "01", "30", Some("2027/01")),
+            (
+                "30d",
+                "2027-03-01T06:00:00Z",
+                "31",
+                "01",
+                Some("2027/01–2027/03"),
+            ),
+        ] {
+            let now: Timestamp = now.parse().unwrap();
+            let mut selection = Selection::new(&cfg);
+            selection.range =
+                Range::Preset(Ui::RANGES.iter().position(|&key| key == preset).unwrap());
+            let dashboard = Dashboard::read(&db, &cfg, selection, now).unwrap();
+            for width in [44, 96] {
+                let mut clock_rows = None;
+                let lines = overview(
+                    &app,
+                    &dashboard,
+                    p,
+                    width,
+                    26,
+                    now.as_second(),
+                    &mut clock_rows,
+                )
+                .0;
+                let area = Rect::new(0, 0, width as u16, lines.len() as u16);
+                let mut buffer = Buffer::empty(area);
+                Paragraph::new(lines).render(area, &mut buffer);
+                let screen: Vec<String> = (0..area.height)
+                    .map(|y| {
+                        (0..area.width)
+                            .map(|x| buffer[(x, y)].symbol())
+                            .collect::<String>()
+                    })
+                    .collect();
+                let ticks = screen
+                    .iter()
+                    .position(|line| {
+                        let mut labels = line.split_whitespace();
+                        labels.next() == Some(first) && labels.next_back() == Some(last)
+                    })
+                    .unwrap_or_else(|| panic!("{preset} {width}: {screen:?}"));
+                let bars = screen[ticks - 1].trim();
+                assert!(!bars.is_empty() && bars.chars().all(|c| c == '.' || c == ' '));
+                if let Some(month) = month {
+                    assert!(
+                        screen[..ticks - 1]
+                            .iter()
+                            .any(|line| line.trim_end() == month)
+                    );
+                }
             }
         }
     }

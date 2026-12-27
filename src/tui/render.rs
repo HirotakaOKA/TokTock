@@ -18,6 +18,9 @@ use ratatui::{
 };
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+#[cfg(windows)]
+use ratatui::style::Color;
+
 const ASCII: border::Set<'static> = border::Set {
     top_left: "+",
     top_right: "+",
@@ -33,7 +36,7 @@ type Text = Line<'static>;
 
 mod amount;
 mod chart;
-mod demand_chart;
+pub(in crate::tui) mod demand_chart;
 mod intro;
 pub(super) use intro::Phase;
 mod limits;
@@ -41,6 +44,430 @@ mod motion;
 mod navigation;
 mod wordmark;
 pub(super) use motion::Motion;
+
+#[cfg(windows)]
+use std::cell::RefCell;
+
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::tui) struct NativeCellRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::tui) struct NativeActivityMetrics {
+    pub side_px: i32,
+    pub gap_px: i32,
+    pub pitch_px: i32,
+}
+
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::tui) enum NativeActivityState {
+    Missing,
+    Zero,
+    Positive(usize),
+}
+
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::tui) struct NativeActivityCell {
+    pub base_x: i32,
+    pub x_offset_px: i32,
+    pub fallback_x: i32,
+    pub base_y: i32,
+    pub y_offset_px: i32,
+    pub fallback_y: i32,
+    pub state: NativeActivityState,
+}
+
+#[cfg(windows)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::tui) struct NativeActivityLabel {
+    pub base_y: i32,
+    pub y_offset_px: i32,
+    pub fallback_y: i32,
+    pub text: &'static str,
+}
+
+#[cfg(windows)]
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::tui) enum NativeOverlay {
+    Demand {
+        bounds: NativeCellRect,
+        clip: NativeCellRect,
+        model: demand_chart::PlotModel,
+        colors: [Color; 3],
+    },
+    Activity {
+        clip: NativeCellRect,
+        metrics: NativeActivityMetrics,
+        cells: Vec<NativeActivityCell>,
+        labels: Vec<NativeActivityLabel>,
+        colors: [Color; 6],
+    },
+}
+
+#[cfg(windows)]
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::tui) struct NativeFrame {
+    pub generation: u64,
+    pub cell: (i32, i32),
+    pub dpi: u32,
+    pub overlays: Vec<NativeOverlay>,
+}
+
+#[cfg(windows)]
+impl NativeFrame {
+    pub fn matches(&self, generation: u64, cell: (i32, i32), dpi: u32) -> bool {
+        self.generation == generation && self.cell == cell && self.dpi == dpi
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ActivityLayout {
+    weeks: usize,
+    cell_width: i32,
+    rows: usize,
+    metrics: NativeActivityMetricsCompat,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct NativeActivityMetricsCompat {
+    side_px: i32,
+    gap_px: i32,
+    pitch_px: i32,
+}
+
+impl ActivityLayout {
+    fn column(self, week: usize) -> usize {
+        ((week as i32 * self.metrics.pitch_px + self.cell_width / 2) / self.cell_width) as usize
+    }
+}
+
+#[cfg(windows)]
+#[derive(Clone, Debug)]
+enum PendingOverlay {
+    Demand {
+        row: usize,
+        width: usize,
+        model: demand_chart::PlotModel,
+        colors: [Color; 3],
+    },
+    Activity {
+        layout: ActivityLayout,
+        cells: Vec<(usize, usize, usize, usize, NativeActivityState)>,
+        labels: Vec<(usize, usize, &'static str)>,
+        colors: [Color; 6],
+    },
+}
+
+#[cfg(windows)]
+struct NativeCollector {
+    generation: u64,
+    cell: (i32, i32),
+    dpi: u32,
+    layout: Option<(Rect, usize)>,
+    pending: Vec<PendingOverlay>,
+}
+
+#[cfg(windows)]
+thread_local! {
+    static NATIVE_COLLECTOR: RefCell<Option<NativeCollector>> = const { RefCell::new(None) };
+}
+
+#[cfg(all(windows, test))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct NativeTestCounts {
+    demand_scans: usize,
+    demand_models: usize,
+    activity_scans: usize,
+    activity_models: usize,
+}
+
+#[cfg(all(windows, test))]
+thread_local! {
+    static NATIVE_TEST_COUNTS: RefCell<NativeTestCounts> = RefCell::new(NativeTestCounts::default());
+}
+
+#[cfg(all(windows, test))]
+fn native_record_test_count(update: impl FnOnce(&mut NativeTestCounts)) {
+    if NATIVE_COLLECTOR.with(|slot| slot.borrow().is_some()) {
+        NATIVE_TEST_COUNTS.with(|counts| update(&mut counts.borrow_mut()));
+    }
+}
+
+#[cfg(all(windows, test))]
+pub(super) fn native_record_demand_scan() {
+    native_record_test_count(|counts| counts.demand_scans += 1);
+}
+
+#[cfg(all(windows, test))]
+fn native_take_test_counts() -> NativeTestCounts {
+    NATIVE_TEST_COUNTS.with(|counts| std::mem::take(&mut *counts.borrow_mut()))
+}
+
+#[cfg(windows)]
+pub(in crate::tui) struct NativeScope {
+    generation: u64,
+    active: bool,
+}
+
+#[cfg(windows)]
+pub(in crate::tui) fn native_scope(generation: u64, cell: (i32, i32), dpi: u32) -> NativeScope {
+    NATIVE_COLLECTOR.with(|slot| {
+        slot.replace(Some(NativeCollector {
+            generation,
+            cell,
+            dpi,
+            layout: None,
+            pending: Vec::new(),
+        }));
+    });
+    NativeScope {
+        generation,
+        active: true,
+    }
+}
+
+#[cfg(windows)]
+impl NativeScope {
+    pub fn finish(mut self) -> Option<NativeFrame> {
+        self.active = false;
+        let collector = NATIVE_COLLECTOR.with(|slot| slot.borrow_mut().take())?;
+        if collector.generation != self.generation {
+            return None;
+        }
+        let (area, scroll) = collector.layout?;
+        let clip = NativeCellRect {
+            x: i32::from(area.x),
+            y: i32::from(area.y),
+            width: i32::from(area.width),
+            height: i32::from(area.height),
+        };
+        let mut overlays = Vec::new();
+        for pending in collector.pending {
+            match pending {
+                PendingOverlay::Demand {
+                    row,
+                    width,
+                    model,
+                    colors,
+                } => overlays.push(NativeOverlay::Demand {
+                    bounds: NativeCellRect {
+                        x: i32::from(area.x) + 5,
+                        y: i32::from(area.y) + row as i32 - scroll as i32,
+                        width: width.saturating_sub(5) as i32,
+                        height: 5,
+                    },
+                    clip,
+                    model,
+                    colors,
+                }),
+                PendingOverlay::Activity {
+                    layout,
+                    cells,
+                    labels,
+                    colors,
+                } => {
+                    let cells = cells
+                        .into_iter()
+                        .map(
+                            |(row, fallback_column, week, weekday, state)| NativeActivityCell {
+                                base_x: i32::from(area.x) + 4,
+                                x_offset_px: week as i32 * layout.metrics.pitch_px,
+                                fallback_x: i32::from(area.x) + 4 + fallback_column as i32,
+                                base_y: i32::from(area.y) + row.saturating_sub(weekday) as i32
+                                    - scroll as i32,
+                                y_offset_px: weekday as i32 * layout.metrics.pitch_px,
+                                fallback_y: i32::from(area.y) + row as i32 - scroll as i32,
+                                state,
+                            },
+                        )
+                        .collect::<Vec<_>>();
+                    let labels = labels
+                        .into_iter()
+                        .map(|(row, weekday, text)| NativeActivityLabel {
+                            base_y: i32::from(area.y) + row.saturating_sub(weekday) as i32
+                                - scroll as i32,
+                            y_offset_px: weekday as i32 * layout.metrics.pitch_px,
+                            fallback_y: i32::from(area.y) + row as i32 - scroll as i32,
+                            text,
+                        })
+                        .collect();
+                    if !cells.is_empty() {
+                        overlays.push(NativeOverlay::Activity {
+                            clip,
+                            metrics: NativeActivityMetrics {
+                                side_px: layout.metrics.side_px,
+                                gap_px: layout.metrics.gap_px,
+                                pitch_px: layout.metrics.pitch_px,
+                            },
+                            cells,
+                            labels,
+                            colors,
+                        });
+                    }
+                }
+            }
+        }
+        (!overlays.is_empty()).then_some(NativeFrame {
+            generation: collector.generation,
+            cell: collector.cell,
+            dpi: collector.dpi,
+            overlays,
+        })
+    }
+}
+
+#[cfg(windows)]
+impl Drop for NativeScope {
+    fn drop(&mut self) {
+        if self.active {
+            NATIVE_COLLECTOR.with(|slot| {
+                let mut slot = slot.borrow_mut();
+                if slot
+                    .as_ref()
+                    .is_some_and(|collector| collector.generation == self.generation)
+                {
+                    slot.take();
+                }
+            });
+        }
+    }
+}
+
+#[cfg(windows)]
+fn native_finish_layout(area: Rect, scroll: usize) {
+    NATIVE_COLLECTOR.with(|slot| {
+        if let Some(collector) = slot.borrow_mut().as_mut() {
+            collector.layout = Some((area, scroll));
+        }
+    });
+}
+
+#[cfg(windows)]
+pub(super) fn native_demand(row: usize, width: usize, model: demand_chart::PlotModel, p: Palette) {
+    #[cfg(test)]
+    native_record_test_count(|counts| counts.demand_models += 1);
+    NATIVE_COLLECTOR.with(|slot| {
+        if let Some(collector) = slot.borrow_mut().as_mut() {
+            collector.pending.push(PendingOverlay::Demand {
+                row,
+                width,
+                model,
+                colors: [
+                    p.accent.fg.unwrap_or(Color::Reset),
+                    p.muted.fg.unwrap_or(Color::Reset),
+                    p.border.fg.unwrap_or(Color::Reset),
+                ],
+            });
+        }
+    });
+}
+
+#[cfg(windows)]
+fn native_activity_begin(layout: ActivityLayout, p: Palette) {
+    #[cfg(test)]
+    native_record_test_count(|counts| counts.activity_models += 1);
+    NATIVE_COLLECTOR.with(|slot| {
+        if let Some(collector) = slot.borrow_mut().as_mut() {
+            collector.pending.push(PendingOverlay::Activity {
+                layout,
+                cells: Vec::new(),
+                labels: Vec::new(),
+                colors: [
+                    p.muted.fg.unwrap_or(Color::Reset),
+                    p.muted.fg.unwrap_or(Color::Reset),
+                    p.accent.fg.unwrap_or(Color::Reset),
+                    p.accent.fg.unwrap_or(Color::Reset),
+                    p.accent.fg.unwrap_or(Color::Reset),
+                    p.accent.fg.unwrap_or(Color::Reset),
+                ],
+            });
+        }
+    });
+}
+
+#[cfg(windows)]
+fn native_activity_label(row: usize, weekday: usize, text: &'static str) {
+    NATIVE_COLLECTOR.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let Some(PendingOverlay::Activity { labels, .. }) = slot
+            .as_mut()
+            .and_then(|collector| collector.pending.last_mut())
+        else {
+            return;
+        };
+        labels.push((row, weekday, text));
+    });
+}
+
+#[cfg(windows)]
+fn native_activity_cell(
+    row: usize,
+    fallback_column: usize,
+    week: usize,
+    weekday: usize,
+    state: NativeActivityState,
+) {
+    NATIVE_COLLECTOR.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let Some(PendingOverlay::Activity { cells, .. }) = slot
+            .as_mut()
+            .and_then(|collector| collector.pending.last_mut())
+        else {
+            return;
+        };
+        cells.push((row, fallback_column, week, weekday, state));
+    });
+}
+
+fn activity_layout(width: usize) -> ActivityLayout {
+    let fallback = || ActivityLayout {
+        weeks: width.saturating_sub(4).clamp(1, 53),
+        cell_width: 1,
+        rows: 7,
+        metrics: NativeActivityMetricsCompat {
+            side_px: 1,
+            gap_px: 0,
+            pitch_px: 1,
+        },
+    };
+    #[cfg(not(windows))]
+    return fallback();
+    #[cfg(windows)]
+    {
+        NATIVE_COLLECTOR.with(|slot| {
+            let slot = slot.borrow();
+            let Some(collector) = slot.as_ref() else {
+                return fallback();
+            };
+            let (cell_width, cell_height) = collector.cell;
+            let scale = collector.dpi.max(1) as f64 / 96.0;
+            let side_dip = (cell_height as f64 / scale - 2.5).clamp(10.0, 14.0);
+            let gap_dip = 2.5_f64;
+            let side_px = (side_dip * scale).floor().max(1.0) as i32;
+            let gap_px = (gap_dip * scale).round().max(1.0) as i32;
+            let pitch_px = side_px + gap_px;
+            let available = width.saturating_sub(4) as i32 * cell_width;
+            ActivityLayout {
+                weeks: ((available + gap_px) / pitch_px).clamp(1, 53) as usize,
+                cell_width,
+                rows: ((6 * pitch_px + side_px + cell_height - 1) / cell_height).max(7) as usize,
+                metrics: NativeActivityMetricsCompat {
+                    side_px,
+                    gap_px,
+                    pitch_px,
+                },
+            }
+        })
+    }
+}
 
 fn clip(s: &str, width: usize) -> String {
     if s.width() <= width {
@@ -641,11 +1068,128 @@ fn period_label(d: &Dashboard, overview: bool) -> String {
     format!("{start} - {}  {unit}", end.strftime(format))
 }
 
+const ACTIVITY_POSITIVE: [&str; 4] = ["▂", "▄", "▆", "█"];
+
+fn activity_p95(mut totals: Vec<i64>) -> Option<f64> {
+    totals.retain(|total| *total > 0);
+    totals.sort_unstable();
+    let last = totals.len().checked_sub(1)?;
+    let scaled = 95 * last;
+    let lower = scaled / 100;
+    let upper = scaled.div_ceil(100);
+    let remainder = scaled % 100;
+    Some(totals[lower] as f64 + (totals[upper] - totals[lower]) as f64 * remainder as f64 / 100.0)
+}
+
+fn activity_level(total: i64, p95: f64) -> usize {
+    let total = total as f64;
+    if total >= p95 * 0.75 {
+        3
+    } else if total >= p95 * 0.50 {
+        2
+    } else if total >= p95 * 0.25 {
+        1
+    } else {
+        0
+    }
+}
+
+fn activity_chunks(padding: usize, day_count: usize, width: usize) -> Vec<(usize, usize)> {
+    if day_count == 0 {
+        return Vec::new();
+    }
+    let weeks = (padding + day_count).div_ceil(7);
+    let columns = width.saturating_sub(4).clamp(1, 53);
+    (0..weeks)
+        .step_by(columns)
+        .map(|start| (start, (start + columns).min(weeks)))
+        .collect()
+}
+
+fn activity_label_columns(
+    keys: &[String],
+    labels: &[String],
+    padding: usize,
+    start: usize,
+    end: usize,
+) -> Vec<(usize, String)> {
+    debug_assert_eq!(keys.len(), labels.len());
+    if keys.is_empty() || start >= end {
+        return Vec::new();
+    }
+    let first = (start * 7).saturating_sub(padding).min(keys.len() - 1);
+    let last = (end * 7).saturating_sub(padding).min(keys.len());
+    if first >= last {
+        return Vec::new();
+    }
+    let mut result = vec![((padding + first) / 7 - start, labels[first].clone())];
+    for index in first + 1..last {
+        if keys[index] != keys[index - 1] {
+            result.push(((padding + index) / 7 - start, labels[index].clone()));
+        }
+    }
+    result
+}
+
+fn place_activity_label(line: &mut [char], column: usize, label: &str) {
+    let Some(end) = column.checked_add(label.chars().count()) else {
+        return;
+    };
+    let Some(cells) = line.get_mut(column..end) else {
+        return;
+    };
+    if cells.iter().any(|cell| *cell != ' ') {
+        return;
+    }
+    for (cell, value) in cells.iter_mut().zip(label.chars()) {
+        *cell = value;
+    }
+}
+
+fn activity_text_lines(value: &str, style: Style, width: usize) -> Vec<Text> {
+    let mut result = Vec::new();
+    let mut line = String::new();
+    for word in value.split_whitespace() {
+        if line.is_empty() {
+            line.push_str(word);
+        } else if line.width() + 1 + word.width() <= width {
+            line.push(' ');
+            line.push_str(word);
+        } else {
+            result.push(text(line, style));
+            line = word.to_owned();
+        }
+    }
+    if !line.is_empty() || result.is_empty() {
+        result.push(text(line, style));
+    }
+    result
+}
+
 fn activity(a: &App, d: &Dashboard, p: Palette, width: usize) -> Vec<Text> {
     let tz = &d.summary.timezone;
     let days = &d.activity_days;
-    let max = days.iter().map(|day| day.total).max().unwrap_or(0);
-    let recorded = days.iter().filter(|day| day.events > 0).count();
+    #[cfg(all(windows, test))]
+    native_record_test_count(|counts| counts.activity_scans += 1);
+    let mut recorded = 0;
+    let mut positive = 0;
+    let mut positive_totals = Vec::new();
+    let mut peak = None;
+    for (index, day) in days.iter().enumerate() {
+        if day.events == 0 {
+            continue;
+        }
+        recorded += 1;
+        if day.total > 0 {
+            positive += 1;
+            positive_totals.push(day.total);
+        }
+        if peak.is_none_or(|best: usize| day.total >= days[best].total) {
+            peak = Some(index);
+        }
+    }
+    let peak_total = peak.map_or(0, |index| days[index].total);
+    let p95 = activity_p95(positive_totals);
     let mut lines = vec![
         heading("Local token activity", p, width),
         text(format!("Filter {}", a.filter_name()), p.secondary),
@@ -656,20 +1200,47 @@ fn activity(a: &App, d: &Dashboard, p: Palette, width: usize) -> Vec<Text> {
             ),
             p.muted,
         ),
-        text(
-            format!(
-                "{recorded} days with records  |  Peak {} tokens",
-                amount(max, &a.cfg.ui.units, a.cfg.ui.decimal_places)
+    ];
+    lines.extend(activity_text_lines(
+        &format!(
+            "{recorded} days with records  |  {positive} positive days  |  Peak {} tokens",
+            amount(peak_total, &a.cfg.ui.units, a.cfg.ui.decimal_places)
+        ),
+        p.secondary,
+        width,
+    ));
+    lines.extend(activity_text_lines(
+        "□ No records  ░ Zero  ▂▄▆█ Positive",
+        p.muted,
+        width,
+    ));
+    if let Some(value) = p95 {
+        let formatted = |value: f64| {
+            amount(
+                value.round() as i128,
+                &a.cfg.ui.units,
+                a.cfg.ui.decimal_places,
+            )
+        };
+        lines.extend(activity_text_lines(
+            &format!(
+                "P95 {}  |  Thresholds {} / {} / {}",
+                formatted(value),
+                formatted(value * 0.25),
+                formatted(value * 0.50),
+                formatted(value * 0.75)
             ),
             p.secondary,
-        ),
-        text("? No records  0 Zero  1-4 Relative tokens", p.muted),
-    ];
-    if let Some(peak) = days
-        .iter()
-        .filter(|day| day.events > 0)
-        .max_by_key(|day| day.total)
-    {
+            width,
+        ));
+    } else {
+        lines.extend(activity_text_lines(
+            "P95 n/a (no positive records)",
+            p.secondary,
+            width,
+        ));
+    }
+    if let Some(peak) = peak.map(|index| &days[index]) {
         lines.push(text(
             format!("Peak day {}", tz.local(peak.start).date()),
             p.muted,
@@ -683,10 +1254,22 @@ fn activity(a: &App, d: &Dashboard, p: Palette, width: usize) -> Vec<Text> {
         .date()
         .weekday()
         .to_monday_zero_offset() as usize;
-    let weeks = (padding + days.len()).div_ceil(7);
-    let columns = width.saturating_sub(4).max(1);
-    for start in (0..weeks).step_by(columns) {
-        let end = (start + columns).min(weeks);
+    let month_keys = days
+        .iter()
+        .map(|day| tz.local(day.start).strftime("%Y-%m").to_string())
+        .collect::<Vec<_>>();
+    let month_labels = days
+        .iter()
+        .map(|day| tz.local(day.start).strftime("%b").to_string())
+        .collect::<Vec<_>>();
+    let year_labels = days
+        .iter()
+        .map(|day| tz.local(day.start).strftime("%Y").to_string())
+        .collect::<Vec<_>>();
+    let layout = activity_layout(width);
+    #[cfg(windows)]
+    native_activity_begin(layout, p);
+    for (start, end) in activity_chunks(padding, days.len(), layout.weeks + 4) {
         let date = |index: usize| tz.local(days[index.min(days.len() - 1)].start).date();
         lines.push(text(
             format!(
@@ -696,28 +1279,77 @@ fn activity(a: &App, d: &Dashboard, p: Palette, width: usize) -> Vec<Text> {
             ),
             p.muted,
         ));
+        let labels = |keys: &[String], values: &[String], newest_first: bool| {
+            let mut line = vec![' '; layout.column(end - start - 1) + 1];
+            let mut labels = activity_label_columns(keys, values, padding, start, end);
+            if newest_first {
+                labels.reverse();
+            }
+            for (week, label) in labels {
+                place_activity_label(&mut line, layout.column(week), &label);
+            }
+            line.into_iter().collect::<String>()
+        };
+        lines.push(text(
+            format!("    {}", labels(&year_labels, &year_labels, false)),
+            p.muted,
+        ));
+        lines.push(text(
+            format!(
+                "    {}",
+                labels(&month_keys, &month_labels, layout.metrics.pitch_px > 1)
+            ),
+            p.muted,
+        ));
         for (offset, weekday) in ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
             .into_iter()
             .enumerate()
         {
+            #[cfg(windows)]
+            let row = lines.len();
+            #[cfg(windows)]
+            native_activity_label(row, offset, weekday);
             let mut line = text(format!("{weekday} "), p.muted);
+            let mut column = 0;
             for week in start..end {
+                let local_week = week - start;
+                let target = layout.column(local_week);
+                if target > column {
+                    line.push_span(Span::raw(" ".repeat(target - column)));
+                }
                 let day = (week * 7 + offset)
                     .checked_sub(padding)
                     .and_then(|i| days.get(i));
                 let (cell, style) = match day {
                     None => (" ", p.muted),
-                    Some(day) if day.events == 0 => ("?", p.muted),
-                    Some(day) if day.total == 0 => ("0", p.muted),
+                    Some(day) if day.events == 0 => ("□", p.muted),
+                    Some(day) if day.total == 0 => ("░", p.muted),
                     Some(day) => {
-                        let level = ((day.total as i128 * 4).saturating_sub(1)
-                            / i128::from(max.max(1))) as usize;
-                        (["1", "2", "3", "4"][level], p.series[level])
+                        let level = activity_level(day.total, p95.unwrap_or(day.total as f64));
+                        (ACTIVITY_POSITIVE[level], p.series[level])
                     }
                 };
                 line.push_span(Span::styled(cell, style));
+                #[cfg(windows)]
+                if let Some(day) = day {
+                    let state = if day.events == 0 {
+                        NativeActivityState::Missing
+                    } else if day.total == 0 {
+                        NativeActivityState::Zero
+                    } else {
+                        NativeActivityState::Positive(activity_level(
+                            day.total,
+                            p95.unwrap_or(day.total as f64),
+                        ))
+                    };
+                    native_activity_cell(row, target, local_week, offset, state);
+                }
+                column = target + 1;
             }
             lines.push(line);
+        }
+        for _ in 7..layout.rows {
+            lines.push(text("", p.muted));
         }
     }
     lines
@@ -1499,6 +2131,8 @@ pub(super) fn draw_phase(
         .flatten()
         .any(|w| w.resets_at.is_some_and(|s| s > now));
     frame.render_widget(Paragraph::new(lines).scroll((a.scroll as u16, 0)), area);
+    #[cfg(windows)]
+    native_finish_layout(area, a.scroll);
     if let Some((source, destination, phase)) = mark_target {
         let t = match phase {
             intro::Phase::Transition(t) => t,
@@ -1526,6 +2160,8 @@ pub(super) fn draw_phase(
 mod tests {
     use super::*;
     use crate::config::Ui;
+    #[cfg(windows)]
+    use ratatui::{Terminal, backend::TestBackend};
     use ratatui::{buffer::Buffer, widgets::Widget};
 
     #[test]
@@ -1679,5 +2315,486 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn activity_p95_interpolates_positive_days_only() {
+        assert_eq!(activity_p95(vec![]), None);
+        assert_eq!(activity_p95(vec![0]), None);
+        assert_eq!(activity_p95(vec![7_000_000]), Some(7_000_000.0));
+        assert_eq!(activity_p95(vec![1, 2]), Some(1.95));
+        let mut totals = vec![4_000_000; 9];
+        totals.push(20_000_000);
+        totals.push(0);
+        assert_eq!(activity_p95(totals), Some(12_800_000.0));
+    }
+
+    #[test]
+    fn activity_threshold_matches_advance_to_the_upper_level() {
+        let p95 = 12_800_000.0;
+        assert_eq!(activity_level(3_199_999, p95), 0);
+        assert_eq!(activity_level(3_200_000, p95), 1);
+        assert_eq!(activity_level(6_399_999, p95), 1);
+        assert_eq!(activity_level(6_400_000, p95), 2);
+        assert_eq!(activity_level(9_599_999, p95), 2);
+        assert_eq!(activity_level(9_600_000, p95), 3);
+
+        let unrounded_p95 = 12_800_002.0;
+        assert_eq!(activity_level(3_200_000, unrounded_p95), 0);
+        assert_eq!(activity_level(3_200_001, unrounded_p95), 1);
+        assert_eq!(activity_level(6_400_000, unrounded_p95), 1);
+        assert_eq!(activity_level(6_400_001, unrounded_p95), 2);
+        assert_eq!(activity_level(9_600_001, unrounded_p95), 2);
+        assert_eq!(activity_level(9_600_002, unrounded_p95), 3);
+        assert!(
+            ACTIVITY_POSITIVE
+                .iter()
+                .flat_map(|symbol| symbol.chars())
+                .all(|symbol| !symbol.is_ascii_digit())
+        );
+    }
+
+    #[test]
+    fn activity_layout_handles_every_start_weekday_and_wraps_whole_weeks() {
+        for padding in 0usize..7 {
+            let weeks = (padding + 364).div_ceil(7);
+            assert_eq!(weeks, 52 + usize::from(padding > 0));
+            assert_eq!(activity_chunks(padding, 364, 100), vec![(0, weeks)]);
+
+            let chunks = activity_chunks(padding, 364, 9);
+            assert_eq!(chunks.first().map(|chunk| chunk.0), Some(0));
+            assert_eq!(chunks.last().map(|chunk| chunk.1), Some(weeks));
+            assert!(chunks.iter().all(|(start, end)| end - start <= 5));
+            assert!(chunks.windows(2).all(|pair| pair[0].1 == pair[1].0));
+
+            let mut occupied = vec![None; weeks * 7];
+            for day in 0..364 {
+                assert_eq!(occupied[padding + day].replace(day), None);
+            }
+            assert!(occupied[..padding].iter().all(Option::is_none));
+            assert!(occupied[padding..padding + 364].iter().all(Option::is_some));
+            assert!(occupied[padding + 364..].iter().all(Option::is_none));
+        }
+    }
+
+    #[test]
+    fn activity_summary_wraps_without_losing_fields() {
+        let value = "P95 16.40M | Thresholds 4.10M / 8.20M / 12.30M";
+        let lines = activity_text_lines(value, Style::default(), 18);
+        assert!(lines.len() > 1);
+        assert!(lines.iter().all(|line| line.to_string().width() <= 18));
+        assert_eq!(
+            lines
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(" "),
+            value
+        );
+    }
+
+    #[test]
+    fn activity_labels_do_not_overlap_or_truncate() {
+        let mut line = vec![' '; 9];
+        place_activity_label(&mut line, 0, "2025");
+        place_activity_label(&mut line, 1, "2026");
+        place_activity_label(&mut line, 5, "Jan");
+        place_activity_label(&mut line, 8, "Dec");
+        assert_eq!(line.into_iter().collect::<String>(), "2025 Jan ");
+    }
+
+    #[test]
+    fn activity_month_labels_mark_a_boundary_in_its_week() {
+        let keys = ["2026-01", "2026-01", "2026-02", "2026-02"].map(str::to_owned);
+        let labels = ["Jan", "Jan", "Feb", "Feb"].map(str::to_owned);
+        assert_eq!(
+            activity_label_columns(&keys, &labels, 5, 0, 2),
+            vec![(0, "Jan".to_owned()), (1, "Feb".to_owned())]
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn activity_peak_day_uses_the_last_recorded_tie_in_the_summary_timezone() {
+        let mut app = native_sample_app();
+        app.cfg.ui.units = "exact".into();
+        app.data.as_mut().unwrap().summary.timezone =
+            "America/Los_Angeles".parse().expect("valid test time zone");
+        let bucket = |day: i64, total, events| {
+            let start =
+                Timestamp::UNIX_EPOCH + Duration::from_hours(12) + Duration::from_hours(day * 24);
+            Bucket {
+                start,
+                end: start + Duration::from_hours(24),
+                total,
+                events,
+            }
+        };
+        let mut output = |days| {
+            app.data.as_mut().unwrap().activity_days = days;
+            activity(
+                &app,
+                app.data.as_ref().unwrap(),
+                Palette::new(&app.cfg.ui),
+                80,
+            )
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n")
+        };
+
+        let positive = output(vec![
+            bucket(0, 9, 1),
+            bucket(1, 9, 1),
+            bucket(2, 4, 1),
+            bucket(3, 99, 0),
+        ]);
+        assert!(positive.contains("3 days with records | 3 positive days | Peak 9 tokens"));
+        assert!(positive.contains("P95 9 | Thresholds 2 / 5 / 7"));
+        assert!(positive.contains("Peak day 1970-01-02"));
+
+        let zero = output(vec![bucket(0, 0, 1), bucket(1, 0, 1), bucket(2, 0, 0)]);
+        assert!(zero.contains("2 days with records | 0 positive days | Peak 0 tokens"));
+        assert!(zero.contains("P95 n/a (no positive records)"));
+        assert!(zero.contains("Peak day 1970-01-02"));
+
+        let missing = output(vec![bucket(0, 10, 0), bucket(1, 10, 0)]);
+        assert!(missing.contains("0 days with records | 0 positive days | Peak 0 tokens"));
+        assert!(missing.contains("P95 n/a (no positive records)"));
+        assert!(!missing.contains("Peak day"));
+    }
+
+    #[cfg(windows)]
+    fn render_native(
+        app: &mut App,
+        generation: u64,
+        width: u16,
+        height: u16,
+        cell: (i32, i32),
+        dpi: u32,
+    ) -> (Buffer, Option<NativeFrame>) {
+        let scope = native_scope(generation, cell, dpi);
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal
+            .draw(|frame| {
+                draw_phase(frame, app, None);
+            })
+            .unwrap();
+        (terminal.backend().buffer().clone(), scope.finish())
+    }
+
+    #[cfg(windows)]
+    fn collect_native(
+        app: &mut App,
+        generation: u64,
+        width: u16,
+        height: u16,
+        cell: (i32, i32),
+        dpi: u32,
+    ) -> Option<NativeFrame> {
+        render_native(app, generation, width, height, cell, dpi).1
+    }
+
+    #[cfg(windows)]
+    fn native_sample_app() -> App {
+        let temp = tempfile::tempdir().unwrap();
+        let home = crate::config::Home::at(temp.path().to_owned()).unwrap();
+        let mut cfg = crate::config::Config::default();
+        cfg.collectors.codex.enabled = false;
+        cfg.collectors.claude_code.enabled = false;
+        crate::scan::scan(&home, &cfg, false).unwrap();
+        let mut app = App::new(cfg, false);
+        app.selection.activity = true;
+        app.data = Some(crate::tui::snapshot(&home, &app.cfg, app.selection.clone()).unwrap());
+        app.desktop_colors = true;
+        app
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn native_collector_uses_one_generated_demand_model_and_one_input_scan() {
+        let mut cfg = crate::config::Config::default();
+        cfg.quota.enabled = true;
+        let mut app = App::new(cfg, false);
+        app.page = Page::Demand;
+        app.desktop_colors = true;
+        let now = Timestamp::now().as_second();
+        app.quota.captured_at = Some(now - 60);
+        app.quota.weekly = Some(crate::quota::Window {
+            used_percent: Some(40),
+            window_duration_mins: Some(10080),
+            resets_at: Some(now + 3600),
+        });
+        app.quota.short_term = Some(crate::quota::Window {
+            used_percent: Some(20),
+            window_duration_mins: Some(300),
+            resets_at: Some(now + 1800),
+        });
+
+        let _ = native_take_test_counts();
+        let (body, frame) = render_native(&mut app, 7, 80, 24, (7, 14), 96);
+        let frame = frame.unwrap();
+        assert_eq!(
+            native_take_test_counts(),
+            NativeTestCounts {
+                demand_scans: 2,
+                demand_models: 2,
+                ..NativeTestCounts::default()
+            }
+        );
+        let output = crate::tui::plain(&body);
+        assert!(output.contains("7d usage (%)") && output.contains("5h usage (%)"));
+        assert_eq!(frame.overlays.len(), 2);
+        assert!(
+            frame
+                .overlays
+                .iter()
+                .all(|overlay| matches!(overlay, NativeOverlay::Demand { .. }))
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn native_collector_discards_every_non_graph_and_stale_generation_branch() {
+        let empty_scope = native_scope(1, (7, 14), 96);
+        NATIVE_COLLECTOR.with(|slot| {
+            let collector = slot.borrow();
+            let collector = collector.as_ref().unwrap();
+            assert!(collector.layout.is_none());
+            assert!(collector.pending.is_empty());
+        });
+        drop(empty_scope);
+        NATIVE_COLLECTOR.with(|slot| assert!(slot.borrow().is_none()));
+
+        let mut no_data = App::new(crate::config::Config::default(), false);
+        no_data.page = Page::Activity;
+        let (body, frame) = render_native(&mut no_data, 2, 96, 26, (7, 14), 96);
+        assert!(frame.is_none());
+        assert!(crate::tui::plain(&body).contains("Loading usage"));
+
+        let mut app = native_sample_app();
+        app.page = Page::Activity;
+        let (activity_body, activity_frame) = render_native(&mut app, 3, 96, 40, (7, 14), 96);
+        assert!(activity_frame.is_some());
+        let activity_output = crate::tui::plain(&activity_body);
+        assert!(activity_output.contains("Local token activity"));
+        app.page = Page::Models;
+        let (body, frame) = render_native(&mut app, 4, 96, 40, (7, 14), 96);
+        assert!(frame.is_none());
+        let models_output = crate::tui::plain(&body);
+        assert_ne!(models_output, activity_output);
+        assert!(!models_output.contains("Local token activity"));
+
+        app.page = Page::Settings;
+        let (body, frame) = render_native(&mut app, 5, 96, 26, (7, 14), 96);
+        assert!(frame.is_none());
+        assert!(crate::tui::plain(&body).contains("Settings"));
+
+        app.page = Page::Activity;
+        let (body, frame) = render_native(&mut app, 6, 10, 2, (7, 14), 96);
+        assert!(frame.is_none());
+        assert!(crate::tui::plain(&body).contains("Resize"));
+
+        let mode_scope = native_scope(7, (7, 14), 96);
+        let mut terminal = Terminal::new(TestBackend::new(40, 8)).unwrap();
+        terminal
+            .draw(|frame| {
+                frame.render_widget(
+                    Paragraph::new(crate::tui::desktop::compact(&app, 7, false))
+                        .wrap(ratatui::widgets::Wrap { trim: true }),
+                    frame.area(),
+                );
+            })
+            .unwrap();
+        assert!(mode_scope.finish().is_none());
+        let mode_output = crate::tui::plain(terminal.backend().buffer());
+        assert_ne!(mode_output, activity_output);
+        assert!(!mode_output.contains("Local token activity"));
+
+        let stale = native_scope(8, (7, 14), 96);
+        let current = native_scope(9, (7, 14), 96);
+        assert!(stale.finish().is_none());
+        assert!(current.finish().is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn activity_collection_counts_once_scrolls_and_reuses_only_matching_motion_frames() {
+        let mut app = native_sample_app();
+        app.page = Page::Activity;
+        app.data.as_mut().unwrap().activity_days.push(Bucket {
+            start: Timestamp::UNIX_EPOCH,
+            end: Timestamp::UNIX_EPOCH + Duration::from_hours(24),
+            total: 1,
+            events: 1,
+        });
+        let expected_cells = app.data.as_ref().unwrap().activity_days.len();
+        let _ = native_take_test_counts();
+        let frame = collect_native(&mut app, 10, 80, 12, (7, 14), 96).unwrap();
+        assert_eq!(
+            native_take_test_counts(),
+            NativeTestCounts {
+                activity_scans: 1,
+                activity_models: 1,
+                ..NativeTestCounts::default()
+            }
+        );
+        assert!(frame.matches(10, (7, 14), 96));
+        assert!(!frame.matches(11, (7, 14), 96));
+        assert_eq!(frame.overlays.len(), 1);
+        let NativeOverlay::Activity { cells, .. } = &frame.overlays[0] else {
+            panic!("activity page did not collect an activity overlay");
+        };
+        assert_eq!(cells.len(), expected_cells);
+        let first_y = cells[0].fallback_y;
+
+        app.scroll = 3;
+        let scrolled = collect_native(&mut app, 11, 80, 12, (7, 14), 96).unwrap();
+        assert_eq!(
+            native_take_test_counts(),
+            NativeTestCounts {
+                activity_scans: 1,
+                activity_models: 1,
+                ..NativeTestCounts::default()
+            }
+        );
+        let NativeOverlay::Activity { cells, .. } = &scrolled.overlays[0] else {
+            panic!("scrolled activity page lost its overlay");
+        };
+        assert_eq!(cells.len(), expected_cells);
+        assert_eq!(cells[0].fallback_y, first_y - 3);
+
+        app.page = Page::Settings;
+        assert!(collect_native(&mut app, 12, 80, 12, (7, 14), 96).is_none());
+        assert_eq!(native_take_test_counts(), NativeTestCounts::default());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn activity_native_pitch_wraps_narrow_weeks_without_label_or_fallback_overlap() {
+        let mut app = native_sample_app();
+        app.page = Page::Activity;
+        let days = &mut app.data.as_mut().unwrap().activity_days;
+        days.clear();
+        for day in 0_i64..90 {
+            let start = Timestamp::UNIX_EPOCH + Duration::from_hours(day * 24);
+            days.push(Bucket {
+                start,
+                end: start + Duration::from_hours(24),
+                total: day + 1,
+                events: 1,
+            });
+        }
+        let _ = native_take_test_counts();
+        for (dpi, cell) in [
+            (96, (7, 14)),
+            (96, (8, 17)),
+            (96, (11, 25)),
+            (120, (10, 22)),
+            (120, (13, 30)),
+            (144, (10, 21)),
+            (192, (14, 28)),
+        ] {
+            for width in [18, 80] {
+                let (body, frame) = render_native(
+                    &mut app,
+                    u64::from(dpi) + u64::from(width),
+                    width,
+                    120,
+                    cell,
+                    dpi,
+                );
+                let output = crate::tui::plain(&body);
+                assert!(
+                    output.contains("1970")
+                        && output.contains("Jan")
+                        && output.contains("Feb")
+                        && output.contains("Mar"),
+                    "{dpi} DPI, cell {cell:?}, width {width}: {output}"
+                );
+                let frame = frame.unwrap();
+                let NativeOverlay::Activity {
+                    clip,
+                    metrics,
+                    cells,
+                    labels,
+                    ..
+                } = &frame.overlays[0]
+                else {
+                    panic!("missing activity overlay");
+                };
+                let scale = f64::from(dpi) / 96.0;
+                assert!((10.0..=14.0).contains(&(f64::from(metrics.side_px) / scale)));
+                assert!((2.0..=3.0).contains(&(f64::from(metrics.gap_px) / scale)));
+                assert_eq!(metrics.pitch_px, metrics.side_px + metrics.gap_px);
+                assert_eq!(cells.len(), 90);
+                assert_eq!(
+                    labels.len(),
+                    cells
+                        .iter()
+                        .map(|cell| cell.base_y)
+                        .collect::<std::collections::HashSet<_>>()
+                        .len()
+                        * 7
+                );
+                for label in labels {
+                    let weekday = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+                        .iter()
+                        .position(|weekday| *weekday == label.text)
+                        .unwrap();
+                    assert_eq!(label.y_offset_px, weekday as i32 * metrics.pitch_px);
+                    assert_eq!(label.fallback_y, label.base_y + weekday as i32);
+                    assert!(cells.iter().any(|cell| {
+                        cell.base_y == label.base_y && cell.y_offset_px == label.y_offset_px
+                    }));
+                }
+                let positions = cells
+                    .iter()
+                    .map(|cell| (cell.fallback_x, cell.fallback_y))
+                    .collect::<std::collections::HashSet<_>>();
+                assert_eq!(positions.len(), cells.len());
+                assert!(cells.iter().all(|cell| {
+                    cell.fallback_x >= clip.x
+                        && cell.fallback_x < clip.x + clip.width
+                        && ((cell.base_x * frame.cell.0 + cell.x_offset_px)
+                            - cell.fallback_x * frame.cell.0)
+                            .abs()
+                            * 2
+                            <= frame.cell.0
+                }));
+                for (index, left) in cells.iter().enumerate() {
+                    let left_rect = (
+                        left.base_x * frame.cell.0 + left.x_offset_px,
+                        left.base_y * frame.cell.1 + left.y_offset_px,
+                    );
+                    for right in &cells[index + 1..] {
+                        let right_rect = (
+                            right.base_x * frame.cell.0 + right.x_offset_px,
+                            right.base_y * frame.cell.1 + right.y_offset_px,
+                        );
+                        assert!(
+                            left_rect.0 + metrics.side_px <= right_rect.0
+                                || right_rect.0 + metrics.side_px <= left_rect.0
+                                || left_rect.1 + metrics.side_px <= right_rect.1
+                                || right_rect.1 + metrics.side_px <= left_rect.1
+                        );
+                    }
+                }
+                if width == 18 {
+                    let first_x = cells.iter().map(|cell| cell.fallback_x).min().unwrap();
+                    assert!(
+                        cells
+                            .iter()
+                            .filter(|cell| cell.fallback_x == first_x)
+                            .map(|cell| cell.base_y)
+                            .collect::<std::collections::HashSet<_>>()
+                            .len()
+                            > 1
+                    );
+                }
+            }
+        }
+        let _ = native_take_test_counts();
     }
 }

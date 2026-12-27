@@ -344,7 +344,7 @@ pub(super) fn demand(a: &App, p: Palette, w: usize, now: i64) -> Vec<Text> {
     }
     let mut lines = vec![text("Source  Codex App Server", p.muted)];
     lines.extend(super::demand_chart::wrapped(
-        "# observed  . forecast  | now",
+        "⠤ observed  ╌ forecast  | now",
         w,
         p,
     ));
@@ -357,12 +357,19 @@ pub(super) fn demand(a: &App, p: Palette, w: usize, now: i64) -> Vec<Text> {
             i64::from(cfg.demand_lookback_minutes) * 60,
             i64::from(cfg.demand_horizon_minutes) * 60,
         );
-        lines.extend(super::demand_chart::render(
-            &chart,
-            &a.cfg.general.timezone,
-            w,
-            p,
-        ));
+        #[cfg(windows)]
+        let chart_row = lines.len();
+        #[cfg(all(windows, test))]
+        super::native_record_demand_scan();
+        let (chart_lines, model) =
+            super::demand_chart::render_with_model(&chart, &a.cfg.general.timezone, w, p);
+        lines.extend(chart_lines);
+        #[cfg(windows)]
+        if let Some(model) = model {
+            super::native_demand(chart_row, w, model, p);
+        }
+        #[cfg(not(windows))]
+        let _ = model;
         let reason = match chart.evidence {
             Evidence::Missing => Some("No verified reading"),
             Evidence::Stale => Some("Stale reading"),

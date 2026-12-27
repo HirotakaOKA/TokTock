@@ -331,7 +331,7 @@ fn key(code: u16, character: bool, mods: KeyModifiers, pending: &mut Option<u16>
     Some(Event::Key(KeyEvent::new(c, mods)))
 }
 
-fn compact(app: &super::App, fields: u8, tight: bool) -> Vec<Line<'static>> {
+pub(super) fn compact(app: &super::App, fields: u8, tight: bool) -> Vec<Line<'static>> {
     use crate::quota::{Arrival, Evidence};
     let p = Palette::with_native_color(&app.cfg.ui, true);
     let mut headings = Vec::new();
@@ -465,6 +465,8 @@ struct Desktop {
     fit_overview: bool,
     last_page: Page,
     inline_size: Option<(i32, i32)>,
+    native_generation: u64,
+    native_frame: Option<render::NativeFrame>,
 }
 
 impl Desktop {
@@ -1051,6 +1053,9 @@ impl Desktop {
             return Ok(());
         }
         if self.dirty {
+            self.native_generation = self.native_generation.wrapping_add(1);
+            let native_scope =
+                render::native_scope(self.native_generation, surface.cell, surface.dpi);
             if self.terminal.size()? != ratatui::layout::Size::new(cols, rows) {
                 self.terminal.backend_mut().resize(cols, rows);
             }
@@ -1071,6 +1076,7 @@ impl Desktop {
                     );
                 }
             })?;
+            self.native_frame = native_scope.finish();
             self.dirty = false;
         }
         if motion_due {
@@ -1093,6 +1099,12 @@ impl Desktop {
             &caption,
             profile,
             self.rt.app.cfg.ui.theme == "light",
+            surface::NativeDraw {
+                frame: self.native_frame.as_ref().filter(|frame| {
+                    frame.matches(self.native_generation, surface.cell, surface.dpi)
+                }),
+                generation: self.native_generation,
+            },
         )
     }
 
@@ -1329,6 +1341,8 @@ fn launch(home: Home) -> Result<()> {
         fit_overview: true,
         last_page: Page::Summary,
         inline_size: None,
+        native_generation: 0,
+        native_frame: None,
     };
     if !hotkeys {
         app.prefs.profiles[2].passive = false;

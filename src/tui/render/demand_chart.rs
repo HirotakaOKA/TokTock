@@ -1,6 +1,7 @@
 use super::{Palette, Span, Text, text};
 use crate::{clock::Zone, quota::DemandChart};
 use jiff::Timestamp;
+use unicode_width::UnicodeWidthStr;
 
 fn clock(at: i64, zone: &Zone) -> String {
     Timestamp::from_second(at)
@@ -13,7 +14,7 @@ pub(super) fn wrapped(value: &str, width: usize, p: Palette) -> Vec<Text> {
     let mut lines = Vec::new();
     let mut row = String::new();
     for word in value.split_whitespace() {
-        if !row.is_empty() && row.len() + 1 + word.len() > width {
+        if !row.is_empty() && row.width() + 1 + word.width() > width {
             lines.push(text(std::mem::take(&mut row), p.muted));
         }
         if !row.is_empty() {
@@ -27,18 +28,143 @@ pub(super) fn wrapped(value: &str, width: usize, p: Palette) -> Vec<Text> {
     lines
 }
 
-pub(super) fn render(chart: &DemandChart, zone: &Zone, width: usize, p: Palette) -> Vec<Text> {
-    let Some(first) = chart.segments.iter().flatten().map(|v| v.at).min() else {
-        return wrapped("No quota observations", width, p);
+const HEIGHT: usize = 5;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::tui) struct PlotPoint {
+    pub x: f64,
+    pub y: f64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::tui) struct PlotModel {
+    pub started_at: i64,
+    pub ended_at: i64,
+    pub observed: Vec<Vec<PlotPoint>>,
+    pub singles: Vec<PlotPoint>,
+    pub projection: Option<(PlotPoint, PlotPoint)>,
+    pub now: f64,
+    pub latest: Option<(i64, f64)>,
+}
+
+impl PlotModel {
+    pub(super) fn from_chart(chart: &DemandChart) -> Option<Self> {
+        let mut started_at = None;
+        let mut latest = None;
+        let mut raw = Vec::with_capacity(chart.segments.len());
+        for segment in &chart.segments {
+            let mut path = Vec::with_capacity(segment.len());
+            for sample in segment {
+                started_at = Some(started_at.map_or(sample.at, |at: i64| at.min(sample.at)));
+                if latest.is_none_or(|(at, _)| sample.at >= at) {
+                    latest = Some((sample.at, sample.used));
+                }
+                path.push((sample.at, sample.used));
+            }
+            raw.push(path);
+        }
+        let started_at = started_at?;
+        let ended_at = chart
+            .projection
+            .map_or(chart.now, |(_, end)| end.at.max(chart.now));
+        let span = ended_at.saturating_sub(started_at) as f64;
+        let x = |at: i64| {
+            if span <= 0.0 {
+                0.0
+            } else {
+                (at.saturating_sub(started_at) as f64 / span).clamp(0.0, 1.0)
+            }
+        };
+        let point = |at: i64, used: f64| PlotPoint {
+            x: x(at),
+            y: (used / 100.0).clamp(0.0, 1.0),
+        };
+        let mut observed = Vec::new();
+        let mut singles = Vec::new();
+        for path in raw {
+            let path = path
+                .into_iter()
+                .map(|(at, used)| point(at, used))
+                .collect::<Vec<_>>();
+            if let [single] = path.as_slice() {
+                singles.push(*single);
+            } else if !path.is_empty() {
+                observed.push(path);
+            }
+        }
+        Some(Self {
+            started_at,
+            ended_at,
+            observed,
+            singles,
+            projection: chart
+                .projection
+                .map(|(from, to)| (point(from.at, from.used), point(to.at, to.used))),
+            now: x(chart.now),
+            latest,
+        })
+    }
+}
+
+fn dot_coordinates(point: PlotPoint, cols: usize) -> (usize, usize) {
+    let x = (point.x * (cols * 2 - 1) as f64).round() as usize;
+    let y = ((1.0 - point.y) * (HEIGHT * 4 - 1) as f64).round() as usize;
+    (x, y)
+}
+
+fn set_dot(cells: &mut [Vec<u8>], x: usize, y: usize) {
+    let bit = match (x % 2, y % 4) {
+        (0, 0) => 0,
+        (0, 1) => 1,
+        (0, 2) => 2,
+        (0, 3) => 6,
+        (1, 0) => 3,
+        (1, 1) => 4,
+        (1, 2) => 5,
+        (1, 3) => 7,
+        _ => unreachable!(),
     };
-    let last = chart
-        .projection
-        .map_or(chart.now, |(_, end)| end.at.max(chart.now));
-    if width < 20 || last <= first {
+    cells[y / 4][x / 2] |= 1 << bit;
+}
+
+fn raster_line(cells: &mut [Vec<u8>], cols: usize, from: PlotPoint, to: PlotPoint, dashed: bool) {
+    let from = dot_coordinates(from, cols);
+    let to = dot_coordinates(to, cols);
+    let steps = from.0.abs_diff(to.0).max(from.1.abs_diff(to.1)).max(1);
+    for step in 0..=steps {
+        if dashed && step != 0 && step != steps && (step / 2) % 2 != 0 {
+            continue;
+        }
+        let amount = step as f64 / steps as f64;
+        let x = (from.0 as f64 + (to.0 as f64 - from.0 as f64) * amount).round() as usize;
+        let y = (from.1 as f64 + (to.1 as f64 - from.1 as f64) * amount).round() as usize;
+        set_dot(cells, x, y);
+    }
+}
+
+fn braille(bits: u8) -> char {
+    char::from_u32(0x2800 + u32::from(bits)).unwrap_or(' ')
+}
+
+#[cfg(test)]
+pub(super) fn render(chart: &DemandChart, zone: &Zone, width: usize, p: Palette) -> Vec<Text> {
+    render_with_model(chart, zone, width, p).0
+}
+
+pub(super) fn render_with_model(
+    chart: &DemandChart,
+    zone: &Zone,
+    width: usize,
+    p: Palette,
+) -> (Vec<Text>, Option<PlotModel>) {
+    let Some(model) = PlotModel::from_chart(chart) else {
+        return (wrapped("No quota observations", width, p), None);
+    };
+    if width < 20 || model.ended_at <= model.started_at {
         let mut lines = Vec::new();
-        if let Some(point) = chart.segments.iter().flatten().max_by_key(|v| v.at) {
+        if let Some((at, used)) = model.latest {
             lines.extend(wrapped(
-                &format!("Reading {:.0}% {}", point.used, clock(point.at, zone)),
+                &format!("Reading {used:.0}% {}", clock(at, zone)),
                 width,
                 p,
             ));
@@ -48,73 +174,59 @@ pub(super) fn render(chart: &DemandChart, zone: &Zone, width: usize, p: Palette)
             width,
             p,
         ));
-        return lines;
+        return (lines, None);
     }
-    const HEIGHT: usize = 5;
+
     let cols = width - 5;
-    let span = last.saturating_sub(first) as f64;
-    let xy = |at: i64, used: f64| {
-        let x = ((at.saturating_sub(first) as f64 / span) * (cols - 1) as f64)
-            .round()
-            .clamp(0.0, (cols - 1) as f64) as usize;
-        let y = ((100.0 - used.clamp(0.0, 100.0)) * (HEIGHT - 1) as f64 / 100.0).round() as usize;
-        (x, y)
-    };
-    let mut cells = vec![vec![' '; cols]; HEIGHT];
-    let (now_x, _) = xy(chart.now, 0.0);
-    for row in &mut cells {
-        row[now_x] = '|';
+    let mut observed = vec![vec![0; cols]; HEIGHT];
+    let mut projected = vec![vec![0; cols]; HEIGHT];
+    if let Some((from, to)) = model.projection {
+        raster_line(&mut projected, cols, from, to, true);
     }
-    let mut line = |a: (usize, usize), b: (usize, usize), mark: char, dotted: bool| {
-        let steps = a.0.abs_diff(b.0).max(a.1.abs_diff(b.1)).max(1);
-        for i in 0..=steps {
-            if dotted && i % 2 != 0 {
-                continue;
-            }
-            let t = i as f64 / steps as f64;
-            let x = (a.0 as f64 + (b.0 as f64 - a.0 as f64) * t).round() as usize;
-            let y = (a.1 as f64 + (b.1 as f64 - a.1 as f64) * t).round() as usize;
-            cells[y][x] = mark;
-        }
-    };
-    if let Some((a, b)) = chart.projection {
-        line(xy(a.at, a.used), xy(b.at, b.used), '.', true);
+    for point in &model.singles {
+        let (x, y) = dot_coordinates(*point, cols);
+        set_dot(&mut observed, x, y);
     }
-    for segment in &chart.segments {
-        if let Some(first) = segment.first() {
-            let pos = xy(first.at, first.used);
-            line(pos, pos, '#', false);
-        }
-        for pair in segment.windows(2) {
-            line(
-                xy(pair[0].at, pair[0].used),
-                xy(pair[1].at, pair[1].used),
-                '#',
-                false,
-            );
+    for path in &model.observed {
+        for pair in path.windows(2) {
+            raster_line(&mut observed, cols, pair[0], pair[1], false);
         }
     }
+
+    let now_x = dot_coordinates(
+        PlotPoint {
+            x: model.now,
+            y: 0.0,
+        },
+        cols,
+    )
+    .0 / 2;
     let mut lines = Vec::new();
-    for (y, row) in cells.into_iter().enumerate() {
+    for y in 0..HEIGHT {
         let label = format!("{:>3} ", 100 - y * 100 / (HEIGHT - 1));
-        let mut result = text(format!("{label}|"), p.muted);
-        for ch in row {
-            result.spans.push(Span::styled(
-                ch.to_string(),
-                if ch == '#' { p.accent } else { p.muted },
-            ));
+        let mut result = text(format!("{label}│"), p.muted);
+        for x in 0..cols {
+            let (ch, style) = if x == now_x {
+                ('|', p.muted)
+            } else if observed[y][x] != 0 {
+                (braille(observed[y][x] | projected[y][x]), p.accent)
+            } else if projected[y][x] != 0 {
+                (braille(projected[y][x]), p.muted)
+            } else {
+                (' ', p.muted)
+            };
+            result.spans.push(Span::styled(ch.to_string(), style));
         }
         lines.push(result);
     }
-    let observed = chart.segments.iter().flatten().max_by_key(|v| v.at);
+
     lines.extend(wrapped(
-        &observed.map_or_else(
+        &model.latest.map_or_else(
             || format!("Now {}", clock(chart.now, zone)),
-            |point| {
+            |(at, used)| {
                 format!(
-                    "Reading {:.0}% {}  Now {}",
-                    point.used,
-                    clock(point.at, zone),
+                    "Reading {used:.0}% {}  Now {}",
+                    clock(at, zone),
                     clock(chart.now, zone)
                 )
             },
@@ -125,7 +237,7 @@ pub(super) fn render(chart: &DemandChart, zone: &Zone, width: usize, p: Palette)
     if let Some((_, end)) = chart.projection {
         lines.extend(wrapped(&format!("End {}", clock(end.at, zone)), width, p));
     }
-    lines
+    (lines, Some(model))
 }
 
 #[cfg(test)]
@@ -136,15 +248,285 @@ mod tests {
         quota::{ChartPoint, Evidence},
     };
 
-    #[test]
-    fn lines_and_time_labels_fit_each_supported_width() {
-        let point = |at, used| ChartPoint { at, used };
-        let chart = DemandChart {
+    fn point(at: i64, used: f64) -> ChartPoint {
+        ChartPoint { at, used }
+    }
+
+    fn sample_chart() -> DemandChart {
+        DemandChart {
             segments: vec![vec![point(600, 25.0), point(1200, 50.0)]],
             projection: Some((point(1200, 50.0), point(2400, 100.0))),
             now: 1380,
             evidence: Evidence::Ready,
+        }
+    }
+
+    fn plain(lines: &[Text]) -> String {
+        lines
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn is_braille(ch: char) -> bool {
+        ('\u{2801}'..='\u{28ff}').contains(&ch)
+    }
+
+    fn braille_bits(lines: &[Text], dot_x: usize, dot_y: usize) -> u8 {
+        let ch = lines[dot_y / 4].spans[1 + dot_x / 2]
+            .content
+            .chars()
+            .next()
+            .unwrap();
+        u8::try_from((ch as u32).saturating_sub(0x2800)).unwrap_or(0)
+    }
+
+    fn rendered_dot(lines: &[Text], dot_x: usize, dot_y: usize) -> bool {
+        let bit = match (dot_x % 2, dot_y % 4) {
+            (0, 0) => 0,
+            (0, 1) => 1,
+            (0, 2) => 2,
+            (0, 3) => 6,
+            (1, 0) => 3,
+            (1, 1) => 4,
+            (1, 2) => 5,
+            (1, 3) => 7,
+            _ => unreachable!(),
         };
+        braille_bits(lines, dot_x, dot_y) & (1 << bit) != 0
+    }
+
+    fn column_has_dot(lines: &[Text], dot_x: usize) -> bool {
+        (0..HEIGHT * 4).any(|dot_y| rendered_dot(lines, dot_x, dot_y))
+    }
+
+    #[test]
+    fn model_keeps_unrounded_coordinates_paths_singles_projection_and_now() {
+        for name in ["5h", "7d"] {
+            let chart = DemandChart {
+                segments: vec![
+                    vec![point(10, 0.0), point(20, 25.0)],
+                    vec![point(25, 50.0), point(30, 60.0)],
+                    vec![point(35, 75.0)],
+                ],
+                projection: Some((point(30, 60.0), point(40, 100.0))),
+                now: 25,
+                evidence: Evidence::Ready,
+            };
+            let model = PlotModel::from_chart(&chart).unwrap();
+            assert_eq!((model.started_at, model.ended_at), (10, 40), "{name}");
+            assert_eq!(model.observed.len(), 2, "{name}");
+            assert_eq!(
+                model.singles,
+                vec![PlotPoint {
+                    x: 5.0 / 6.0,
+                    y: 0.75
+                }]
+            );
+            assert_eq!(model.observed[0][0], PlotPoint { x: 0.0, y: 0.0 });
+            assert_eq!(
+                model.observed[0][1],
+                PlotPoint {
+                    x: 1.0 / 3.0,
+                    y: 0.25
+                }
+            );
+            assert_eq!(
+                model.projection.unwrap().1,
+                PlotPoint { x: 1.0, y: 1.0 },
+                "{name}"
+            );
+            assert_eq!(model.now, 0.5, "{name}");
+        }
+    }
+
+    #[test]
+    fn rendered_periods_keep_endpoints_midpoints_segment_gaps_and_singles() {
+        let zone = "UTC".parse().unwrap();
+        let palette = Palette::new(&Ui::default());
+        for (name, unit) in [("5h", 300_i64), ("7d", 10_080_i64)] {
+            let chart = DemandChart {
+                segments: vec![
+                    vec![point(0, 50.0), point(2 * unit, 50.0)],
+                    vec![point(4 * unit, 25.0), point(5 * unit, 25.0)],
+                    vec![point(6 * unit, 75.0)],
+                ],
+                projection: None,
+                now: 8 * unit,
+                evidence: Evidence::Ready,
+            };
+            let lines = render(&chart, &zone, 25, palette);
+            let output = plain(&lines);
+            for (x, y) in [(0, 10), (5, 10), (10, 10), (20, 14), (24, 14), (29, 5)] {
+                assert!(rendered_dot(&lines, x, y), "{name} ({x}, {y}): {output}");
+            }
+            assert!(
+                (11..20).all(|x| !column_has_dot(&lines, x)),
+                "{name} reset/missing gap: {output}"
+            );
+            assert!(
+                (25..29).all(|x| !column_has_dot(&lines, x)),
+                "{name} single-point gap: {output}"
+            );
+        }
+    }
+
+    #[test]
+    fn no_observations_and_zero_time_range_use_safe_alternatives() {
+        let zone = "UTC".parse().unwrap();
+        let palette = Palette::new(&Ui::default());
+        let missing = DemandChart {
+            segments: Vec::new(),
+            projection: None,
+            now: 10,
+            evidence: Evidence::Missing,
+        };
+        assert_eq!(
+            plain(&render(&missing, &zone, 20, palette)),
+            "No quota\nobservations"
+        );
+        assert!(!render(&missing, &zone, 0, palette).is_empty());
+
+        let same_time = DemandChart {
+            segments: vec![vec![point(10, 50.0)]],
+            projection: None,
+            now: 10,
+            evidence: Evidence::Ready,
+        };
+        let output = plain(&render(&same_time, &zone, 42, palette));
+        assert!(
+            output.contains("Reading 50%") && output.contains("Now"),
+            "{output}"
+        );
+    }
+
+    #[test]
+    fn latest_reading_uses_last_value_at_maximum_time_for_every_width() {
+        let zone = "UTC".parse().unwrap();
+        let palette = Palette::new(&Ui::default());
+        let chart = DemandChart {
+            segments: vec![
+                vec![point(10, 10.0), point(20, 20.0)],
+                vec![point(20, 80.0)],
+                vec![point(15, 30.0)],
+            ],
+            projection: None,
+            now: 30,
+            evidence: Evidence::Ready,
+        };
+        assert_eq!(
+            PlotModel::from_chart(&chart).unwrap().latest,
+            Some((20, 80.0))
+        );
+        for width in [19, 20, 42] {
+            let lines = render(&chart, &zone, width, palette);
+            let output = plain(&lines);
+            assert!(output.contains("Reading 80%"), "width {width}: {output}");
+            assert!(!output.contains("Reading 20%"), "width {width}: {output}");
+            if width >= 20 {
+                assert!(output.chars().any(is_braille), "width {width}: {output}");
+            }
+        }
+
+        let zero_span = DemandChart {
+            segments: vec![vec![point(20, 20.0)], vec![point(20, 80.0)]],
+            projection: None,
+            now: 20,
+            evidence: Evidence::Ready,
+        };
+        let output = plain(&render(&zero_span, &zone, 42, palette));
+        assert!(output.contains("Reading 80%"), "{output}");
+        assert!(!output.contains("Reading 20%"), "{output}");
+    }
+
+    #[test]
+    fn output_uses_all_braille_dots_without_a_projection() {
+        let mut segments = Vec::new();
+        for used in [100.0, 95.0, 89.0, 84.0] {
+            for at in [0, 1] {
+                segments.push(vec![point(at, used)]);
+            }
+        }
+        let chart = DemandChart {
+            segments,
+            projection: None,
+            now: 28,
+            evidence: Evidence::Ready,
+        };
+        let zone = "UTC".parse().unwrap();
+        let palette = Palette::new(&Ui::default());
+        let lines = render(&chart, &zone, 20, palette);
+        assert_eq!(lines[0].spans[1].content.as_ref(), "\u{28ff}");
+        assert_eq!(lines[0].spans[1].style, palette.accent);
+        assert!(
+            lines[..HEIGHT]
+                .iter()
+                .flat_map(|line| line.spans.iter().skip(1))
+                .filter(|span| span.content.chars().next().is_some_and(is_braille))
+                .all(|span| span.style == palette.accent)
+        );
+    }
+
+    #[test]
+    fn output_unions_nonintersecting_masks_and_keeps_line_styles() {
+        let chart = DemandChart {
+            segments: vec![
+                vec![point(0, 100.0)],
+                vec![point(0, 100.0)],
+                vec![point(0, 0.0), point(6, 0.0)],
+            ],
+            projection: Some((point(1, 100.0), point(28, 100.0))),
+            now: 14,
+            evidence: Evidence::Ready,
+        };
+        let zone = "UTC".parse().unwrap();
+        let palette = Palette::new(&Ui::default());
+        let lines = render(&chart, &zone, 20, palette);
+
+        assert_eq!(lines[0].spans[1].content.as_ref(), "\u{2809}");
+        assert_eq!(lines[0].spans[1].style, palette.accent);
+        assert_eq!(lines[0].spans[3].content.as_ref(), "\u{2808}");
+        assert_eq!(lines[0].spans[3].style, palette.muted);
+        assert!(!rendered_dot(&lines, 3, 0) && !rendered_dot(&lines, 4, 0));
+        assert!((0..=6).all(|x| rendered_dot(&lines, x, 19)));
+    }
+
+    #[test]
+    fn braille_paths_remain_separate_and_now_wins_every_intersection() {
+        let chart = DemandChart {
+            segments: vec![
+                vec![point(0, 0.0), point(100, 100.0)],
+                vec![point(0, 100.0), point(100, 0.0)],
+                vec![point(50, 50.0)],
+            ],
+            projection: Some((point(100, 50.0), point(200, 100.0))),
+            now: 100,
+            evidence: Evidence::Ready,
+        };
+        let zone = "UTC".parse().unwrap();
+        let palette = Palette::new(&Ui::default());
+        let lines = render(&chart, &zone, 42, palette);
+        let model = PlotModel::from_chart(&chart).unwrap();
+        let now_x = dot_coordinates(
+            PlotPoint {
+                x: model.now,
+                y: 0.0,
+            },
+            37,
+        )
+        .0 / 2;
+        for row in &lines[..HEIGHT] {
+            assert_eq!(row.to_string().chars().nth(5 + now_x), Some('|'));
+        }
+        let output = plain(&lines);
+        assert!(output.chars().any(is_braille), "{output}");
+        assert!(!output.contains('┊') && output.contains('│'), "{output}");
+    }
+
+    #[test]
+    fn lines_and_time_labels_fit_each_supported_width() {
+        let chart = sample_chart();
         let zone = "UTC".parse().unwrap();
         let palette = Palette::new(&Ui::default());
         for width in [12, 19, 20, 42, 80] {
@@ -153,18 +535,19 @@ mod tests {
                 lines.iter().all(|line| line.width() <= width),
                 "width {width}"
             );
-            let plain = lines
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join("\n");
-            assert!(plain.contains("50%") && plain.contains("Now"), "{plain}");
+            let output = plain(&lines);
+            assert!(output.contains("50%") && output.contains("Now"), "{output}");
             if width >= 20 {
                 assert!(
-                    plain.contains('#') && plain.contains('.') && plain.contains('|'),
-                    "{plain}"
+                    output.chars().any(is_braille) && output.contains('|'),
+                    "{output}"
                 );
             }
         }
+        assert!(
+            wrapped("利用 quota", 6, palette)
+                .iter()
+                .all(|line| line.width() <= 6)
+        );
     }
 }

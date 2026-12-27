@@ -793,3 +793,213 @@ fn demand_chart_stops_actuals_at_the_latest_read_and_caps_the_projection() {
             .is_none()
     );
 }
+
+#[test]
+fn demand_chart_clips_both_windows_at_the_lookback_boundary() {
+    let base = 1_800_000_000;
+    let cfg = Quota {
+        refresh_interval_seconds: 600,
+        ..Quota::default()
+    };
+    let window = |used_percent| Window {
+        used_percent: Some(used_percent),
+        resets_at: Some(base + 7200),
+        window_duration_mins: Some(10080),
+    };
+    let sample = |seconds, used_percent| forecast::Sample {
+        first: base - seconds,
+        last: base - seconds,
+        window: Some(window(used_percent)),
+    };
+
+    for weekly in [false, true] {
+        for update in [0, 1] {
+            for constant in [false, true] {
+                let used = if constant { 42 } else { 70 };
+                let mut view = View {
+                    captured_at: Some(base + update),
+                    weekly: Some(window(used)),
+                    short_term: Some(window(used)),
+                    ..View::default()
+                };
+                let history = (1..=6)
+                    .map(|n| sample(n * 600, if constant { 42 } else { (70 - n * 10) as u8 }))
+                    .collect();
+                view.history[usize::from(!weekly)] = history;
+
+                let chart = view.demand_chart(cfg, base + update, weekly, 3600, 1800);
+                let first = chart.segments.first().unwrap().first().unwrap();
+                assert_eq!(first.at, base + update - 3600);
+                let expected = if constant {
+                    42.0
+                } else {
+                    10.0 + update as f64 / 60.0
+                };
+                assert!((first.used - expected).abs() < 1e-12);
+                assert_eq!(
+                    chart.segments.last().unwrap().last(),
+                    Some(&forecast::ChartPoint {
+                        at: base + update,
+                        used: f64::from(used),
+                    })
+                );
+                assert_eq!(chart.evidence, Evidence::Ready);
+                let projection = chart.projection.expect("continuous history projects");
+                assert_eq!(
+                    projection.0,
+                    *chart.segments.last().unwrap().last().unwrap()
+                );
+                assert_eq!(projection.1.at, base + update + 1800);
+                let projected = if constant {
+                    42.0
+                } else if update == 0 {
+                    100.0
+                } else {
+                    70.0 + (50.0 * 3600.0 / 3001.0) / 2.0
+                };
+                assert!((projection.1.used - projected).abs() < 1e-12);
+            }
+        }
+    }
+}
+
+#[test]
+fn demand_chart_clips_only_verified_continuous_intervals() {
+    let now = 1_800_000_000;
+    let cutoff = now - 3600;
+    let cfg = Quota {
+        refresh_interval_seconds: 1201,
+        ..Quota::default()
+    };
+    let window = |used_percent, reset| Window {
+        used_percent: Some(used_percent),
+        resets_at: Some(reset),
+        window_duration_mins: Some(300),
+    };
+    let current = window(40, now + 7200);
+    let chart = |history: Vec<forecast::Sample>| {
+        let mut view = View {
+            captured_at: Some(now),
+            short_term: Some(current),
+            ..View::default()
+        };
+        view.history[1] = history;
+        view.demand_chart(cfg, now, false, 3600, 1800)
+    };
+    let row = |first, last, value: Option<u8>, reset| forecast::Sample {
+        first,
+        last,
+        window: value.map(|value| window(value, reset)),
+    };
+
+    let exact = chart(vec![row(cutoff, cutoff, Some(20), now + 7200)]);
+    assert_eq!(
+        exact
+            .segments
+            .iter()
+            .flatten()
+            .filter(|point| point.at == cutoff)
+            .count(),
+        1
+    );
+
+    let exact_with_older = chart(vec![
+        row(cutoff, cutoff, Some(20), now + 7200),
+        row(cutoff - 600, cutoff - 600, Some(10), now + 7200),
+    ]);
+    assert_eq!(
+        exact_with_older
+            .segments
+            .iter()
+            .flatten()
+            .filter(|point| point.at == cutoff)
+            .count(),
+        1
+    );
+    assert!(
+        exact_with_older
+            .segments
+            .iter()
+            .flatten()
+            .all(|point| point.at >= cutoff)
+    );
+
+    let aggregate = chart(vec![row(cutoff - 300, cutoff + 300, Some(20), now + 7200)]);
+    assert_eq!(
+        aggregate.segments[0].first(),
+        Some(&forecast::ChartPoint {
+            at: cutoff,
+            used: 20.0,
+        })
+    );
+
+    let aggregate_at_cutoff = chart(vec![
+        row(cutoff, cutoff + 300, Some(20), now + 7200),
+        row(cutoff - 600, cutoff - 300, Some(10), now + 7200),
+    ]);
+    assert_eq!(
+        aggregate_at_cutoff
+            .segments
+            .iter()
+            .flatten()
+            .filter(|point| point.at == cutoff)
+            .count(),
+        1
+    );
+    assert!(
+        aggregate_at_cutoff
+            .segments
+            .iter()
+            .flatten()
+            .all(|point| point.at >= cutoff)
+    );
+
+    let wide_aggregate = chart(vec![row(cutoff - 4000, cutoff + 300, Some(20), now + 7200)]);
+    assert_eq!(wide_aggregate.segments[0].first().unwrap().at, cutoff + 300);
+
+    let barriers = [
+        row(cutoff - 1, cutoff - 1, None, now + 7200),
+        row(cutoff - 1, cutoff - 1, Some(20), now + 7300),
+        row(cutoff - 1, cutoff - 1, Some(50), now + 7200),
+        row(cutoff, cutoff - 1, Some(20), now + 7200),
+    ];
+    for barrier in barriers {
+        let blocked = chart(vec![barrier]);
+        assert!(
+            blocked
+                .segments
+                .iter()
+                .flatten()
+                .all(|point| point.at > cutoff)
+        );
+    }
+
+    let mut view = View {
+        captured_at: Some(now),
+        short_term: Some(current),
+        ..View::default()
+    };
+    let insufficient = view.demand_chart(cfg, now, false, 3600, 1800);
+    assert_eq!(
+        insufficient.segments,
+        vec![vec![forecast::ChartPoint {
+            at: now,
+            used: 40.0
+        }]]
+    );
+    assert_eq!(insufficient.evidence, Evidence::InsufficientHistory);
+    assert!(insufficient.projection.is_none());
+
+    view.history[1] = vec![row(cutoff - 10, cutoff - 10, Some(20), now + 7200)];
+    let gap = view.demand_chart(
+        Quota {
+            refresh_interval_seconds: 600,
+            ..Quota::default()
+        },
+        now,
+        false,
+        3600,
+        1800,
+    );
+    assert!(gap.segments.iter().flatten().all(|point| point.at > cutoff));
+}

@@ -2,6 +2,7 @@
 mod text;
 
 use super::{CLOSE_CELLS, MENU_CELLS, preferences::Profile, wide};
+use crate::tui::render::{NativeActivityState, NativeCellRect, NativeFrame, NativeOverlay};
 use anyhow::{Result, ensure};
 use ratatui::{
     buffer::Buffer,
@@ -81,6 +82,11 @@ impl Drop for Dib {
             DeleteDC(self.dc);
         }
     }
+}
+
+pub(super) struct NativeDraw<'a> {
+    pub frame: Option<&'a NativeFrame>,
+    pub generation: u64,
 }
 
 pub(super) struct Surface {
@@ -270,6 +276,452 @@ pub(super) fn alpha(percent: u8) -> u8 {
     (u16::from(percent) * 255 / 100) as u8
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PixelRect {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
+
+struct NativePlan {
+    shapes: Vec<text::Shape>,
+    masks: Vec<PixelRect>,
+}
+
+fn rgba(rgb: [u8; 3], alpha: u8) -> [f32; 4] {
+    [
+        f32::from(rgb[0]) / 255.0,
+        f32::from(rgb[1]) / 255.0,
+        f32::from(rgb[2]) / 255.0,
+        f32::from(alpha) / 255.0,
+    ]
+}
+
+fn pixel_rect(rect: NativeCellRect, cell: (i32, i32), title: i32) -> PixelRect {
+    PixelRect {
+        left: rect.x * cell.0,
+        top: title + rect.y * cell.1,
+        right: (rect.x + rect.width) * cell.0,
+        bottom: title + (rect.y + rect.height) * cell.1,
+    }
+}
+
+fn clip_array(rect: PixelRect, size: (i32, i32)) -> [f32; 4] {
+    [
+        rect.left.clamp(0, size.0) as f32,
+        rect.top.clamp(0, size.1) as f32,
+        rect.right.clamp(0, size.0) as f32,
+        rect.bottom.clamp(0, size.1) as f32,
+    ]
+}
+
+fn native_plan(
+    frame: &NativeFrame,
+    size: (i32, i32),
+    title: i32,
+    fg: [u8; 3],
+    ink: u8,
+) -> NativePlan {
+    let mut shapes = Vec::new();
+    let mut masks = Vec::new();
+    let scale = frame.dpi as f32 / 96.0;
+    for overlay in &frame.overlays {
+        match overlay {
+            NativeOverlay::Demand {
+                bounds,
+                clip,
+                model,
+                colors,
+            } => {
+                let bounds = pixel_rect(*bounds, frame.cell, title);
+                let clip = pixel_rect(*clip, frame.cell, title);
+                let visible = PixelRect {
+                    left: bounds.left.max(clip.left).max(0),
+                    top: bounds.top.max(clip.top).max(0),
+                    right: bounds.right.min(clip.right).min(size.0),
+                    bottom: bounds.bottom.min(clip.bottom).min(size.1),
+                };
+                if visible.right <= visible.left || visible.bottom <= visible.top {
+                    continue;
+                }
+                masks.push(visible);
+                let clip = clip_array(clip, size);
+                let point = |point: crate::tui::render::demand_chart::PlotPoint| {
+                    [
+                        bounds.left as f32
+                            + point.x as f32 * (bounds.right - bounds.left - 1).max(0) as f32,
+                        bounds.top as f32
+                            + (1.0 - point.y as f32)
+                                * (bounds.bottom - bounds.top - 1).max(0) as f32,
+                    ]
+                };
+                let grid = rgba(color(colors[2], fg), ink / 3);
+                for step in 0..=4 {
+                    let amount = step as f32 / 4.0;
+                    let y =
+                        bounds.top as f32 + amount * (bounds.bottom - bounds.top - 1).max(0) as f32;
+                    shapes.push(text::Shape::Line {
+                        clip,
+                        from: [bounds.left as f32, y],
+                        to: [(bounds.right - 1) as f32, y],
+                        color: grid,
+                        width: scale.max(1.0),
+                        dashed: false,
+                    });
+                }
+                if let Some((from, to)) = model.projection {
+                    shapes.push(text::Shape::Line {
+                        clip,
+                        from: point(from),
+                        to: point(to),
+                        color: rgba(color(colors[1], fg), ink),
+                        width: 1.25 * scale,
+                        dashed: true,
+                    });
+                }
+                let observed = rgba(color(colors[0], fg), ink);
+                for path in &model.observed {
+                    for pair in path.windows(2) {
+                        shapes.push(text::Shape::Line {
+                            clip,
+                            from: point(pair[0]),
+                            to: point(pair[1]),
+                            color: observed,
+                            width: 1.25 * scale,
+                            dashed: false,
+                        });
+                    }
+                }
+                for single in &model.singles {
+                    let [x, y] = point(*single);
+                    shapes.push(text::Shape::Rect {
+                        clip,
+                        rect: [x - scale, y - scale, x + scale, y + scale],
+                        color: observed,
+                        width: scale,
+                        fill: true,
+                    });
+                }
+                let now = bounds.left as f32
+                    + model.now as f32 * (bounds.right - bounds.left - 1).max(0) as f32;
+                shapes.push(text::Shape::Line {
+                    clip,
+                    from: [now, bounds.top as f32],
+                    to: [now, (bounds.bottom - 1) as f32],
+                    color: rgba(color(colors[1], fg), ink),
+                    width: scale.max(1.0),
+                    dashed: false,
+                });
+            }
+            NativeOverlay::Activity {
+                clip,
+                metrics,
+                cells,
+                labels,
+                colors,
+            } => {
+                let clip = pixel_rect(*clip, frame.cell, title);
+                let shape_clip = clip_array(clip, size);
+                let opacity = |percent: u16| (u16::from(ink) * percent / 100) as u8;
+                let is_header_row = |row: i32| {
+                    labels
+                        .iter()
+                        .any(|label| (label.base_y - 3..label.base_y).contains(&row))
+                };
+                let mut header_bands = labels
+                    .iter()
+                    .map(|label| {
+                        (
+                            title + (label.base_y - 3) * frame.cell.1,
+                            title + label.base_y * frame.cell.1,
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                header_bands.sort_unstable();
+                header_bands.dedup();
+                let shape_clip_without_headers = |rect: [f32; 4]| {
+                    let mut visible = shape_clip;
+                    for (top, bottom) in &header_bands {
+                        let (top, bottom) = (*top as f32, *bottom as f32);
+                        if rect[1] >= top && rect[1] < bottom {
+                            if rect[3] <= bottom {
+                                return None;
+                            }
+                            visible[1] = visible[1].max(bottom);
+                        } else if rect[1] < top && rect[3] > top {
+                            visible[3] = visible[3].min(top);
+                        }
+                    }
+                    (visible[2] > visible[0] && visible[3] > visible[1]).then_some(visible)
+                };
+                for cell in cells {
+                    let left = cell.base_x * frame.cell.0 + cell.x_offset_px;
+                    let top = title + cell.base_y * frame.cell.1 + cell.y_offset_px;
+                    let rect = [
+                        left as f32,
+                        top as f32,
+                        (left + metrics.side_px) as f32,
+                        (top + metrics.side_px) as f32,
+                    ];
+                    let fallback = PixelRect {
+                        left: (cell.fallback_x * frame.cell.0).max(clip.left).max(0),
+                        top: (title + cell.fallback_y * frame.cell.1)
+                            .max(clip.top)
+                            .max(0),
+                        right: ((cell.fallback_x + 1) * frame.cell.0)
+                            .min(clip.right)
+                            .min(size.0),
+                        bottom: (title + (cell.fallback_y + 1) * frame.cell.1)
+                            .min(clip.bottom)
+                            .min(size.1),
+                    };
+                    if fallback.right > fallback.left
+                        && fallback.bottom > fallback.top
+                        && !is_header_row(cell.fallback_y)
+                    {
+                        masks.push(fallback);
+                    }
+                    if rect[0] >= shape_clip[2]
+                        || rect[1] >= shape_clip[3]
+                        || rect[2] <= shape_clip[0]
+                        || rect[3] <= shape_clip[1]
+                    {
+                        continue;
+                    }
+                    let Some(visible_clip) = shape_clip_without_headers(rect) else {
+                        continue;
+                    };
+                    let (index, fill, opacity) = match cell.state {
+                        NativeActivityState::Missing => (0, false, ink),
+                        NativeActivityState::Zero => (1, true, opacity(18)),
+                        NativeActivityState::Positive(level) => (
+                            2 + level.min(3),
+                            true,
+                            opacity([38, 56, 76, 100][level.min(3)]),
+                        ),
+                    };
+                    shapes.push(text::Shape::Rect {
+                        clip: visible_clip,
+                        rect,
+                        color: rgba(color(colors[index], fg), opacity),
+                        width: scale.max(1.0),
+                        fill,
+                    });
+                }
+                for label in labels {
+                    let top = title + label.base_y * frame.cell.1 + label.y_offset_px;
+                    let fallback = PixelRect {
+                        left: clip.left.max(0),
+                        top: (title + label.fallback_y * frame.cell.1)
+                            .max(clip.top)
+                            .max(0),
+                        right: (clip.left + 3 * frame.cell.0).min(clip.right).min(size.0),
+                        bottom: (title + (label.fallback_y + 1) * frame.cell.1)
+                            .min(clip.bottom)
+                            .min(size.1),
+                    };
+                    if fallback.right > fallback.left
+                        && fallback.bottom > fallback.top
+                        && !is_header_row(label.fallback_y)
+                    {
+                        masks.push(fallback);
+                    }
+                    let label_top = top as f32 + (metrics.side_px - metrics.pitch_px) as f32 / 2.0;
+                    let rect = [
+                        clip.left as f32 + scale,
+                        label_top,
+                        (clip.left + 3 * frame.cell.0) as f32,
+                        label_top + metrics.pitch_px as f32,
+                    ];
+                    if rect[0] < shape_clip[2]
+                        && rect[1] < shape_clip[3]
+                        && rect[2] > shape_clip[0]
+                        && rect[3] > shape_clip[1]
+                        && let Some(visible_clip) = shape_clip_without_headers(rect)
+                    {
+                        shapes.push(text::Shape::Text {
+                            clip: visible_clip,
+                            rect,
+                            color: rgba(color(colors[0], fg), ink),
+                            text: label.text.to_owned(),
+                        });
+                    }
+                }
+            }
+        }
+    }
+    NativePlan { shapes, masks }
+}
+
+trait NativePainter {
+    fn clear(&mut self);
+    fn paint(&mut self, shapes: &[text::Shape], fail_after_first: bool) -> Result<bool>;
+    fn pixels(&mut self) -> &mut [u32];
+}
+
+#[derive(Clone, Copy)]
+struct NativeCompose {
+    generation: u64,
+    cell: (i32, i32),
+    dpi: u32,
+    size: (i32, i32),
+    title: i32,
+    fg: [u8; 3],
+    ink: u8,
+    fail_after_first: bool,
+}
+
+#[derive(Clone, Copy)]
+struct CellCompose<'a> {
+    body: &'a Buffer,
+    size: (i32, i32),
+    cell: (i32, i32),
+    title: i32,
+    bg: [u8; 3],
+    fg: [u8; 3],
+    back: u8,
+    ink: u8,
+}
+
+struct D2dPainter<'a> {
+    dib: &'a mut Dib,
+    renderer: &'a text::Text,
+    size: (i32, i32),
+}
+
+impl NativePainter for D2dPainter<'_> {
+    fn clear(&mut self) {
+        self.dib.pixels().fill(0);
+    }
+
+    fn paint(&mut self, shapes: &[text::Shape], fail_after_first: bool) -> Result<bool> {
+        Ok(self.renderer.draw_native(
+            windows::Win32::Graphics::Gdi::HDC(self.dib.dc),
+            RECT {
+                left: 0,
+                top: 0,
+                right: self.size.0,
+                bottom: self.size.1,
+            },
+            shapes,
+            fail_after_first,
+        )?)
+    }
+
+    fn pixels(&mut self) -> &mut [u32] {
+        self.dib.pixels()
+    }
+}
+
+fn compose_native<P: NativePainter>(
+    candidate: &mut Option<&NativeFrame>,
+    args: NativeCompose,
+    mask: &mut [u32],
+    painter: &mut P,
+) -> bool {
+    let Some(frame) = candidate.take() else {
+        return false;
+    };
+    if !frame.matches(args.generation, args.cell, args.dpi) {
+        return false;
+    }
+    let plan = native_plan(frame, args.size, args.title, args.fg, args.ink);
+    if plan.shapes.is_empty() && plan.masks.is_empty() {
+        return false;
+    }
+    painter.clear();
+    if !matches!(painter.paint(&plan.shapes, args.fail_after_first), Ok(true)) {
+        painter.clear();
+        return false;
+    }
+    let stride = args.size.0 as usize;
+    for rect in plan.masks {
+        for y in rect.top.max(0)..rect.bottom.min(args.size.1) {
+            for x in rect.left.max(0)..rect.right.min(args.size.0) {
+                mask[y as usize * stride + x as usize] = 0;
+            }
+        }
+    }
+    true
+}
+
+fn compose_cells(args: CellCompose<'_>, out: &mut [u32], mask: &[u32]) {
+    let (width, height) = args.size;
+    let (cw, ch) = args.cell;
+    let stride = width as usize;
+    let mix = |dst, coverage, rgb, opacity| {
+        if coverage == 0 {
+            return dst;
+        }
+        let a = (u16::from(opacity) * (coverage & 255) as u16 / 255) as u8;
+        blend(pixel(rgb, a), dst, a)
+    };
+    for j in 0..(args.title.min(height) * width) as usize {
+        out[j] = mix(out[j], mask[j], args.fg, args.ink);
+    }
+    for y in 0..args.body.area.height {
+        let mut x = 0;
+        while x < args.body.area.width {
+            let c = &args.body[(x, y)];
+            let (mut f, mut b) = (color(c.fg, args.fg), color(c.bg, args.bg));
+            if c.modifier.contains(Modifier::REVERSED) {
+                std::mem::swap(&mut f, &mut b);
+            }
+            let end = x
+                .saturating_add(c.symbol().width().clamp(1, 2) as u16)
+                .min(args.body.area.width);
+            let set_bg = pixel(b, args.back);
+            let px = i32::from(x) * cw;
+            let py = args.title + i32::from(y) * ch;
+            for yy in py..(py + ch).min(height) {
+                let row = yy as usize * stride;
+                for xx in px..(i32::from(end) * cw).min(width) {
+                    let j = row + xx as usize;
+                    out[j] = mix(set_bg, mask[j], f, args.ink);
+                }
+            }
+            x = end;
+        }
+    }
+}
+
+fn compose_output<P: NativePainter>(
+    candidate: &mut Option<&NativeFrame>,
+    native: NativeCompose,
+    cells: CellCompose<'_>,
+    out: &mut [u32],
+    mask: &mut [u32],
+    painter: &mut P,
+) -> bool {
+    let committed = compose_native(candidate, native, mask, painter);
+    compose_cells(cells, out, mask);
+    if committed {
+        for (dst, src) in out.iter_mut().zip(painter.pixels()) {
+            let a = ((*src >> 24) & 255) as u8;
+            if a != 0 {
+                *dst = blend(*src, *dst, a);
+            }
+        }
+    }
+    committed
+}
+
+#[cfg(debug_assertions)]
+fn fail_native_once() -> bool {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static USED: AtomicBool = AtomicBool::new(false);
+    std::env::var("TOKTOCK_DEBUG_FAIL_NATIVE_CHART").as_deref() == Ok("once")
+        && USED
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+}
+
+#[cfg(not(debug_assertions))]
+fn fail_native_once() -> bool {
+    false
+}
+
 impl Surface {
     pub fn new(size: (i32, i32), points: i32, dpi: u32) -> Result<Self> {
         let out = Dib::new(size.0, size.1)?;
@@ -324,6 +776,7 @@ impl Surface {
         header: &str,
         profile: Profile,
         light: bool,
+        native: NativeDraw<'_>,
     ) -> Result<()> {
         let (width, height) = self.size;
         let (cw, ch) = self.cell;
@@ -334,7 +787,6 @@ impl Surface {
         let back = alpha(profile.background);
         let ink = alpha(profile.ink);
         let title_height = ch * 2;
-        let stride = width as usize;
         self.out.pixels().fill(pixel(bg, back));
         self.out.pixels()[..(title_height.min(height) * width) as usize].fill(pixel(bar, 255));
         self.mask.pixels().fill(0);
@@ -408,42 +860,42 @@ impl Surface {
                 }
             }
         }
-        let mask = self.mask.pixels();
-        let out = self.out.pixels();
-        let mix = |dst, coverage, rgb, opacity| {
-            if coverage == 0 {
-                return dst;
-            }
-            let a = (u16::from(opacity) * (coverage & 255) as u16 / 255) as u8;
-            blend(pixel(rgb, a), dst, a)
+        let cells = CellCompose {
+            body,
+            size: self.size,
+            cell: self.cell,
+            title: title_height,
+            bg,
+            fg,
+            back,
+            ink,
         };
-        for j in 0..(title_height.min(height) * width) as usize {
-            out[j] = mix(out[j], mask[j], fg, ink);
-        }
-        for y in 0..body.area.height {
-            let mut x = 0;
-            while x < body.area.width {
-                let c = &body[(x, y)];
-                let (mut f, mut b) = (color(c.fg, fg), color(c.bg, bg));
-                let reverse = c.modifier.contains(Modifier::REVERSED);
-                if reverse {
-                    std::mem::swap(&mut f, &mut b);
-                }
-                let end = x
-                    .saturating_add(c.symbol().width().clamp(1, 2) as u16)
-                    .min(body.area.width);
-                let set_bg = pixel(b, back);
-                let px = i32::from(x) * cw;
-                let py = title_height + i32::from(y) * ch;
-                for yy in py..(py + ch).min(height) {
-                    let row = yy as usize * stride;
-                    for xx in px..(i32::from(end) * cw).min(width) {
-                        let j = row + xx as usize;
-                        out[j] = mix(set_bg, mask[j], f, ink);
-                    }
-                }
-                x = end;
-            }
+        if let Some(renderer) = self.text.as_ref() {
+            let mut candidate = native.frame;
+            let mut painter = D2dPainter {
+                dib: &mut self.text_mask,
+                renderer,
+                size: self.size,
+            };
+            compose_output(
+                &mut candidate,
+                NativeCompose {
+                    generation: native.generation,
+                    cell: self.cell,
+                    dpi: self.dpi,
+                    size: self.size,
+                    title: title_height,
+                    fg,
+                    ink,
+                    fail_after_first: native.frame.is_some() && fail_native_once(),
+                },
+                cells,
+                self.out.pixels(),
+                self.mask.pixels(),
+                &mut painter,
+            );
+        } else {
+            compose_cells(cells, self.out.pixels(), self.mask.pixels());
         }
         let blend = BLENDFUNCTION {
             BlendOp: AC_SRC_OVER as u8,
@@ -556,9 +1008,1496 @@ mod tests {
     }
 
     #[test]
+    fn directwrite_text_is_stable_when_its_dib_and_brush_are_reused_for_native_shapes() {
+        let size = (128, 64);
+        let mut dib = Dib::new(size.0, size.1).unwrap();
+        let renderer = text::Text::new(12, 96).unwrap();
+        let bounds = RECT {
+            left: 0,
+            top: 0,
+            right: size.0,
+            bottom: size.1,
+        };
+        let text_bounds = RECT {
+            left: 4,
+            top: 4,
+            right: 124,
+            bottom: 60,
+        };
+        let draw_text = |renderer: &text::Text, dib: &mut Dib| {
+            renderer
+                .draw(
+                    windows::Win32::Graphics::Gdi::HDC(dib.dc),
+                    bounds,
+                    &[(text_bounds, "Stable text".encode_utf16().collect(), false)],
+                )
+                .unwrap();
+            dib.pixels().to_vec()
+        };
+        let baseline = draw_text(&renderer, &mut dib);
+        let covered = baseline.iter().filter(|pixel| (**pixel & 255) != 0).count();
+        assert!(covered > 20, "baseline text has insufficient coverage");
+        assert!(baseline.iter().any(|pixel| (*pixel & 255) > 200));
+        assert!(
+            baseline
+                .iter()
+                .filter(|pixel| (**pixel & 255) != 0)
+                .all(|pixel| {
+                    let [b, g, r, _] = pixel.to_le_bytes();
+                    b == g && g == r
+                })
+        );
+
+        let shapes = [
+            text::Shape::Rect {
+                clip: [0.0, 0.0, size.0 as f32, size.1 as f32],
+                rect: [8.0, 8.0, 120.0, 56.0],
+                color: [0.8, 0.4, 0.05, 0.5],
+                width: 1.0,
+                fill: true,
+            },
+            text::Shape::Line {
+                clip: [0.0, 0.0, size.0 as f32, size.1 as f32],
+                from: [0.0, 0.0],
+                to: [127.0, 63.0],
+                color: [0.2, 0.1, 0.05, 0.25],
+                width: 1.0,
+                dashed: false,
+            },
+        ];
+        let draw_native = |renderer: &text::Text, dib: &mut Dib, fail| {
+            let result = renderer
+                .draw_native(
+                    windows::Win32::Graphics::Gdi::HDC(dib.dc),
+                    bounds,
+                    &shapes,
+                    fail,
+                )
+                .unwrap();
+            let colored = dib.pixels().iter().any(|pixel| {
+                let [b, _, r, a] = pixel.to_le_bytes();
+                b < r && a > 0 && a < 255
+            });
+            assert!(
+                colored,
+                "native draw produced no translucent colored pixels"
+            );
+            result
+        };
+
+        assert!(draw_native(&renderer, &mut dib, false));
+        assert_eq!(draw_text(&renderer, &mut dib), baseline);
+        assert!(!draw_native(&renderer, &mut dib, true));
+        assert_eq!(draw_text(&renderer, &mut dib), baseline);
+        assert!(draw_native(&renderer, &mut dib, false));
+        assert_eq!(draw_text(&renderer, &mut dib), baseline);
+    }
+
+    #[test]
+    fn activity_weekdays_fit_without_directwrite_clipping_at_14pt() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = crate::config::Home::at(temp.path().to_owned()).unwrap();
+        let mut cfg = crate::config::Config::default();
+        cfg.collectors.codex.enabled = false;
+        cfg.collectors.claude_code.enabled = false;
+        crate::scan::scan(&home, &cfg, false).unwrap();
+        let mut app = crate::tui::state::App::new(cfg, false);
+        app.selection.activity = true;
+        app.data = Some(crate::tui::snapshot(&home, &app.cfg, app.selection.clone()).unwrap());
+        app.page = crate::tui::state::Page::Activity;
+        app.desktop_colors = true;
+        let days = &mut app.data.as_mut().unwrap().activity_days;
+        days.clear();
+        for day in 0_i64..364 {
+            let start = jiff::Timestamp::UNIX_EPOCH + jiff::SignedDuration::from_hours(day * 24);
+            days.push(crate::aggregate::Bucket {
+                start,
+                end: start + jiff::SignedDuration::from_hours(24),
+                total: day + 1,
+                events: 1,
+            });
+        }
+
+        for (dpi, cell) in [(96, (11, 25)), (120, (13, 30))] {
+            let (width, height) = (80, 30);
+            let scope = crate::tui::render::native_scope(u64::from(dpi), cell, dpi);
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+            terminal
+                .draw(|frame| {
+                    crate::tui::render::draw_phase(frame, &mut app, None);
+                })
+                .unwrap();
+            let body = terminal.backend().buffer();
+            let frame = scope.finish().unwrap();
+            let NativeOverlay::Activity {
+                clip,
+                metrics,
+                cells,
+                labels,
+                ..
+            } = &frame.overlays[0]
+            else {
+                panic!("missing activity overlay");
+            };
+            let size = (i32::from(width) * cell.0, i32::from(height) * cell.1);
+            let plan = native_plan(&frame, size, 0, [243, 241, 255], 255);
+            let base_y = labels
+                .iter()
+                .map(|label| label.base_y)
+                .find(|base_y| {
+                    labels
+                        .iter()
+                        .filter(|label| label.base_y == *base_y)
+                        .count()
+                        == 7
+                        && *base_y >= clip.y + 3
+                        && *base_y + 6 < clip.y + clip.height
+                })
+                .unwrap();
+            let header = (0..width)
+                .map(|x| body[(x, (base_y - 3) as u16)].symbol())
+                .collect::<String>();
+            assert!(header.contains(" to ") && header.chars().any(|value| value.is_ascii_digit()));
+            let renderer = text::Text::new(14, dpi).unwrap();
+
+            for label in labels.iter().filter(|label| label.base_y == base_y) {
+                let square_top = label.base_y * cell.1 + label.y_offset_px;
+                let square_center = square_top as f32 + metrics.side_px as f32 / 2.0;
+                assert!(cells.iter().any(|native_cell| {
+                    native_cell.base_y == label.base_y
+                        && native_cell.y_offset_px == label.y_offset_px
+                }));
+                let shape = plan
+                    .shapes
+                    .iter()
+                    .find(|shape| match shape {
+                        text::Shape::Text { rect, text, .. } => {
+                            text == label.text && (rect[1] + rect[3]) / 2.0 == square_center
+                        }
+                        _ => false,
+                    })
+                    .unwrap();
+                let text::Shape::Text {
+                    clip: actual_clip,
+                    rect: actual_rect,
+                    color,
+                    text: value,
+                } = shape
+                else {
+                    unreachable!();
+                };
+                assert_eq!((actual_rect[1] + actual_rect[3]) / 2.0, square_center);
+                assert!(actual_rect[0] > 0.0 && actual_rect[2] < size.0 as f32);
+                assert!(actual_rect[1] > 0.0 && actual_rect[3] < size.1 as f32);
+
+                let render = |shape: text::Shape| {
+                    let mut dib = Dib::new(size.0, size.1).unwrap();
+                    assert!(
+                        renderer
+                            .draw_native(
+                                windows::Win32::Graphics::Gdi::HDC(dib.dc),
+                                RECT {
+                                    left: 0,
+                                    top: 0,
+                                    right: size.0,
+                                    bottom: size.1,
+                                },
+                                &[shape],
+                                false,
+                            )
+                            .unwrap()
+                    );
+                    dib.pixels().to_vec()
+                };
+                let actual = render(shape.clone());
+                let margin = cell.1 as f32;
+                let reference = render(text::Shape::Text {
+                    clip: [0.0, 0.0, size.0 as f32, size.1 as f32],
+                    rect: [
+                        actual_rect[0],
+                        actual_rect[1] - margin,
+                        actual_rect[2] + 3.0 * cell.0 as f32,
+                        actual_rect[3] + margin,
+                    ],
+                    color: *color,
+                    text: value.clone(),
+                });
+                let ink = reference
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, pixel)| **pixel != 0)
+                    .map(|(index, _)| (index as i32 % size.0, index as i32 / size.0))
+                    .collect::<Vec<_>>();
+                assert!(!ink.is_empty(), "empty {} at {dpi} DPI", label.text);
+                let bounds = ink.iter().fold(
+                    (i32::MAX, i32::MAX, i32::MIN, i32::MIN),
+                    |(left, top, right, bottom), (x, y)| {
+                        (left.min(*x), top.min(*y), right.max(*x), bottom.max(*y))
+                    },
+                );
+                assert!(
+                    bounds.0 > 0
+                        && bounds.1 > 0
+                        && bounds.2 < actual_rect[2] as i32 - 1
+                        && bounds.3 < actual_clip[3] as i32 - 1
+                        && bounds.2 < size.0 - 1
+                        && bounds.3 < size.1 - 1,
+                    "{} touches its real bounds at {dpi} DPI: {bounds:?}",
+                    label.text
+                );
+                assert!(
+                    bounds.1 >= square_top && bounds.3 < square_top + metrics.side_px,
+                    "{} invades another Activity row at {dpi} DPI: {bounds:?}",
+                    label.text
+                );
+                assert_eq!(actual, reference, "clipped {} at {dpi} DPI", label.text);
+            }
+        }
+    }
+
+    #[test]
     fn background_and_glyph_alpha_are_independent() {
         let ink = pixel([255, 40, 20], 128);
         assert_eq!(blend(ink, pixel([30, 60, 90], 0), 128), ink);
         assert_eq!(blend(ink, pixel([30, 60, 90], 255), 128) >> 24, 255);
+    }
+
+    struct TestPainter {
+        pixels: Vec<u32>,
+        width: usize,
+        paints: usize,
+        fail: bool,
+    }
+
+    impl NativePainter for TestPainter {
+        fn clear(&mut self) {
+            self.pixels.fill(0);
+        }
+
+        fn paint(&mut self, shapes: &[text::Shape], fail_after_first: bool) -> Result<bool> {
+            self.paints += 1;
+            for (index, shape) in shapes.iter().enumerate() {
+                let (bounds, clip, rgba) = match shape {
+                    text::Shape::Line {
+                        clip,
+                        from,
+                        to,
+                        color,
+                        ..
+                    } => (
+                        [
+                            from[0].min(to[0]),
+                            from[1].min(to[1]),
+                            from[0].max(to[0]) + 1.0,
+                            from[1].max(to[1]) + 1.0,
+                        ],
+                        *clip,
+                        *color,
+                    ),
+                    text::Shape::Rect {
+                        clip, rect, color, ..
+                    } => (*rect, *clip, *color),
+                    text::Shape::Text {
+                        clip, rect, color, ..
+                    } => (*rect, *clip, *color),
+                };
+                let left = bounds[0].max(clip[0]).ceil() as i32;
+                let top = bounds[1].max(clip[1]).ceil() as i32;
+                let right = bounds[2].min(clip[2]).floor() as i32;
+                let bottom = bounds[3].min(clip[3]).floor() as i32;
+                if right > left && bottom > top {
+                    let alpha = (rgba[3] * 255.0).round().clamp(0.0, 255.0) as u8;
+                    let rgb = [
+                        (rgba[0] * 255.0).round().clamp(0.0, 255.0) as u8,
+                        (rgba[1] * 255.0).round().clamp(0.0, 255.0) as u8,
+                        (rgba[2] * 255.0).round().clamp(0.0, 255.0) as u8,
+                    ];
+                    if matches!(shape, text::Shape::Rect { fill: true, .. }) {
+                        for y in top..bottom {
+                            for x in left..right {
+                                self.pixels[y as usize * self.width + x as usize] =
+                                    pixel(rgb, alpha);
+                            }
+                        }
+                    } else {
+                        self.pixels[top as usize * self.width + left as usize] = pixel(rgb, alpha);
+                    }
+                }
+                if index == 0 && (self.fail || fail_after_first) {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        }
+
+        fn pixels(&mut self) -> &mut [u32] {
+            &mut self.pixels
+        }
+    }
+
+    fn native_test_frame(generation: u64, now: f64) -> NativeFrame {
+        NativeFrame {
+            generation,
+            cell: (7, 14),
+            dpi: 96,
+            overlays: vec![NativeOverlay::Demand {
+                bounds: NativeCellRect {
+                    x: 0,
+                    y: 0,
+                    width: 4,
+                    height: 5,
+                },
+                clip: NativeCellRect {
+                    x: 0,
+                    y: 0,
+                    width: 4,
+                    height: 5,
+                },
+                model: crate::tui::render::demand_chart::PlotModel {
+                    started_at: 0,
+                    ended_at: 1,
+                    observed: vec![vec![
+                        crate::tui::render::demand_chart::PlotPoint { x: 0.0, y: 0.0 },
+                        crate::tui::render::demand_chart::PlotPoint { x: 1.0, y: 1.0 },
+                    ]],
+                    singles: Vec::new(),
+                    projection: None,
+                    now,
+                    latest: None,
+                },
+                colors: [Color::White, Color::Gray, Color::DarkGray],
+            }],
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    struct OutputStyle {
+        bg: [u8; 3],
+        fg: [u8; 3],
+        back: u8,
+        ink: u8,
+    }
+
+    fn collected_demand() -> (NativeFrame, Buffer) {
+        let mut cfg = crate::config::Config::default();
+        cfg.quota.enabled = true;
+        let mut app = crate::tui::state::App::new(cfg, false);
+        app.page = crate::tui::state::Page::Demand;
+        app.desktop_colors = true;
+        let now = jiff::Timestamp::now().as_second();
+        app.quota.captured_at = Some(now - 60);
+        app.quota.weekly = Some(crate::quota::Window {
+            used_percent: Some(40),
+            window_duration_mins: Some(10080),
+            resets_at: Some(now + 3600),
+        });
+        app.quota.short_term = Some(crate::quota::Window {
+            used_percent: Some(20),
+            window_duration_mins: Some(300),
+            resets_at: Some(now + 1800),
+        });
+        let scope = crate::tui::render::native_scope(7, (7, 14), 96);
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        terminal
+            .draw(|frame| {
+                crate::tui::render::draw_phase(frame, &mut app, None);
+            })
+            .unwrap();
+        (scope.finish().unwrap(), terminal.backend().buffer().clone())
+    }
+
+    fn glyph_mask(body: &Buffer, size: (i32, i32), cell: (i32, i32), dpi: u32) -> Vec<u32> {
+        let mut mask = Dib::new(size.0, size.1).unwrap();
+        let renderer = text::Text::new(10, dpi).unwrap();
+        let mut glyphs = Vec::new();
+        for y in 0..body.area.height {
+            let mut x = 0;
+            while x < body.area.width {
+                let value = &body[(x, y)];
+                let steps = value.symbol().width().clamp(1, 2) as u16;
+                let end = x.saturating_add(steps).min(body.area.width);
+                if value.symbol() != " " && !value.symbol().is_empty() {
+                    let bounds = RECT {
+                        left: i32::from(x) * cell.0,
+                        top: i32::from(y) * cell.1,
+                        right: i32::from(end) * cell.0,
+                        bottom: (i32::from(y) + 1) * cell.1,
+                    };
+                    if !cell_shape(mask.dc, bounds, value.symbol()) {
+                        glyphs.push((
+                            bounds,
+                            value.symbol().encode_utf16().collect(),
+                            value.modifier.contains(Modifier::BOLD),
+                        ));
+                    }
+                }
+                x = end;
+            }
+        }
+        renderer
+            .draw(
+                windows::Win32::Graphics::Gdi::HDC(mask.dc),
+                RECT {
+                    left: 0,
+                    top: 0,
+                    right: size.0,
+                    bottom: size.1,
+                },
+                &glyphs,
+            )
+            .unwrap();
+        mask.pixels().to_vec()
+    }
+
+    fn native_output(
+        frame: &NativeFrame,
+        body: &Buffer,
+        include: bool,
+        fail: bool,
+        generation: u64,
+        style: OutputStyle,
+    ) -> (bool, Vec<u32>, Vec<u32>, usize, bool) {
+        let OutputStyle { bg, fg, back, ink } = style;
+        let size = (
+            i32::from(body.area.width) * frame.cell.0,
+            i32::from(body.area.height) * frame.cell.1,
+        );
+        let mut out = vec![pixel(bg, back); (size.0 * size.1) as usize];
+        let mut mask = glyph_mask(body, size, frame.cell, frame.dpi);
+        let mut painter = TestPainter {
+            pixels: vec![0; out.len()],
+            width: size.0 as usize,
+            paints: 0,
+            fail,
+        };
+        let mut candidate = include.then_some(frame);
+        let committed = compose_output(
+            &mut candidate,
+            NativeCompose {
+                generation,
+                cell: frame.cell,
+                dpi: frame.dpi,
+                size,
+                title: 0,
+                fg,
+                ink,
+                fail_after_first: false,
+            },
+            CellCompose {
+                body,
+                size,
+                cell: frame.cell,
+                title: 0,
+                bg,
+                fg,
+                back,
+                ink,
+            },
+            &mut out,
+            &mut mask,
+            &mut painter,
+        );
+        (committed, out, mask, painter.paints, candidate.is_none())
+    }
+
+    #[test]
+    fn native_transaction_matches_final_production_output_across_failure_and_recovery() {
+        for (bg, fg, back, ink, colors) in [
+            (
+                [21, 19, 41],
+                [243, 241, 255],
+                255,
+                255,
+                [Color::White, Color::Gray, Color::DarkGray],
+            ),
+            (
+                [248, 247, 255],
+                [26, 20, 52],
+                191,
+                128,
+                [Color::Black, Color::DarkGray, Color::Gray],
+            ),
+            (
+                [0, 0, 0],
+                [255, 255, 255],
+                255,
+                255,
+                [Color::White, Color::White, Color::DarkGray],
+            ),
+            (
+                [21, 19, 41],
+                [243, 241, 255],
+                191,
+                255,
+                [Color::Reset, Color::Reset, Color::Reset],
+            ),
+        ] {
+            let (mut frame, body) = collected_demand();
+            assert!(body.content().iter().any(|cell| {
+                cell.symbol()
+                    .chars()
+                    .any(|value| ('\u{2800}'..='\u{28ff}').contains(&value))
+            }));
+            for overlay in &mut frame.overlays {
+                let NativeOverlay::Demand {
+                    colors: frame_colors,
+                    ..
+                } = overlay
+                else {
+                    unreachable!();
+                };
+                *frame_colors = colors;
+            }
+
+            let style = OutputStyle { bg, fg, back, ink };
+            let baseline = native_output(&frame, &body, false, false, 7, style);
+            assert!(baseline.2.iter().any(|coverage| coverage & 255 != 0));
+            let failed = native_output(&frame, &body, true, true, 7, style);
+            assert!(!failed.0);
+            assert_eq!(failed.1, baseline.1);
+            assert_eq!(failed.2, baseline.2);
+            assert_eq!(failed.3, 1);
+            assert!(failed.4);
+
+            let success = native_output(&frame, &body, true, false, 7, style);
+            assert!(success.0);
+            assert_ne!(success.1, baseline.1);
+            assert!(success.2.contains(&0));
+            assert_eq!(success.3, 1);
+            assert!(success.4);
+
+            let recovered = native_output(&frame, &body, true, false, 7, style);
+            assert_eq!(recovered.1, success.1);
+            assert_eq!(recovered.2, success.2);
+            assert_eq!(usize::from(recovered.0), 1);
+
+            let stale = native_output(&frame, &body, true, false, 8, style);
+            assert!(!stale.0);
+            assert_eq!(stale.1, baseline.1);
+            assert_eq!(stale.2, baseline.2);
+            assert_eq!(stale.3, 0);
+            assert!(stale.4);
+        }
+    }
+
+    #[test]
+    fn direct2d_demand_intersections_keep_native_priority() {
+        let mut frame = native_test_frame(1, 0.5);
+        frame.cell = (16, 16);
+        let NativeOverlay::Demand { model, colors, .. } = &mut frame.overlays[0] else {
+            unreachable!();
+        };
+        model.observed = vec![vec![
+            crate::tui::render::demand_chart::PlotPoint { x: 0.2, y: 0.5 },
+            crate::tui::render::demand_chart::PlotPoint { x: 0.4, y: 0.5 },
+            crate::tui::render::demand_chart::PlotPoint { x: 0.5, y: 0.25 },
+            crate::tui::render::demand_chart::PlotPoint { x: 0.7, y: 0.25 },
+        ]];
+        model.singles = vec![
+            crate::tui::render::demand_chart::PlotPoint { x: 0.85, y: 0.5 },
+            crate::tui::render::demand_chart::PlotPoint {
+                x: 50.5 / 63.0,
+                y: 0.5,
+            },
+        ];
+        model.projection = Some((
+            crate::tui::render::demand_chart::PlotPoint { x: 0.0, y: 0.5 },
+            crate::tui::render::demand_chart::PlotPoint { x: 1.0, y: 0.5 },
+        ));
+        *colors = [
+            Color::Rgb(255, 0, 0),
+            Color::Rgb(0, 255, 0),
+            Color::Rgb(0, 0, 255),
+        ];
+
+        let size = (64, 64);
+        let renderer = text::Text::new(10, 96).unwrap();
+        let render = |frame: &NativeFrame| {
+            let plan = native_plan(frame, size, 0, [255; 3], 255);
+            let mut dib = Dib::new(size.0, size.1).unwrap();
+            assert!(
+                renderer
+                    .draw_native(
+                        windows::Win32::Graphics::Gdi::HDC(dib.dc),
+                        RECT {
+                            left: 0,
+                            top: 0,
+                            right: size.0,
+                            bottom: size.1,
+                        },
+                        &plan.shapes,
+                        false,
+                    )
+                    .unwrap()
+            );
+            dib.pixels().to_vec()
+        };
+        let rgb = |pixels: &[u32], x: usize, y: usize| {
+            let [b, g, r, _] = pixels[y * size.0 as usize + x].to_le_bytes();
+            [r, g, b]
+        };
+        let red = |pixels: &[u32], x, y| {
+            let [r, g, b] = rgb(pixels, x, y);
+            r > g.saturating_mul(2) && r > b.saturating_mul(2)
+        };
+        let green = |pixels: &[u32], x, y| {
+            let [r, g, b] = rgb(pixels, x, y);
+            g > r.saturating_mul(2) && g > b.saturating_mul(2)
+        };
+
+        let mut prediction_only = frame.clone();
+        let NativeOverlay::Demand { model, .. } = &mut prediction_only.overlays[0] else {
+            unreachable!();
+        };
+        model.observed.clear();
+        model.singles.clear();
+        let prediction_pixels = render(&prediction_only);
+        let pixels = render(&frame);
+        for (x, description) in [(20, "observed line"), (50, "observed single")] {
+            assert!(
+                green(&prediction_pixels, x, 39),
+                "prediction control missing at x={x}"
+            );
+            assert!(
+                red(&pixels, x, 39),
+                "{description} did not cover the prediction"
+            );
+        }
+        assert!(red(&pixels, 24, 39), "observed line endpoint disappeared");
+        assert!(red(&pixels, 54, 39), "observed single point disappeared");
+        assert!(
+            green(&pixels, 40, 39),
+            "prediction-only segment disappeared from the combined image"
+        );
+
+        let mut observation_only = frame.clone();
+        let NativeOverlay::Demand { model, .. } = &mut observation_only.overlays[0] else {
+            unreachable!();
+        };
+        model.now = 0.0;
+        let observation_pixels = render(&observation_only);
+        assert!(
+            red(&observation_pixels, 31, 59),
+            "observation control missing"
+        );
+        assert!(
+            green(&pixels, 31, 59),
+            "current line did not cover the observation"
+        );
+    }
+
+    #[test]
+    fn demand_coordinates_cover_endpoints_clips_scroll_title_and_distinct_dpi() {
+        for (dpi, cell) in [(96, (7, 14)), (144, (10, 21)), (192, (14, 28))] {
+            for now in [0.0, 1.0] {
+                let mut frame = native_test_frame(1, now);
+                frame.dpi = dpi;
+                frame.cell = cell;
+                let NativeOverlay::Demand { model, .. } = &mut frame.overlays[0] else {
+                    unreachable!();
+                };
+                model.projection = Some((
+                    crate::tui::render::demand_chart::PlotPoint { x: 0.0, y: 1.0 },
+                    crate::tui::render::demand_chart::PlotPoint { x: 1.0, y: 0.0 },
+                ));
+                let size = (4 * cell.0, 5 * cell.1);
+                let plan = native_plan(&frame, size, 0, [255; 3], 255);
+                let text::Shape::Line {
+                    from: projected_from,
+                    to: projected_to,
+                    dashed,
+                    ..
+                } = &plan.shapes[5]
+                else {
+                    panic!("projection primitive is not a line");
+                };
+                assert!(*dashed);
+                assert_eq!(*projected_from, [0.0, 0.0]);
+                assert_eq!(*projected_to, [(size.0 - 1) as f32, (size.1 - 1) as f32]);
+                let text::Shape::Line {
+                    from: observed_from,
+                    to: observed_to,
+                    ..
+                } = &plan.shapes[6]
+                else {
+                    panic!("observed primitive is not a line");
+                };
+                assert_eq!(*observed_from, [0.0, (size.1 - 1) as f32]);
+                assert_eq!(*observed_to, [(size.0 - 1) as f32, 0.0]);
+                let text::Shape::Line { from, to, .. } = plan.shapes.last().unwrap() else {
+                    panic!("now primitive is not a line");
+                };
+                let expected_x = if now == 0.0 { 0.0 } else { (size.0 - 1) as f32 };
+                assert_eq!((from[0], to[0]), (expected_x, expected_x));
+                assert_eq!((from[1], to[1]), (0.0, (size.1 - 1) as f32));
+            }
+        }
+
+        let shape_clip = |shape: &text::Shape| match shape {
+            text::Shape::Line { clip, .. }
+            | text::Shape::Rect { clip, .. }
+            | text::Shape::Text { clip, .. } => *clip,
+        };
+        for (clip, expected) in [
+            (
+                NativeCellRect {
+                    x: 1,
+                    y: 0,
+                    width: 3,
+                    height: 5,
+                },
+                [7.0, 28.0, 28.0, 98.0],
+            ),
+            (
+                NativeCellRect {
+                    x: 0,
+                    y: 0,
+                    width: 3,
+                    height: 5,
+                },
+                [0.0, 28.0, 21.0, 98.0],
+            ),
+            (
+                NativeCellRect {
+                    x: 0,
+                    y: 1,
+                    width: 4,
+                    height: 4,
+                },
+                [0.0, 42.0, 28.0, 98.0],
+            ),
+            (
+                NativeCellRect {
+                    x: 0,
+                    y: 0,
+                    width: 4,
+                    height: 4,
+                },
+                [0.0, 28.0, 28.0, 84.0],
+            ),
+        ] {
+            let mut frame = native_test_frame(1, 0.0);
+            let NativeOverlay::Demand {
+                clip: frame_clip, ..
+            } = &mut frame.overlays[0]
+            else {
+                unreachable!();
+            };
+            *frame_clip = clip;
+            let plan = native_plan(&frame, (28, 98), 28, [255; 3], 255);
+            assert_eq!(shape_clip(&plan.shapes[0]), expected);
+        }
+
+        let mut scrolled = native_test_frame(1, 0.0);
+        let NativeOverlay::Demand { bounds, .. } = &mut scrolled.overlays[0] else {
+            unreachable!();
+        };
+        bounds.y = -1;
+        let plan = native_plan(&scrolled, (28, 98), 28, [255; 3], 255);
+        let text::Shape::Line { from, to, .. } = &plan.shapes[5] else {
+            panic!("scrolled observed primitive is not a line");
+        };
+        assert_eq!((*from, *to), ([0.0, 83.0], [27.0, 14.0]));
+
+        let mut invisible = native_test_frame(7, 1.0);
+        let NativeOverlay::Demand { bounds, .. } = &mut invisible.overlays[0] else {
+            unreachable!();
+        };
+        bounds.y = -6;
+        let style = OutputStyle {
+            bg: [21, 19, 41],
+            fg: [243, 241, 255],
+            back: 255,
+            ink: 255,
+        };
+        let body = Buffer::empty(ratatui::layout::Rect::new(0, 0, 4, 5));
+        let baseline = native_output(&invisible, &body, false, false, 7, style);
+        let composed = native_output(&invisible, &body, true, false, 7, style);
+        assert_eq!(composed.1, baseline.1);
+        assert_eq!(composed.2, baseline.2);
+    }
+
+    #[test]
+    fn activity_coordinates_cover_dpi_partial_visibility_and_all_equality_edges() {
+        for (dpi, cell) in [(96, (7, 14)), (144, (10, 21)), (192, (14, 28))] {
+            let title = cell.1 * 2;
+            let scale = f64::from(dpi) / 96.0;
+            let side_px = cell.1;
+            let gap_px = (2.5 * scale).round() as i32;
+            let make_frame = |clip| NativeFrame {
+                generation: 1,
+                cell,
+                dpi,
+                overlays: vec![NativeOverlay::Activity {
+                    clip,
+                    metrics: crate::tui::render::NativeActivityMetrics {
+                        side_px,
+                        gap_px,
+                        pitch_px: side_px + gap_px,
+                    },
+                    cells: vec![crate::tui::render::NativeActivityCell {
+                        base_x: 1,
+                        x_offset_px: 2 * cell.0 - side_px,
+                        fallback_x: 1,
+                        base_y: 1,
+                        y_offset_px: 0,
+                        fallback_y: 1,
+                        state: NativeActivityState::Positive(2),
+                    }],
+                    labels: Vec::new(),
+                    colors: [Color::Gray; 6],
+                }],
+            };
+            let full_clip = NativeCellRect {
+                x: 0,
+                y: 0,
+                width: 8,
+                height: 8,
+            };
+            let full_size = (cell.0 * 8, title + cell.1 * 8);
+            let expected_rect = [
+                (3 * cell.0 - side_px) as f32,
+                (title + cell.1) as f32,
+                (3 * cell.0) as f32,
+                (title + 2 * cell.1) as f32,
+            ];
+            let full = native_plan(&make_frame(full_clip), full_size, title, [255; 3], 255);
+            let text::Shape::Rect { rect, clip, .. } = &full.shapes[0] else {
+                panic!("activity primitive is not a rectangle");
+            };
+            assert_eq!(*rect, expected_rect);
+            assert_eq!(
+                *clip,
+                [0.0, title as f32, (cell.0 * 8) as f32, full_size.1 as f32]
+            );
+            assert_eq!(f64::from(side_px) / scale, 14.0);
+            assert!((2.0..=3.0).contains(&(f64::from(gap_px) / scale)));
+
+            let partial = native_plan(
+                &make_frame(NativeCellRect { x: 2, ..full_clip }),
+                (full_size.0, title + 2 * cell.1 - 1),
+                title,
+                [255; 3],
+                255,
+            );
+            assert_eq!(partial.shapes.len(), 1);
+            let text::Shape::Rect { clip, .. } = &partial.shapes[0] else {
+                unreachable!();
+            };
+            assert_eq!(clip[0], (2 * cell.0) as f32);
+            assert_eq!(clip[3], (title + 2 * cell.1 - 1) as f32);
+
+            for (clip, size, masks_fallback) in [
+                (NativeCellRect { x: 3, ..full_clip }, full_size, false),
+                (NativeCellRect { y: 2, ..full_clip }, full_size, false),
+                (full_clip, (3 * cell.0 - side_px, full_size.1), false),
+                (full_clip, (full_size.0, title + cell.1), false),
+            ] {
+                let invisible = native_plan(&make_frame(clip), size, title, [255; 3], 255);
+                assert!(invisible.shapes.is_empty());
+                assert_eq!(!invisible.masks.is_empty(), masks_fallback);
+            }
+        }
+    }
+
+    #[test]
+    fn activity_direct2d_output_distinguishes_missing_zero_and_four_positive_levels() {
+        let make_frame = |colors| NativeFrame {
+            generation: 1,
+            cell: (20, 20),
+            dpi: 96,
+            overlays: vec![NativeOverlay::Activity {
+                clip: NativeCellRect {
+                    x: 0,
+                    y: 0,
+                    width: 6,
+                    height: 1,
+                },
+                metrics: crate::tui::render::NativeActivityMetrics {
+                    side_px: 14,
+                    gap_px: 3,
+                    pitch_px: 17,
+                },
+                cells: [
+                    NativeActivityState::Missing,
+                    NativeActivityState::Zero,
+                    NativeActivityState::Positive(0),
+                    NativeActivityState::Positive(1),
+                    NativeActivityState::Positive(2),
+                    NativeActivityState::Positive(3),
+                ]
+                .into_iter()
+                .enumerate()
+                .map(|(x, state)| crate::tui::render::NativeActivityCell {
+                    base_x: x as i32,
+                    x_offset_px: 0,
+                    fallback_x: x as i32,
+                    base_y: 0,
+                    y_offset_px: 0,
+                    fallback_y: 0,
+                    state,
+                })
+                .collect(),
+                labels: Vec::new(),
+                colors,
+            }],
+        };
+        let render = |frame: &NativeFrame| {
+            let size = (120, 20);
+            let plan = native_plan(frame, size, 0, [255; 3], 255);
+            let mut dib = Dib::new(size.0, size.1).unwrap();
+            let renderer = text::Text::new(10, 96).unwrap();
+            assert!(
+                renderer
+                    .draw_native(
+                        windows::Win32::Graphics::Gdi::HDC(dib.dc),
+                        RECT {
+                            left: 0,
+                            top: 0,
+                            right: size.0,
+                            bottom: size.1,
+                        },
+                        &plan.shapes,
+                        false,
+                    )
+                    .unwrap()
+            );
+            dib.pixels().to_vec()
+        };
+        let rgb = |pixels: &[u32], x: usize, y: usize| {
+            let [b, g, r, _] = pixels[y * 120 + x].to_le_bytes();
+            [r, g, b]
+        };
+        let luminance = |value: [u8; 3]| value.into_iter().map(u16::from).sum::<u16>();
+
+        let mono = render(&make_frame([Color::Reset; 6]));
+        assert_eq!(rgb(&mono, 7, 7), [0; 3]);
+        assert!(mono[..20 * 20].iter().any(|pixel| *pixel != 0));
+        let mono_levels = (1..6)
+            .map(|x| luminance(rgb(&mono, x * 20 + 7, 7)))
+            .collect::<Vec<_>>();
+        assert!(mono_levels.windows(2).all(|pair| pair[0] < pair[1]));
+
+        let accent = Color::Rgb(80, 180, 240);
+        let color = render(&make_frame([
+            Color::Rgb(150, 150, 150),
+            Color::Rgb(150, 150, 150),
+            accent,
+            accent,
+            accent,
+            accent,
+        ]));
+        let color_levels = (1..6)
+            .map(|x| luminance(rgb(&color, x * 20 + 7, 7)))
+            .collect::<Vec<_>>();
+        assert!(color_levels.windows(2).all(|pair| pair[0] < pair[1]));
+        for x in 2..6 {
+            let [r, g, b] = rgb(&color, x * 20 + 7, 7);
+            assert!(b > g && g > r);
+        }
+    }
+
+    #[test]
+    fn activity_output_keeps_last_weekday_out_of_the_next_label_band() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = crate::config::Home::at(temp.path().to_owned()).unwrap();
+        let mut cfg = crate::config::Config::default();
+        cfg.collectors.codex.enabled = false;
+        cfg.collectors.claude_code.enabled = false;
+        crate::scan::scan(&home, &cfg, false).unwrap();
+        let mut app = crate::tui::state::App::new(cfg, false);
+        app.selection.activity = true;
+        app.data = Some(crate::tui::snapshot(&home, &app.cfg, app.selection.clone()).unwrap());
+        app.page = crate::tui::state::Page::Activity;
+        app.desktop_colors = true;
+        let days = &mut app.data.as_mut().unwrap().activity_days;
+        days.clear();
+        for day in 0_i64..364 {
+            let start = jiff::Timestamp::UNIX_EPOCH + jiff::SignedDuration::from_hours(day * 24);
+            days.push(crate::aggregate::Bucket {
+                start,
+                end: start + jiff::SignedDuration::from_hours(24),
+                total: day + 1,
+                events: 1,
+            });
+        }
+
+        for (dpi, cell) in [
+            (96, (7, 14)),
+            (96, (8, 17)),
+            (96, (11, 25)),
+            (120, (10, 22)),
+            (120, (13, 30)),
+            (144, (10, 21)),
+            (192, (14, 28)),
+        ] {
+            for width in [18, 80] {
+                let scope =
+                    crate::tui::render::native_scope(u64::from(dpi) + u64::from(width), cell, dpi);
+                let mut terminal =
+                    ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 100)).unwrap();
+                terminal
+                    .draw(|frame| {
+                        crate::tui::render::draw_phase(frame, &mut app, None);
+                    })
+                    .unwrap();
+                let body = terminal.backend().buffer().clone();
+                let frame = scope.finish().unwrap();
+                let NativeOverlay::Activity {
+                    clip,
+                    metrics,
+                    cells,
+                    labels,
+                    ..
+                } = &frame.overlays[0]
+                else {
+                    panic!("missing activity overlay");
+                };
+                let mut chunk_rows = cells.iter().map(|cell| cell.base_y).collect::<Vec<_>>();
+                chunk_rows.sort_unstable();
+                chunk_rows.dedup();
+                assert!(chunk_rows.len() > 1);
+
+                let size = (i32::from(width) * cell.0, 100 * cell.1);
+                let plan = native_plan(&frame, size, 0, [243, 241, 255], 255);
+                for label in labels {
+                    let square_center = (label.base_y * cell.1 + label.y_offset_px) as f32
+                        + metrics.side_px as f32 / 2.0;
+                    let clip_top = (clip.y * cell.1) as f32;
+                    let clip_bottom = ((clip.y + clip.height) * cell.1) as f32;
+                    if square_center < clip_top
+                        || square_center >= clip_bottom
+                        || square_center < 0.0
+                        || square_center >= size.1 as f32
+                    {
+                        continue;
+                    }
+                    let text_center = plan.shapes.iter().find_map(|shape| match shape {
+                        text::Shape::Text { rect, text, .. }
+                            if text == label.text
+                                && rect[1] <= square_center
+                                && rect[3] >= square_center =>
+                        {
+                            Some((rect[1] + rect[3]) / 2.0)
+                        }
+                        _ => None,
+                    });
+                    assert_eq!(text_center, Some(square_center));
+                }
+                let style = OutputStyle {
+                    bg: [21, 19, 41],
+                    fg: [243, 241, 255],
+                    back: 255,
+                    ink: 255,
+                };
+                let baseline = native_output(&frame, &body, false, false, frame.generation, style);
+                let composed = native_output(&frame, &body, true, false, frame.generation, style);
+
+                let mut visible_pairs = 0;
+                for rows in chunk_rows.windows(2) {
+                    let label_row = rows[1] - 3;
+                    if label_row < clip.y || label_row >= clip.y + clip.height {
+                        continue;
+                    }
+                    visible_pairs += 1;
+                    let label = (0..width)
+                        .map(|x| body[(x, label_row as u16)].symbol())
+                        .collect::<String>();
+                    assert!(
+                        label.contains(" to ")
+                            && label.chars().any(|character| character.is_ascii_digit()),
+                        "missing date-range label at {dpi} DPI, width {width}, row {label_row}: {label}"
+                    );
+                    let label_top = (label_row * cell.1) as f32;
+                    let sunday = cells
+                        .iter()
+                        .find(|native_cell| {
+                            native_cell.base_y == rows[0]
+                                && native_cell.y_offset_px == 6 * metrics.pitch_px
+                        })
+                        .unwrap();
+                    let expected_rect = [
+                        (sunday.base_x * cell.0 + sunday.x_offset_px) as f32,
+                        (sunday.base_y * cell.1 + sunday.y_offset_px) as f32,
+                        (sunday.base_x * cell.0 + sunday.x_offset_px + metrics.side_px) as f32,
+                        (sunday.base_y * cell.1 + sunday.y_offset_px + metrics.side_px) as f32,
+                    ];
+                    let sunday_rect = plan
+                        .shapes
+                        .iter()
+                        .find_map(|shape| match shape {
+                            text::Shape::Rect { rect, .. } if *rect == expected_rect => Some(*rect),
+                            _ => None,
+                        })
+                        .unwrap();
+                    assert_eq!(sunday_rect[3] - sunday_rect[1], metrics.side_px as f32);
+                    assert!(sunday_rect[3] <= label_top, "{dpi} DPI, width {width}");
+                    assert!((sunday_rect[1] as usize..sunday_rect[3] as usize).all(|y| {
+                        (sunday_rect[0] as usize..sunday_rect[2] as usize).any(|x| {
+                            let index = y * size.0 as usize + x;
+                            composed.1[index] != baseline.1[index]
+                        })
+                    }));
+                    let start = label_row as usize * cell.1 as usize * size.0 as usize;
+                    let end = start + cell.1 as usize * size.0 as usize;
+                    assert_eq!(
+                        &composed.1[start..end],
+                        &baseline.1[start..end],
+                        "native pixels entered label band at {dpi} DPI, width {width}"
+                    );
+                }
+                assert!(visible_pairs > 0);
+                assert_ne!(composed.1, baseline.1);
+            }
+        }
+    }
+
+    #[test]
+    fn activity_scroll_masks_offscreen_fallbacks_and_keeps_the_next_chunk() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = crate::config::Home::at(temp.path().to_owned()).unwrap();
+        let mut cfg = crate::config::Config::default();
+        cfg.collectors.codex.enabled = false;
+        cfg.collectors.claude_code.enabled = false;
+        crate::scan::scan(&home, &cfg, false).unwrap();
+        let mut app = crate::tui::state::App::new(cfg, false);
+        app.selection.activity = true;
+        app.data = Some(crate::tui::snapshot(&home, &app.cfg, app.selection.clone()).unwrap());
+        app.page = crate::tui::state::Page::Activity;
+        app.desktop_colors = true;
+        let days = &mut app.data.as_mut().unwrap().activity_days;
+        days.clear();
+        for day in 0_i64..364 {
+            let start = jiff::Timestamp::UNIX_EPOCH + jiff::SignedDuration::from_hours(day * 24);
+            days.push(crate::aggregate::Bucket {
+                start,
+                end: start + jiff::SignedDuration::from_hours(24),
+                total: day + 1,
+                events: i64::from(day % 4 != 0),
+            });
+        }
+
+        let (width, height, cell, dpi) = (18, 20, (13, 30), 120);
+        let style = OutputStyle {
+            bg: [21, 19, 41],
+            fg: [243, 241, 255],
+            back: 255,
+            ink: 255,
+        };
+        let mut saw_scrolls = Vec::new();
+        let mut saw_hidden_weekend = false;
+        let mut saw_hidden_missing = false;
+        let mut checked_partial_output = 0;
+        let mut checked_boundary_output = 0;
+        let mut checked_invisible_output = 0;
+        let mut checked_next_chunk_output = 0;
+
+        for requested_scroll in 0..=60 {
+            app.scroll = requested_scroll;
+            let scope = crate::tui::render::native_scope(requested_scroll as u64 + 1, cell, dpi);
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+            terminal
+                .draw(|frame| {
+                    crate::tui::render::draw_phase(frame, &mut app, None);
+                })
+                .unwrap();
+            let body = terminal.backend().buffer().clone();
+            let Some(frame) = scope.finish() else {
+                continue;
+            };
+            saw_scrolls.push(app.scroll);
+            let NativeOverlay::Activity {
+                clip,
+                metrics,
+                cells,
+                labels,
+                ..
+            } = &frame.overlays[0]
+            else {
+                panic!("missing activity overlay");
+            };
+            let clip_top = clip.y * cell.1;
+            let clip_bottom = (clip.y + clip.height) * cell.1;
+            let visible = |top: i32, bottom: i32| top < clip_bottom && bottom > clip_top;
+            let fully_visible = |top: i32, bottom: i32| top >= clip_top && bottom <= clip_bottom;
+            let hidden_labels = labels
+                .iter()
+                .filter(|label| {
+                    let top = label.base_y * cell.1
+                        + label.y_offset_px
+                        + (metrics.side_px - metrics.pitch_px) / 2;
+                    let fallback_visible =
+                        label.fallback_y >= clip.y && label.fallback_y < clip.y + clip.height;
+                    let fallback_text = fallback_visible.then(|| {
+                        (0..3)
+                            .map(|offset| {
+                                body[((clip.x + offset) as u16, label.fallback_y as u16)].symbol()
+                            })
+                            .collect::<String>()
+                    });
+                    fallback_visible
+                        && !visible(top, top + metrics.pitch_px)
+                        && matches!(label.text, "Sat" | "Sun")
+                        && fallback_text.as_deref() == Some(label.text)
+                })
+                .collect::<Vec<_>>();
+            let hidden_cells = cells
+                .iter()
+                .filter(|native_cell| {
+                    let top = native_cell.base_y * cell.1 + native_cell.y_offset_px;
+                    native_cell.fallback_y >= clip.y
+                        && native_cell.fallback_y < clip.y + clip.height
+                        && !visible(top, top + metrics.side_px)
+                        && native_cell.state == NativeActivityState::Missing
+                        && body[(native_cell.fallback_x as u16, native_cell.fallback_y as u16)]
+                            .symbol()
+                            == "□"
+                })
+                .collect::<Vec<_>>();
+            saw_hidden_weekend |= !hidden_labels.is_empty();
+            saw_hidden_missing |= !hidden_cells.is_empty();
+
+            let baseline = native_output(&frame, &body, false, false, frame.generation, style);
+            let failed = native_output(&frame, &body, true, true, frame.generation, style);
+            let composed = native_output(&frame, &body, true, false, frame.generation, style);
+            assert_eq!(failed.1, baseline.1);
+            assert_eq!(failed.2, baseline.2);
+            if !composed.0 {
+                let boundaries = cells
+                    .iter()
+                    .filter(|native_cell| {
+                        let top = native_cell.base_y * cell.1 + native_cell.y_offset_px;
+                        top == clip_bottom || top + metrics.side_px == clip_top
+                    })
+                    .count();
+                if boundaries > 0 {
+                    assert_eq!(composed.1, baseline.1);
+                    assert!(
+                        baseline
+                            .1
+                            .iter()
+                            .any(|output| *output != pixel(style.bg, style.back))
+                    );
+                    checked_boundary_output += boundaries;
+                }
+                continue;
+            }
+
+            let stride = i32::from(width) * cell.0;
+            let check_fallback = |x: i32, y: i32, fallback_width: i32| {
+                let top = y * cell.1;
+                for column in 0..fallback_width {
+                    let left = (x + column) * cell.0;
+                    let indexes = (top..top + cell.1)
+                        .flat_map(|py| {
+                            (left..left + cell.0).map(move |px| (py * stride + px) as usize)
+                        })
+                        .collect::<Vec<_>>();
+                    assert!(
+                        indexes.iter().any(|index| baseline.2[*index] & 255 != 0),
+                        "empty fallback character at ({}, {y}): {}",
+                        x + column,
+                        (0..width)
+                            .map(|column| body[(column, y as u16)].symbol())
+                            .collect::<String>()
+                    );
+                    assert!(indexes.iter().all(|index| composed.2[*index] == 0));
+                    assert!(
+                        indexes
+                            .iter()
+                            .any(|index| composed.1[*index] != baseline.1[*index])
+                    );
+                }
+            };
+            for label in &hidden_labels {
+                check_fallback(clip.x, label.fallback_y, 3);
+            }
+            for native_cell in &hidden_cells {
+                check_fallback(native_cell.fallback_x, native_cell.fallback_y, 1);
+            }
+
+            let output_in_rect = |left: i32, top: i32, right: i32, bottom: i32| {
+                (top.max(clip_top)..bottom.min(clip_bottom)).any(|y| {
+                    (left.max(0)..right.min(stride)).any(|x| {
+                        let index = (y * stride + x) as usize;
+                        composed.1[index] != baseline.1[index]
+                    })
+                })
+            };
+            for native_cell in cells {
+                let left = native_cell.base_x * cell.0 + native_cell.x_offset_px;
+                let top = native_cell.base_y * cell.1 + native_cell.y_offset_px;
+                let right = left + metrics.side_px;
+                let bottom = top + metrics.side_px;
+                let fallback_visible = native_cell.fallback_y >= clip.y
+                    && native_cell.fallback_y < clip.y + clip.height;
+                let fallback_has_ink = fallback_visible
+                    && (native_cell.fallback_y * cell.1..(native_cell.fallback_y + 1) * cell.1)
+                        .any(|y| {
+                            (native_cell.fallback_x * cell.0..(native_cell.fallback_x + 1) * cell.0)
+                                .any(|x| baseline.2[(y * stride + x) as usize] & 255 != 0)
+                        });
+                if visible(top, bottom) && !fully_visible(top, bottom) {
+                    assert!(output_in_rect(left, top, right, bottom));
+                    checked_partial_output += 1;
+                }
+                if fallback_visible && (top == clip_bottom || bottom == clip_top) {
+                    let fallback = (native_cell.fallback_y * cell.1
+                        ..(native_cell.fallback_y + 1) * cell.1)
+                        .flat_map(|y| {
+                            (native_cell.fallback_x * cell.0..(native_cell.fallback_x + 1) * cell.0)
+                                .map(move |x| (y * stride + x) as usize)
+                        })
+                        .collect::<Vec<_>>();
+                    if fallback
+                        .iter()
+                        .any(|index| baseline.1[*index] != pixel(style.bg, style.back))
+                    {
+                        assert!(
+                            fallback
+                                .iter()
+                                .any(|index| composed.1[*index] != baseline.1[*index])
+                        );
+                        checked_boundary_output += 1;
+                    }
+                }
+                if fallback_has_ink && !visible(top, bottom) {
+                    check_fallback(native_cell.fallback_x, native_cell.fallback_y, 1);
+                    checked_invisible_output += 1;
+                }
+            }
+            for label in labels {
+                let top = label.base_y * cell.1
+                    + label.y_offset_px
+                    + (metrics.side_px - metrics.pitch_px) / 2;
+                let bottom = top + metrics.pitch_px;
+                let fallback_text = (label.fallback_y >= clip.y
+                    && label.fallback_y < clip.y + clip.height)
+                    .then(|| {
+                        (0..3)
+                            .map(|offset| {
+                                body[((clip.x + offset) as u16, label.fallback_y as u16)].symbol()
+                            })
+                            .collect::<String>()
+                    });
+                if fallback_text.as_deref() == Some(label.text)
+                    && (top == clip_bottom || bottom == clip_top)
+                {
+                    check_fallback(clip.x, label.fallback_y, 3);
+                    checked_boundary_output += 1;
+                }
+            }
+
+            if let Some(hidden_base) = hidden_labels
+                .iter()
+                .map(|label| label.base_y)
+                .chain(hidden_cells.iter().map(|native_cell| native_cell.base_y))
+                .min()
+            {
+                let next_cell = cells
+                    .iter()
+                    .filter(|native_cell| {
+                        let top = native_cell.base_y * cell.1 + native_cell.y_offset_px;
+                        native_cell.base_y > hidden_base
+                            && native_cell.state != NativeActivityState::Missing
+                            && fully_visible(top, top + metrics.side_px)
+                    })
+                    .min_by_key(|native_cell| (native_cell.base_y, native_cell.y_offset_px));
+                if let Some(next_cell) = next_cell {
+                    let left = next_cell.base_x * cell.0 + next_cell.x_offset_px;
+                    let top = next_cell.base_y * cell.1 + next_cell.y_offset_px;
+                    assert!(output_in_rect(
+                        left,
+                        top,
+                        left + metrics.side_px,
+                        top + metrics.side_px
+                    ));
+                    for (offset, expected) in [(-3, " to "), (-2, "year"), (-1, "month")] {
+                        let row = next_cell.base_y + offset;
+                        assert!(row >= clip.y && row < clip.y + clip.height);
+                        let line = (0..width)
+                            .map(|x| body[(x, row as u16)].symbol())
+                            .collect::<String>();
+                        match expected {
+                            " to " => assert!(
+                                line.contains(" to ")
+                                    && line.chars().any(|value| value.is_ascii_digit())
+                            ),
+                            "year" => assert!(line.split_whitespace().any(|value| {
+                                value.len() == 4
+                                    && value.chars().all(|digit| digit.is_ascii_digit())
+                            })),
+                            "month" => assert!(
+                                [
+                                    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep",
+                                    "Oct", "Nov", "Dec"
+                                ]
+                                .iter()
+                                .any(|month| line.contains(month))
+                            ),
+                            _ => unreachable!(),
+                        }
+                        let start = row as usize * cell.1 as usize * stride as usize;
+                        let end = start + cell.1 as usize * stride as usize;
+                        assert!(
+                            composed.1[start..end] == baseline.1[start..end],
+                            "native output changed next chunk {expected} row {row} (mask pixels {}, output pixels {}): {line}",
+                            composed.2[start..end]
+                                .iter()
+                                .zip(&baseline.2[start..end])
+                                .filter(|(left, right)| left != right)
+                                .count(),
+                            composed.1[start..end]
+                                .iter()
+                                .zip(&baseline.1[start..end])
+                                .filter(|(left, right)| left != right)
+                                .count()
+                        );
+                    }
+                    checked_next_chunk_output += 1;
+                }
+            }
+
+            let plan = native_plan(
+                &frame,
+                (stride, i32::from(height) * cell.1),
+                0,
+                style.fg,
+                255,
+            );
+            let chunk_rows = cells
+                .iter()
+                .map(|native_cell| native_cell.base_y)
+                .collect::<Vec<_>>();
+            assert!(chunk_rows.iter().min() != chunk_rows.iter().max());
+            assert!(
+                plan.shapes
+                    .iter()
+                    .any(|shape| matches!(shape, text::Shape::Rect { .. }))
+            );
+            for row in 0..height {
+                let line = (0..width)
+                    .map(|x| body[(x, row)].symbol())
+                    .collect::<String>();
+                if line.contains("Local token activity") || line.contains(" to ") {
+                    let start = row as usize * cell.1 as usize * stride as usize;
+                    let end = start + cell.1 as usize * stride as usize;
+                    assert_eq!(&composed.1[start..end], &baseline.1[start..end]);
+                }
+            }
+        }
+
+        saw_scrolls.sort_unstable();
+        saw_scrolls.dedup();
+        assert!(saw_scrolls.len() > 2);
+        assert!(saw_hidden_weekend);
+        assert!(saw_hidden_missing);
+        assert!(checked_partial_output > 0);
+        assert!(checked_boundary_output > 0);
+        assert!(checked_invisible_output > 0);
+        assert!(checked_next_chunk_output > 0);
     }
 }

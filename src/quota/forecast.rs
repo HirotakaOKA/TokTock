@@ -129,6 +129,9 @@ pub(super) fn chart(
     let mut segment = vec![point(captured, used)];
     let (mut newer_at, mut newer_used, mut newer_reset) = (captured, used, window.resets_at);
     for sample in history {
+        if segment.last().is_some_and(|point| point.at == cutoff) {
+            break;
+        }
         let Some(w) = sample.window else {
             if !segment.is_empty() {
                 out.segments.push(std::mem::take(&mut segment));
@@ -149,15 +152,23 @@ pub(super) fn chart(
             }
             continue;
         }
-        if sample.last < cutoff {
-            break;
-        }
         let linked = !segment.is_empty()
             && newer_reset.is_some()
             && w.resets_at == newer_reset
             && value <= newer_used
             && (sample.last != newer_at || value == newer_used)
             && newer_at.saturating_sub(sample.last) <= max_gap;
+        if sample.last < cutoff {
+            if linked {
+                let elapsed = (cutoff - sample.last) as f64;
+                let span = (newer_at - sample.last) as f64;
+                segment.push(ChartPoint {
+                    at: cutoff,
+                    used: f64::from(value) + f64::from(newer_used - value) * elapsed / span,
+                });
+            }
+            break;
+        }
         if !linked && !segment.is_empty() {
             out.segments.push(std::mem::take(&mut segment));
         }
@@ -171,6 +182,11 @@ pub(super) fn chart(
                 out.segments.push(std::mem::take(&mut segment));
                 segment.push(point(sample.first, value));
             }
+        } else if sample.first < cutoff {
+            if sample.last > cutoff && sample.last.saturating_sub(sample.first) <= max_gap {
+                segment.push(point(cutoff, value));
+            }
+            break;
         }
         newer_at = sample.first;
         newer_used = value;

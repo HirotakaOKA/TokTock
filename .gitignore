@@ -12,8 +12,13 @@
 !/.agents/skills/
 /.agents/skills/*
 !/.agents/skills/caveman/
+!/.agents/skills/dagu-development/
 !/.agents/skills/manage-long-running-work/
 !/.agents/skills/ponytail/
+!/.agents/skills/codebase-workflow-mapper/
+!/.agents/skills/codemap/
+!/.agents/skills/project-blueprint/
+!/.agents/skills/speckit-*/
 /.codex/
 /.audit/
 *.sqlite3*

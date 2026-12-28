@@ -1,0 +1,15 @@
+import fs from 'node:fs';
+import vm from 'node:vm';
+const [htmlPath,outPath]=process.argv.slice(2);if(!htmlPath||!outPath)throw new Error('Usage: node extract-legacy-map.mjs <legacy.html> <graph.json>');
+const html=fs.readFileSync(htmlPath,'utf8');
+const init=html.match(/const graph=(\{repository:[\s\S]*?edges:\[\]\});/);const edgeList=html.match(/(\[\['login-submit'[\s\S]*?\]\])\.forEach\(e=>E/);
+if(!init||!edgeList)throw new Error('Legacy graph payload not found');
+const n=(label,kind,system,path,line,detail)=>({label,kind,system,source:{path,line},detail});
+const compact=vm.runInNewContext(`(${init[1]})`,{n});
+const tuples=vm.runInNewContext(`(${edgeList[1]})`);compact.edges=tuples.map((e,i)=>({id:`edge-${i+1}`,from:e[0],to:e[1],type:e[2],detail:''}));
+const workflowIds={};compact.workflows.forEach(w=>w.stages.forEach(s=>s[2].forEach(id=>(workflowIds[id]??=[]).push(w.id))));
+const kindMap={'function call':'function','branch guard':'branch','database operation':'query','failure exit':'branch','security gap':'gap','field lineage':'state'};
+const nodes=Object.entries(compact.nodes).map(([id,v])=>({id,...v,kind:kindMap[v.kind]||v.kind,workflowIds:workflowIds[id]||[]}));
+const workflows=compact.workflows.map(w=>({id:w.id,label:w.label,summary:w.summary,entryNodeIds:[w.stages[0][2][0]],stages:w.stages.map((s,i)=>({id:`${w.id}-${i+1}`,label:s[0],system:s[1]==='entry'?'client':s[1]==='auth'?'server':s[1]==='data'?'database':s[1]==='external'?'external':'server',operationNodeIds:s[2],branchNodeIds:[]}))}));
+const graph={repository:{...compact.repository,coverage:{mode:'representative-subset',mappedWorkflowCount:workflows.length,entryPoints:{ui:0,api:285,worker:19,event:0,scheduled:0,cli:0,migration:0},testFileCount:0,exclusions:['Representative workflows only; repository-wide symbol inventory is Phase 2.']}},workflows,nodes,edges:compact.edges,gaps:nodes.filter(n=>n.kind==='gap').map(n=>({id:n.id,label:n.label,reason:n.detail,source:n.source,workflowIds:n.workflowIds})),externalContext:[]};
+fs.writeFileSync(outPath,JSON.stringify(graph,null,2),'utf8');console.log(outPath);

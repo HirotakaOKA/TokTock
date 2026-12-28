@@ -88,3 +88,4 @@ Each stable release supplies `TokTock-Windows-x64.zip` with `toktock.exe` and a 
 - The [log format notes](docs/LOG_FORMAT_RESEARCH.md) explain Codex counters, Claude Code duplicates, and cache usage.
 - The [display guide](docs/DESIGN_SYSTEM.md) covers colors and motion. The [architecture notes](docs/ARCHITECTURE.md) describe storage and aggregation.
 - The [build and test instructions](docs/ACCEPTANCE.md) cover checks you can run from source.
+- In the source checkout, see `.dagu/README.md` for Dagu tasks, independent reviews, and Windows checks.

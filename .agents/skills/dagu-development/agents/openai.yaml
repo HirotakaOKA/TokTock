@@ -1,0 +1,4 @@
+interface:
+  display_name: "Dagu Development"
+  short_description: "TokTock の実装・テスト・独立レビューを Dagu で実行する"
+  default_prompt: "$dagu-development でこの変更の依存関係と検査範囲を確認し、実装からローカル統合まで進めてください。"

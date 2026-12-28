@@ -28,6 +28,25 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.13"
+      - name: Validate Dagu workflow definitions
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:DAGU_HOME = Join-Path $env:RUNNER_TEMP 'dagu'
+          $env:DAGU_SKIP_EXAMPLES = 'true'
+          $env:DAGU_DAG_DISCOVERY_RECURSIVE = 'true'
+          $tools = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP 'dagu-bin')
+          $zip = Join-Path $tools.FullName 'dagu.zip'
+          Invoke-WebRequest 'https://github.com/dagucloud/dagu/releases/download/v2.31.1/dagu_2.31.1_windows_amd64.zip' -OutFile $zip
+          if ((Get-FileHash -LiteralPath $zip).Hash -ne 'D37CEF1B3CE0EC82D57464A42CE6E5FCB0280431977B9686B9A9968714F8BF5B') {
+            throw 'Dagu archive SHA-256 mismatch'
+          }
+          Expand-Archive -LiteralPath $zip -DestinationPath $tools.FullName
+          $dagu = Join-Path $tools.FullName 'dagu.exe'
+          & $dagu validate .dagu/workflows
+          exit $LASTEXITCODE
+      - name: Test development boundaries and product checks
+        run: python -m unittest discover -s .dagu -p 'test_*.py'
       - name: Install the console test parser
         run: python -m pip install pyte==0.8.2 wcwidth==0.2.13
       - name: Install the pinned Rust toolchain

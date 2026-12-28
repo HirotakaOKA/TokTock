@@ -9,7 +9,7 @@ use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 use jiff::Timestamp;
-use preferences::{Mode, Preferences, Profile};
+use preferences::{BackgroundEffect, Mode, Preferences, Profile};
 use ratatui::{
     Terminal,
     backend::TestBackend,
@@ -22,7 +22,7 @@ use std::{
     collections::VecDeque,
     mem::size_of,
     ptr::{null, null_mut},
-    time::Instant,
+    time::{Duration, Instant},
 };
 use surface::Surface;
 use windows_sys::Win32::{
@@ -65,6 +65,7 @@ enum Message {
     Close,
     Redraw,
     Display,
+    Settings,
     Dpi(RECT),
     Focus(bool),
     Key(u16, bool, KeyModifiers),
@@ -164,6 +165,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
         },
         WM_SIZE => enqueue(Message::Redraw),
         WM_DISPLAYCHANGE => enqueue(Message::Display),
+        WM_SETTINGCHANGE | WM_THEMECHANGED => enqueue(Message::Settings),
         WM_DPICHANGED => {
             if l != 0 {
                 enqueue(Message::Dpi(unsafe { *(l as *const RECT) }));
@@ -449,8 +451,12 @@ pub(super) fn compact(app: &super::App, fields: u8, tight: bool) -> Vec<Line<'st
 struct Desktop {
     hwnd: HWND,
     opacity: Option<(Mode, opacity::Panel)>,
-    opacity_attempt: Option<[u8; 3]>,
-    opacity_saved: Option<[u8; 3]>,
+    opacity_attempt: Option<([u8; 3], BackgroundEffect)>,
+    opacity_saved: Option<([u8; 3], BackgroundEffect)>,
+    backdrop: surface::BackdropStatus,
+    backdrop_may_have_glass: bool,
+    backdrop_retry_at: Option<Instant>,
+    backdrop_retry_reason: Option<String>,
     rt: Runtime,
     prefs: Preferences,
     terminal: Terminal<TestBackend>,
@@ -469,7 +475,188 @@ struct Desktop {
     native_frame: Option<render::NativeFrame>,
 }
 
+fn next_backdrop_retry(
+    status: &surface::BackdropStatus,
+    now: Instant,
+    allow_retry: bool,
+) -> Option<Instant> {
+    (allow_retry && status.effective.is_none()).then_some(now + Duration::from_secs(1))
+}
+
+fn backdrop_retry_due(retry_at: Option<Instant>, now: Instant) -> bool {
+    retry_at.is_some_and(|retry_at| now >= retry_at)
+}
+
+fn backdrop_caption(
+    requested: BackgroundEffect,
+    effective: Option<BackgroundEffect>,
+    message: &str,
+) -> String {
+    if effective == Some(requested)
+        && requested == BackgroundEffect::Clear
+        && message == "Clear active"
+    {
+        String::new()
+    } else {
+        format!("  |  {message}")
+    }
+}
+
+fn window_caption(
+    mode: Mode,
+    timezone: &str,
+    restore_input: bool,
+    hotkeys: bool,
+    requested: BackgroundEffect,
+    status: &surface::BackdropStatus,
+    cells: usize,
+) -> String {
+    let fit = |text: &str| {
+        if text.chars().count() > cells {
+            let mut short: String = text.chars().take(cells.saturating_sub(1)).collect();
+            short.push('…');
+            short
+        } else {
+            text.to_owned()
+        }
+    };
+    let title = fit(&format!("{}  |  {timezone}", mode.name()));
+    let message = &status.message;
+    if status.effective.is_none() {
+        let action = if restore_input {
+            "Ctrl+Alt+F10 CLOSE"
+        } else {
+            "CLOSE"
+        };
+        let reason = if message.contains("disabled") {
+            "Effects off"
+        } else if message.contains("unavailable") {
+            "API unavailable"
+        } else {
+            "Clear reset failed"
+        };
+        let detail = if message.chars().count() <= cells {
+            message
+        } else {
+            reason
+        };
+        return format!("{action}\n{detail}");
+    }
+    let recovery = if restore_input {
+        "Ctrl+Alt+F10"
+    } else if !hotkeys {
+        "Hotkeys unavailable"
+    } else {
+        ""
+    };
+    let detail = backdrop_caption(requested, status.effective, message);
+    let info = if detail.is_empty() {
+        recovery.to_owned()
+    } else if recovery.is_empty() {
+        detail.trim_start_matches("  |  ").to_owned()
+    } else {
+        format!("{recovery}{detail}")
+    };
+    if requested == BackgroundEffect::Glass
+        && status.effective == Some(BackgroundEffect::Clear)
+        && info.chars().count() > cells
+    {
+        // Keep the recovery hotkey and the reason on separate rows if needed.
+        let cause = if message.contains("disabled") {
+            "Effects off"
+        } else if message.contains("rejected") {
+            "DWM refused"
+        } else if message.contains("requires Windows") {
+            "Old Windows"
+        } else if message.contains("setting is unavailable") {
+            "Setting N/A"
+        } else if message.contains("version is unavailable") {
+            "Version N/A"
+        } else {
+            "DWM API N/A"
+        };
+        let first = format!("{title}  |  {recovery}");
+        let first = if recovery.is_empty() {
+            &title
+        } else if first.chars().count() <= cells {
+            &first
+        } else if restore_input {
+            recovery
+        } else {
+            "Hotkeys off"
+        };
+        return format!("{first}\nClear: {cause}");
+    }
+    if info.is_empty() {
+        title
+    } else {
+        format!("{title}\n{}", fit(&info))
+    }
+}
+
+fn backdrop_status_text(status: &surface::BackdropStatus) -> String {
+    if status.effective.is_none() {
+        format!("Close window to clear backdrop. {}", status.message)
+    } else {
+        status.message.clone()
+    }
+}
+
+fn retry_backdrop_status(
+    original_reason: &str,
+    mut retry: surface::BackdropStatus,
+) -> surface::BackdropStatus {
+    retry.message = if retry.effective == Some(BackgroundEffect::Clear) {
+        format!("Clear active after automatic retry; previous issue: {original_reason}")
+    } else {
+        format!(
+            "{original_reason}; automatic Clear retry failed: {}",
+            retry.message
+        )
+    };
+    retry
+}
+
 impl Desktop {
+    fn opacity_value(&self) -> ([u8; 3], BackgroundEffect) {
+        let p = self.profile();
+        ([p.whole, p.background, p.ink], p.effect)
+    }
+
+    fn apply_backdrop(&mut self) {
+        let requested = self.profile().effect;
+        self.backdrop =
+            surface::apply_backdrop(self.hwnd, requested, &mut self.backdrop_may_have_glass);
+        self.backdrop_retry_reason = self
+            .backdrop
+            .effective
+            .is_none()
+            .then(|| self.backdrop.message.clone());
+        self.backdrop_retry_at = next_backdrop_retry(&self.backdrop, Instant::now(), true);
+        self.dirty = true;
+    }
+
+    fn retry_backdrop_clear(&mut self) {
+        let original_reason = self
+            .backdrop_retry_reason
+            .clone()
+            .unwrap_or_else(|| self.backdrop.message.clone());
+        let retry = surface::apply_backdrop(
+            self.hwnd,
+            BackgroundEffect::Clear,
+            &mut self.backdrop_may_have_glass,
+        );
+        self.backdrop = retry_backdrop_status(&original_reason, retry);
+        if self.backdrop.effective == Some(BackgroundEffect::Clear) {
+            self.backdrop_retry_reason = None;
+        }
+        self.backdrop_retry_at = next_backdrop_retry(&self.backdrop, Instant::now(), false);
+        self.dirty = true;
+        if let Some((_, panel)) = &self.opacity {
+            panel.status(&backdrop_status_text(&self.backdrop));
+        }
+    }
+
     fn save_opacity(&self) -> bool {
         if let Err(error) = self.prefs.save(&self.rt.home) {
             let message = wide(&format!("Cannot save desktop preferences.\n{error}"));
@@ -492,8 +679,7 @@ impl Desktop {
         if self.opacity.is_none() {
             return true;
         }
-        let p = self.profile();
-        let current = [p.whole, p.background, p.ink];
+        let current = self.opacity_value();
         if self.opacity_saved != Some(current) && !self.save_opacity() {
             if let Some((_, panel)) = &self.opacity {
                 panel.focus();
@@ -518,9 +704,16 @@ impl Desktop {
                     profile.ink = ink.clamp(20, 100);
                     self.dirty = true;
                 }
+                opacity::Event::Effect(effect) => {
+                    self.prefs.profiles[mode.index()].effect = effect;
+                    self.apply_backdrop();
+                    if let Some((_, panel)) = &self.opacity {
+                        panel.status(&backdrop_status_text(&self.backdrop));
+                    }
+                    self.dirty = true;
+                }
                 opacity::Event::Commit => {
-                    let p = self.profile();
-                    let current = [p.whole, p.background, p.ink];
+                    let current = self.opacity_value();
                     if self.opacity_attempt != Some(current) {
                         self.opacity_attempt = Some(current);
                         if self.save_opacity() {
@@ -616,6 +809,7 @@ impl Desktop {
         restore(self.hwnd, self.profile());
         self.fit_overview = mode == Mode::Standard;
         self.apply_style();
+        self.apply_backdrop();
         self.motion.reset();
         if mode == Mode::Standard && self.rt.app.page == Page::Compact {
             self.runtime_input(Event::Key(KeyEvent::new(
@@ -785,8 +979,9 @@ impl Desktop {
                 } else {
                     match opacity::Panel::open(self.hwnd, p) {
                         Ok(panel) => {
-                            self.opacity_attempt = Some([p.whole, p.background, p.ink]);
+                            self.opacity_attempt = Some(([p.whole, p.background, p.ink], p.effect));
                             self.opacity_saved = self.opacity_attempt;
+                            panel.status(&backdrop_status_text(&self.backdrop));
                             self.opacity = Some((mode, panel));
                         }
                         Err(error) => {
@@ -849,6 +1044,13 @@ impl Desktop {
             Message::Close => return Ok(false),
             Message::Redraw => self.dirty = true,
             Message::Display => restore(self.hwnd, self.profile()),
+            Message::Settings if self.profile().effect == BackgroundEffect::Glass => {
+                self.apply_backdrop();
+                if let Some((_, panel)) = &self.opacity {
+                    panel.status(&backdrop_status_text(&self.backdrop));
+                }
+            }
+            Message::Settings => {}
             Message::Dpi(rect) => {
                 position(self.hwnd, rect);
                 self.dirty = true;
@@ -899,10 +1101,10 @@ impl Desktop {
                 if p.y < ch * 2 {
                     if kind == WM_LBUTTONDOWN {
                         let right = surface.size.0 - p.x;
-                        if right <= CLOSE_CELLS * cw {
+                        if right <= CLOSE_CELLS * surface.title_cw {
                             return Ok(false);
                         }
-                        if right <= (MENU_CELLS + CLOSE_CELLS) * cw {
+                        if right <= (MENU_CELLS + CLOSE_CELLS) * surface.title_cw {
                             return self.menu();
                         }
                     }
@@ -1043,7 +1245,7 @@ impl Desktop {
         HIT.with(|h| {
             h.set(Hit {
                 title: ch * 2,
-                buttons: cw * (MENU_CELLS + CLOSE_CELLS),
+                buttons: surface.title_cw * (MENU_CELLS + CLOSE_CELLS),
                 edge: dp(5, dpi),
                 ..h.get()
             })
@@ -1082,16 +1284,14 @@ impl Desktop {
         if motion_due {
             self.dirty |= self.motion.tick(&mut self.terminal, now)?;
         }
-        let caption = format!(
-            " TokTock  |  {}{}",
-            mode.name(),
-            if mode == Mode::Overlay && profile.passive && self.hotkeys {
-                "  |  Ctrl+Alt+F10 restores input"
-            } else if !self.hotkeys {
-                "  |  Hotkeys unavailable"
-            } else {
-                ""
-            }
+        let caption = window_caption(
+            mode,
+            &self.rt.app.cfg.general.timezone.to_string(),
+            mode == Mode::Overlay && profile.passive && self.hotkeys,
+            self.hotkeys,
+            profile.effect,
+            &self.backdrop,
+            (size.0 / surface.title_cw - MENU_CELLS - CLOSE_CELLS).max(0) as usize,
         );
         surface.draw(
             hwnd,
@@ -1100,6 +1300,10 @@ impl Desktop {
             profile,
             self.rt.app.cfg.ui.theme == "light",
             surface::NativeDraw {
+                base_bg: Palette::with_native_color(&self.rt.app.cfg.ui, true)
+                    .base
+                    .bg
+                    .unwrap_or_default(),
                 frame: self.native_frame.as_ref().filter(|frame| {
                     frame.matches(self.native_generation, surface.cell, surface.dpi)
                 }),
@@ -1144,6 +1348,9 @@ impl Desktop {
                 }
             }
             let now = Instant::now();
+            if backdrop_retry_due(self.backdrop_retry_at, now) {
+                self.retry_backdrop_clear();
+            }
             match self.rt.tick(now) {
                 Tick::Draw => self.dirty = true,
                 Tick::Quit => return Ok(()),
@@ -1157,6 +1364,9 @@ impl Desktop {
             }
             self.draw(now)?;
             let mut wait = self.rt.wait();
+            if let Some(retry_at) = self.backdrop_retry_at {
+                wait = wait.min(retry_at.saturating_duration_since(Instant::now()));
+            }
             if !self.hidden
                 && self.mode() == Mode::Standard
                 && unsafe { IsIconic(self.hwnd) } == 0
@@ -1327,6 +1537,13 @@ fn launch(home: Home) -> Result<()> {
         opacity: None,
         opacity_attempt: None,
         opacity_saved: None,
+        backdrop: surface::BackdropStatus {
+            effective: None,
+            message: "Clear pending".into(),
+        },
+        backdrop_may_have_glass: false,
+        backdrop_retry_at: None,
+        backdrop_retry_reason: None,
         rt,
         prefs,
         terminal: Terminal::new(TestBackend::new(1, 1))?,
@@ -1350,6 +1567,7 @@ fn launch(home: Home) -> Result<()> {
     }
     restore(hwnd, app.profile());
     app.apply_style();
+    app.apply_backdrop();
     app.draw(Instant::now())?;
     let passive = HIT.with(|h| h.get().no_activate);
     unsafe {
@@ -1476,5 +1694,205 @@ mod tests {
             ),
             HTTRANSPARENT
         );
+    }
+
+    #[test]
+    fn narrow_click_through_failure_caption_keeps_recovery_and_reason() {
+        let status = retry_backdrop_status(
+            "Glass not applied: Windows Transparency effects are disabled; Clear reset failed",
+            surface::BackdropStatus {
+                effective: None,
+                message: "Clear reset failed (HRESULT 0x80070057)".into(),
+            },
+        );
+        for dpi in [96, 120, 144, 192] {
+            for font in [8, 12, 24] {
+                let surface = Surface::new((dp(300, dpi), dp(130, dpi)), font, dpi).unwrap();
+                let cells = (surface.size.0 / surface.title_cw - MENU_CELLS - CLOSE_CELLS) as usize;
+                let caption = window_caption(
+                    Mode::Overlay,
+                    "UTC",
+                    true,
+                    true,
+                    BackgroundEffect::Glass,
+                    &status,
+                    cells,
+                );
+                assert!(
+                    caption.lines().all(|line| line.chars().count() <= cells),
+                    "{caption:?} exceeds {cells} cells at {dpi} DPI"
+                );
+                assert_eq!(caption, "Ctrl+Alt+F10 CLOSE\nEffects off");
+                for (mut applied, enabled, expected) in [
+                    (false, true, "Clear: DWM refused"),
+                    (true, false, "Clear: Effects off"),
+                ] {
+                    let fallback = surface::backdrop_result_for_hwnd(
+                        BackgroundEffect::Glass,
+                        Some(22621),
+                        Some(enabled),
+                        &mut applied,
+                        |_| if enabled { -1 } else { 0 },
+                    );
+                    assert!(!applied);
+                    let caption = window_caption(
+                        Mode::Overlay,
+                        "UTC",
+                        true,
+                        true,
+                        BackgroundEffect::Glass,
+                        &fallback,
+                        cells,
+                    );
+                    assert!(caption.lines().all(|line| line.chars().count() <= cells));
+                    assert!(caption.contains("Ctrl+Alt+F10"));
+                    assert_eq!(caption.lines().nth(1), Some(expected));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn title_uses_current_mode_and_zone_without_brand_or_residual_logo() {
+        let clear = surface::BackdropStatus {
+            effective: Some(BackgroundEffect::Clear),
+            message: "Clear active".into(),
+        };
+        for mode in [Mode::Standard, Mode::Compact, Mode::Overlay] {
+            let caption = window_caption(
+                mode,
+                "Asia/Tokyo",
+                false,
+                true,
+                BackgroundEffect::Clear,
+                &clear,
+                48,
+            );
+            assert_eq!(caption, format!("{}  |  Asia/Tokyo", mode.name()));
+            let short = window_caption(
+                mode,
+                "America/Argentina/Buenos_Aires",
+                true,
+                true,
+                BackgroundEffect::Clear,
+                &clear,
+                20,
+            );
+            assert!(short.starts_with(mode.name()));
+            assert!(short.contains("…\nCtrl+Alt+F10"));
+        }
+    }
+
+    #[test]
+    fn setting_change_notification_is_queued_for_backdrop_recheck() {
+        for message in [WM_SETTINGCHANGE, WM_THEMECHANGED] {
+            INBOX.with_borrow_mut(|queue| queue.clear());
+            unsafe {
+                window_proc(null_mut(), message, 0, 0);
+            }
+            let queued = INBOX.with_borrow(|queue| {
+                queue.len() == 1 && matches!(queue.front(), Some(Message::Settings))
+            });
+            assert!(queued, "settings notification {message} was not queued");
+        }
+        INBOX.with_borrow_mut(|queue| queue.clear());
+    }
+
+    #[test]
+    fn backdrop_caption_does_not_claim_clear_after_reset_failure() {
+        assert_eq!(
+            backdrop_caption(
+                BackgroundEffect::Clear,
+                None,
+                "Clear reset failed (HRESULT 0x80070057)"
+            ),
+            "  |  Clear reset failed (HRESULT 0x80070057)"
+        );
+        assert_eq!(
+            backdrop_caption(
+                BackgroundEffect::Glass,
+                None,
+                "Windows rejected Glass; Clear reset failed (HRESULT 0x80070057)"
+            ),
+            "  |  Windows rejected Glass; Clear reset failed (HRESULT 0x80070057)"
+        );
+    }
+
+    #[test]
+    fn backdrop_caption_reports_clear_recovery_and_preserves_original_reason() {
+        let original_reason = "Windows rejected Glass; Clear reset failed (HRESULT 0x80070057)";
+        let failed = retry_backdrop_status(
+            original_reason,
+            surface::BackdropStatus {
+                effective: None,
+                message: "Clear reset failed (HRESULT 0x80070057)".into(),
+            },
+        );
+        assert_eq!(failed.effective, None);
+        assert!(failed.message.contains("Windows rejected Glass"));
+        assert!(failed.message.contains("automatic Clear retry failed"));
+        let visible_status = backdrop_status_text(&failed);
+        assert!(visible_status.starts_with("Close window to clear backdrop."));
+        assert!(visible_status.contains("Windows rejected Glass"));
+        let caption = window_caption(
+            Mode::Standard,
+            "UTC",
+            false,
+            true,
+            BackgroundEffect::Clear,
+            &failed,
+            256,
+        );
+        assert!(caption.starts_with("CLOSE\n"));
+        assert!(caption.contains("Windows rejected Glass"));
+        assert!(
+            backdrop_caption(BackgroundEffect::Clear, failed.effective, &failed.message)
+                .contains("Windows rejected Glass")
+        );
+
+        let recovered = retry_backdrop_status(
+            original_reason,
+            surface::BackdropStatus {
+                effective: Some(BackgroundEffect::Clear),
+                message: "Clear active".into(),
+            },
+        );
+
+        assert!(recovered.message.contains("Windows rejected Glass"));
+        assert!(recovered.message.contains("Clear active"));
+        assert!(
+            backdrop_caption(
+                BackgroundEffect::Clear,
+                recovered.effective,
+                &recovered.message
+            )
+            .contains("Windows rejected Glass")
+        );
+    }
+
+    #[test]
+    fn failed_backdrop_reset_schedules_one_second_retries() {
+        let now = Instant::now();
+        let failed = surface::BackdropStatus {
+            effective: None,
+            message: "Clear reset failed (HRESULT 0x80070057)".into(),
+        };
+        let retry_at = next_backdrop_retry(&failed, now, true);
+
+        assert_eq!(retry_at, Some(now + Duration::from_secs(1)));
+        assert!(!backdrop_retry_due(retry_at, now));
+        assert!(backdrop_retry_due(retry_at, now + Duration::from_secs(1)));
+        assert_eq!(
+            next_backdrop_retry(&failed, now + Duration::from_secs(1), false),
+            None,
+            "a failed automatic retry must leave recovery to the user"
+        );
+
+        let cleared = surface::BackdropStatus {
+            effective: Some(BackgroundEffect::Clear),
+            message: "Clear active".into(),
+        };
+        assert_eq!(next_backdrop_retry(&cleared, now, true), None);
+        assert!(!backdrop_retry_due(None, now + Duration::from_secs(1)));
     }
 }

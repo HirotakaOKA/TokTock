@@ -1,15 +1,14 @@
 use crate::clock::Zone;
 use crate::domain::Provider;
 use anyhow::{Context, Result, bail, ensure};
-use ratatui::buffer::CellWidth;
 use serde::{Deserialize, Serialize};
 use std::{
-    env,
+    env, fmt,
     fs::{self, File, OpenOptions},
     io::{ErrorKind, Read, Write},
     path::{Component, Path, PathBuf},
+    str::FromStr,
 };
-use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -83,10 +82,168 @@ impl Quota {
     }
 }
 
+fn two_digits(value: &str) -> Option<u8> {
+    let bytes = value.as_bytes();
+    if bytes.len() != 2 || !bytes.iter().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    Some((bytes[0] - b'0') * 10 + bytes[1] - b'0')
+}
+
+fn start_hour(value: &str) -> Option<u8> {
+    let (hour, minute) = value.split_once(':')?;
+    let hour = two_digits(hour)?;
+    (minute == "00" && hour <= 23).then_some(hour)
+}
+
+const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct DayStart(u8);
+
+impl FromStr for DayStart {
+    type Err = String;
+
+    fn from_str(value: &str) -> std::result::Result<Self, Self::Err> {
+        start_hour(value)
+            .map(Self)
+            .ok_or_else(|| "Use HH:00 from 00:00 to 23:00.".into())
+    }
+}
+
+impl fmt::Display for DayStart {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:02}:00", self.0)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct WeekStart {
+    weekday: u8,
+    hour: u8,
+}
+
+impl FromStr for WeekStart {
+    type Err = String;
+
+    fn from_str(value: &str) -> std::result::Result<Self, Self::Err> {
+        let (weekday, hour) = value
+            .split_once(' ')
+            .ok_or_else(|| "Use a weekday and hour such as Mon 00:00.".to_owned())?;
+        let weekday = WEEKDAYS
+            .iter()
+            .position(|candidate| *candidate == weekday)
+            .ok_or_else(|| "Use a weekday and hour such as Mon 00:00.".to_owned())?;
+        let hour = start_hour(hour)
+            .ok_or_else(|| "Use a weekday and hour such as Mon 00:00.".to_owned())?;
+        Ok(Self {
+            weekday: weekday as u8,
+            hour,
+        })
+    }
+}
+
+impl fmt::Display for WeekStart {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} {:02}:00", WEEKDAYS[self.weekday as usize], self.hour)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct MonthStart {
+    day: u8,
+    hour: u8,
+}
+
+impl FromStr for MonthStart {
+    type Err = String;
+
+    fn from_str(value: &str) -> std::result::Result<Self, Self::Err> {
+        let (day, hour) = value
+            .split_once(' ')
+            .ok_or_else(|| "Use a day and hour such as 01 00:00.".to_owned())?;
+        let day = two_digits(day)
+            .filter(|day| (1..=31).contains(day))
+            .ok_or_else(|| "Use a day and hour such as 01 00:00.".to_owned())?;
+        let hour =
+            start_hour(hour).ok_or_else(|| "Use a day and hour such as 01 00:00.".to_owned())?;
+        Ok(Self { day, hour })
+    }
+}
+
+impl fmt::Display for MonthStart {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:02} {:02}:00", self.day, self.hour)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct YearStart {
+    month: u8,
+    day: u8,
+    hour: u8,
+}
+
+impl FromStr for YearStart {
+    type Err = String;
+
+    fn from_str(value: &str) -> std::result::Result<Self, Self::Err> {
+        let problem = || "Use a valid month, day and hour such as 01-01 00:00.".to_owned();
+        let (date, hour) = value.split_once(' ').ok_or_else(problem)?;
+        let (month, day) = date.split_once('-').ok_or_else(problem)?;
+        let month = two_digits(month)
+            .filter(|month| (1..=12).contains(month))
+            .ok_or_else(problem)?;
+        let maximum = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][usize::from(month - 1)];
+        let day = two_digits(day)
+            .filter(|day| (1..=maximum).contains(day))
+            .ok_or_else(problem)?;
+        let hour = start_hour(hour).ok_or_else(problem)?;
+        Ok(Self { month, day, hour })
+    }
+}
+
+impl fmt::Display for YearStart {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:02}-{:02} {:02}:00", self.month, self.day, self.hour)
+    }
+}
+
+macro_rules! string_start {
+    ($kind:ty) => {
+        impl TryFrom<String> for $kind {
+            type Error = String;
+
+            fn try_from(value: String) -> std::result::Result<Self, Self::Error> {
+                value.parse()
+            }
+        }
+
+        impl From<$kind> for String {
+            fn from(value: $kind) -> Self {
+                value.to_string()
+            }
+        }
+    };
+}
+
+string_start!(DayStart);
+string_start!(WeekStart);
+string_start!(MonthStart);
+string_start!(YearStart);
+
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct General {
     pub timezone: Zone,
+    pub day_start: DayStart,
+    pub week_start: WeekStart,
+    pub month_start: MonthStart,
+    pub year_start: YearStart,
     pub refresh_interval_seconds: u64,
 }
 
@@ -94,6 +251,17 @@ impl Default for General {
     fn default() -> Self {
         Self {
             timezone: "Asia/Tokyo".parse().expect("bundled time zone"),
+            day_start: DayStart(0),
+            week_start: WeekStart {
+                weekday: 0,
+                hour: 0,
+            },
+            month_start: MonthStart { day: 1, hour: 0 },
+            year_start: YearStart {
+                month: 1,
+                day: 1,
+                hour: 0,
+            },
             refresh_interval_seconds: 15,
         }
     }
@@ -174,10 +342,15 @@ pub struct Ui {
     pub decimal_places: u8,
     pub border: String,
     pub color: String,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub extra_idle_emoji: Vec<String>,
-    #[serde(skip_serializing_if = "Ui::default_scan_emoji")]
-    pub scan_emoji: String,
+    // Accept retired keys without retaining or serializing their contents.
+    #[serde(
+        rename = "extra_idle_emoji",
+        skip_serializing,
+        deserialize_with = "discard"
+    )]
+    pub legacy_idle: (),
+    #[serde(rename = "scan_emoji", skip_serializing, deserialize_with = "discard")]
+    pub legacy_scan: (),
     #[serde(skip_serializing_if = "LogoAnimation::is_default")]
     pub logo_animation: LogoAnimation,
 }
@@ -353,43 +526,35 @@ impl Default for Ui {
             max_models: 5,
             share_by: "model".into(),
             provider: "all".into(),
-            range: "7d".into(),
+            range: "today".into(),
             granularity: "auto".into(),
             units: "si".into(),
             decimal_places: 2,
             border: "rounded".into(),
             color: "auto".into(),
-            extra_idle_emoji: Vec::new(),
-            scan_emoji: Self::SCAN_EMOJI.into(),
+            legacy_idle: (),
+            legacy_scan: (),
         }
     }
 }
 
 impl Ui {
-    pub const IDLE_EMOJI: [&'static str; 8] = ["🙂", "😒", "🥺", "😑", "😐", "🤑", "🥳", "🫪"];
-    pub const SCAN_EMOJI: &'static str = "🧐";
-
-    fn default_scan_emoji(face: &str) -> bool {
-        face == Self::SCAN_EMOJI
-    }
-
     pub const THEMES: &'static [&'static str] = &["dark", "light", "mono"];
     pub const VIEWS: &'static [&'static str] =
         &["compact", "summary", "trend", "models", "diagnostics"];
     pub const SHARES: &'static [&'static str] = &["model", "provider", "agent", "project"];
     pub const PROVIDERS: &'static [&'static str] = &["all", "codex", "claude_code"];
-    pub const RANGES: &'static [&'static str] =
-        &["24h", "7d", "30d", "12w", "12m", "today", "week", "month"];
+    pub const RANGES: &'static [&'static str] = &[
+        "24h", "7d", "30d", "12w", "12m", "today", "week", "month", "year",
+    ];
     pub const GRAINS: &'static [&'static str] = &["auto", "hour", "day", "week", "month"];
     pub const UNITS: &'static [&'static str] = &["si", "exact", "scientific", "k", "m", "auto"];
     pub const BORDERS: &'static [&'static str] = &["rounded", "plain", "ascii"];
     pub const COLORS: &'static [&'static str] = &["auto", "truecolor", "256", "16", "mono"];
 }
 
-fn valid_status_emoji(face: &str) -> bool {
-    !face.chars().any(|ch| ch.is_control() || ch.is_whitespace())
-        && face.graphemes(true).next() == Some(face)
-        && (1..=2).contains(&face.cell_width())
+fn discard<'de, D: serde::Deserializer<'de>>(d: D) -> Result<(), D::Error> {
+    serde::de::IgnoredAny::deserialize(d).map(|_| ())
 }
 
 fn local_source(path: &Path) -> bool {
@@ -411,14 +576,6 @@ fn valid_path_text(path: &Path) -> bool {
 impl Config {
     pub fn validate(&self) -> Result<()> {
         let ui = &self.ui;
-        ensure!(
-            valid_status_emoji(&ui.scan_emoji)
-                && ui
-                    .extra_idle_emoji
-                    .iter()
-                    .all(|face| valid_status_emoji(face)),
-            "Use one visible symbol per face, up to two terminal cells."
-        );
         ui.logo_animation.validate()?;
         ensure!(
             (2..=3600).contains(&self.general.refresh_interval_seconds),

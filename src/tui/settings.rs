@@ -27,8 +27,10 @@ struct Edit {
 
 enum Input {
     Zone,
-    ExtraIdleEmoji,
-    ScanEmoji,
+    DayStart,
+    WeekStart,
+    MonthStart,
+    YearStart,
     LogoPeriod,
     LogoDuration,
     LogoJitter,
@@ -88,6 +90,26 @@ fn grouped_rows(cfg: &Config) -> [Vec<Row>; 4] {
     }
     let general = vec![
         Row("Time zone", cfg.general.timezone.to_string(), Text(Zone)),
+        Row(
+            "Day start",
+            cfg.general.day_start.to_string(),
+            Text(DayStart),
+        ),
+        Row(
+            "Week start",
+            cfg.general.week_start.to_string(),
+            Text(WeekStart),
+        ),
+        Row(
+            "Month start",
+            cfg.general.month_start.to_string(),
+            Text(MonthStart),
+        ),
+        Row(
+            "Year start",
+            cfg.general.year_start.to_string(),
+            Text(YearStart),
+        ),
         switch!(
             "Collect Codex",
             collectors.codex.enabled,
@@ -251,12 +273,6 @@ fn grouped_rows(cfg: &Config) -> [Vec<Row>; 4] {
         choice!("Theme", theme, THEMES),
         choice!("Border", border, BORDERS),
         choice!("Color depth", color, COLORS),
-        Row(
-            "Extra idle emoji",
-            ui.extra_idle_emoji.join(" "),
-            Text(ExtraIdleEmoji),
-        ),
-        Row("Scan emoji", ui.scan_emoji.clone(), Text(ScanEmoji)),
         switch!(
             "Animate logo",
             ui.animate_logo,
@@ -352,6 +368,7 @@ fn label(value: &str) -> &str {
         "today" => "Today",
         "week" => "Week",
         "month" => "Month",
+        "year" => "Year",
         "day" => "Day",
         "hour" => "Hour",
         "auto" => "Auto",
@@ -387,17 +404,15 @@ impl Input {
                     .parse()
                     .map_err(|_| anyhow::anyhow!("Unknown time zone. Try Asia/Tokyo."))?
             }
-            Self::ExtraIdleEmoji => {
-                cfg.ui.extra_idle_emoji = value.split_whitespace().map(str::to_owned).collect();
+            Self::DayStart => cfg.general.day_start = value.parse().map_err(anyhow::Error::msg)?,
+            Self::WeekStart => {
+                cfg.general.week_start = value.parse().map_err(anyhow::Error::msg)?
             }
-            Self::ScanEmoji => {
-                let face = value.trim();
-                cfg.ui.scan_emoji = if face.is_empty() {
-                    Ui::SCAN_EMOJI
-                } else {
-                    face
-                }
-                .into();
+            Self::MonthStart => {
+                cfg.general.month_start = value.parse().map_err(anyhow::Error::msg)?
+            }
+            Self::YearStart => {
+                cfg.general.year_start = value.parse().map_err(anyhow::Error::msg)?
             }
             Self::LogoPeriod => cfg.ui.logo_animation.period_ms = motion_time(value)?,
             Self::LogoDuration => cfg.ui.logo_animation.duration_ms = motion_time(value)?,
@@ -629,8 +644,10 @@ impl Row {
         match self.2 {
             Control::Text(Input::Zone) if narrow => "e.g. Asia/Tokyo",
             Control::Text(Input::Zone) => "Use an IANA name such as Asia/Tokyo",
-            Control::Text(Input::ExtraIdleEmoji) => "Separate faces with spaces",
-            Control::Text(Input::ScanEmoji) => "One face, or blank for default",
+            Control::Text(Input::DayStart) => "HH:00, for example 06:00",
+            Control::Text(Input::WeekStart) => "Weekday HH:00, for example Mon 00:00",
+            Control::Text(Input::MonthStart) => "DD HH:00, for example 01 00:00",
+            Control::Text(Input::YearStart) => "MM-DD HH:00; February 29 is allowed",
             Control::Text(Input::LogoPeriod) if narrow => "Auto or loop interval",
             Control::Text(Input::LogoPeriod) => "Time between starts, Auto for no wait",
             Control::Text(Input::LogoDuration) if narrow => "Auto or pulse length",
@@ -641,7 +658,9 @@ impl Row {
             Control::Text(Input::QuotaRefresh) => "30 to 3600 seconds",
             Control::Text(Input::QuotaHistory) => "Keep 1 to 3650 days",
             Control::Text(Input::DemandLookback) => "Measure pace over 15 to 1440 minutes",
-            Control::Text(Input::DemandHorizon) => "Show up to 15 to 1440 minutes from the reading",
+            Control::Text(Input::DemandHorizon) => {
+                "Preview usage 15 to 1440 minutes after the reading"
+            }
             Control::Text(Input::QuotaWarning) => "1% to below critical",
             Control::Text(Input::QuotaCritical) => "Above warning to 100%",
             Control::Text(Input::WeeklyCap | Input::FiveHourCap) => "0 to 100% used",
@@ -986,40 +1005,54 @@ mod tests {
     }
 
     #[test]
-    fn status_emoji_settings_survive_save_and_validate_whole_faces() {
-        let original: Config = toml::from_str("[ui]\nstart_view = \"summary\"").unwrap();
-        assert!(original.ui.extra_idle_emoji.is_empty());
-        assert_eq!(original.ui.scan_emoji, Ui::SCAN_EMOJI);
-        let mut editor = Settings::new(&original);
-
-        focus(&mut editor, "Extra idle emoji");
-        key(&mut editor, Enter);
-        type_value(&mut editor, "🙂😐");
-        key(&mut editor, Enter);
-        assert!(editor.editing());
-        type_value(&mut editor, "☺ 👩‍💻");
-        key(&mut editor, Enter);
-        focus(&mut editor, "Scan emoji");
-        key(&mut editor, Enter);
-        type_value(&mut editor, "🤓");
-        key(&mut editor, Enter);
-
-        let temp = tempfile::tempdir().unwrap();
-        let home = crate::config::Home::at(temp.path().to_owned()).unwrap();
-        let initial = home.init().unwrap();
-        home.save(&save(&mut editor), &initial).unwrap();
-        let mut saved = home.read().unwrap();
-        assert_eq!(saved.ui.extra_idle_emoji, ["☺", "👩‍💻"]);
-        assert_eq!(saved.ui.scan_emoji, "🤓");
-        for invalid in ["☺☺", "\x1b", " ", "\u{200d}"] {
-            saved.ui.scan_emoji = invalid.into();
-            assert!(saved.validate().is_err(), "{invalid:?}");
+    fn retired_faces_are_ignored_but_unknown_keys_are_rejected() {
+        for keys in [
+            "extra_idle_emoji = ['x']",
+            "scan_emoji = 'x'",
+            "extra_idle_emoji = []\nscan_emoji = 'xx'",
+        ] {
+            let config: Config = toml::from_str(&format!("[ui]\n{keys}")).unwrap();
+            assert_eq!(config.ui, Ui::default());
+            assert!(!toml::to_string(&config).unwrap().contains("emoji"));
+            assert!(toml::from_str::<Config>(&format!("[ui]\n{keys}\nscan_emoj = 'x'")).is_err());
         }
-        focus(&mut editor, "Scan emoji");
-        key(&mut editor, Enter);
-        type_value(&mut editor, "");
-        key(&mut editor, Enter);
-        assert_eq!(save(&mut editor).ui.scan_emoji, Ui::SCAN_EMOJI);
+    }
+
+    #[test]
+    fn period_starts_edit_independently_and_share_toml_validation() {
+        let mut editor = Settings::new(&Config::default());
+        for (label, toml_key, invalid, valid) in [
+            ("Day start", "day_start", "23:30", "23:00"),
+            ("Week start", "week_start", "Funday 22:00", "Sun 22:00"),
+            ("Month start", "month_start", "32 21:00", "31 21:00"),
+            ("Year start", "year_start", "02-30 20:00", "02-29 20:00"),
+        ] {
+            focus(&mut editor, label);
+            key(&mut editor, Enter);
+            type_value(&mut editor, invalid);
+            key(&mut editor, Enter);
+            assert!(editor.editing() && editor.error.is_some());
+            let whitespace = format!(" {valid} ");
+            type_value(&mut editor, &whitespace);
+            key(&mut editor, Enter);
+            assert!(editor.editing() && editor.error.is_some());
+            let raw = format!("[general]\n{toml_key}={whitespace:?}\n");
+            assert!(
+                toml::from_str::<Config>(&raw).is_err(),
+                "accepted {toml_key}={whitespace:?}"
+            );
+            type_value(&mut editor, valid);
+            key(&mut editor, Enter);
+            assert!(!editor.editing());
+        }
+
+        let cfg = save(&mut editor);
+        assert_eq!(cfg.general.day_start.to_string(), "23:00");
+        assert_eq!(cfg.general.week_start.to_string(), "Sun 22:00");
+        assert_eq!(cfg.general.month_start.to_string(), "31 21:00");
+        assert_eq!(cfg.general.year_start.to_string(), "02-29 20:00");
+        let raw = toml::to_string(&cfg).unwrap();
+        assert_eq!(toml::from_str::<Config>(&raw).unwrap(), *cfg);
     }
 
     #[test]
@@ -1066,7 +1099,10 @@ mod tests {
 
     #[test]
     fn switch_and_choice_edits_cover_the_settings_screen() {
-        let mut editor = Settings::new(&Config::default());
+        let mut original = Config::default();
+        assert_eq!(original.ui.range, "today");
+        original.ui.range = "7d".into();
+        let mut editor = Settings::new(&original);
         key(&mut editor, BackTab);
         assert!(render(&editor, 48, 3).contains("Auto-download"));
         assert!(!save(&mut editor).update.auto_download);

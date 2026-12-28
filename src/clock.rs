@@ -45,6 +45,34 @@ impl Zone {
         Ok(date.to_zoned_datetime(self.0.clone())?.timestamp())
     }
 
+    pub(crate) fn start_at(&self, date: Date, hour: u8) -> Result<Timestamp> {
+        if hour == 0 {
+            return self.start_of_day(date);
+        }
+        let requested: jiff::civil::DateTime = format!("{date}T{hour:02}:00:00")
+            .parse()
+            .context("invalid local start")?;
+        let resolved = requested.to_zoned_datetime(self.0.clone())?;
+        let actual = self.0.to_datetime(resolved.timestamp());
+        if actual == requested {
+            return Ok(resolved.timestamp());
+        }
+        let transition = if actual > requested {
+            let lower = resolved
+                .timestamp()
+                .checked_add(-Duration::from_hours(48))
+                .context("local start out of range")?;
+            self.0
+                .following(lower)
+                .take_while(|transition| transition.timestamp() <= resolved.timestamp())
+                .last()
+        } else {
+            self.0.following(resolved.timestamp()).next()
+        }
+        .context("missing time-zone transition")?;
+        Ok(transition.timestamp())
+    }
+
     pub(crate) fn elapsed_hour(&self, t: Timestamp) -> Duration {
         let local = self.0.to_datetime(t);
         Duration::from_secs(i64::from(local.minute()) * 60 + i64::from(local.second()))

@@ -38,6 +38,52 @@ fn defaults_and_non_destructive_validation() {
 }
 
 #[test]
+fn period_starts_validate_defaults_and_round_trip() {
+    let dir = tempdir().unwrap();
+    let home = Home::at(dir.path().to_owned()).unwrap();
+    let defaults = home.init().unwrap();
+    assert_eq!(defaults.general.day_start.to_string(), "00:00");
+    assert_eq!(defaults.general.week_start.to_string(), "Mon 00:00");
+    assert_eq!(defaults.general.month_start.to_string(), "01 00:00");
+    assert_eq!(defaults.general.year_start.to_string(), "01-01 00:00");
+
+    let raw = "[general]\nday_start='23:00'\nweek_start='Sun 22:00'\nmonth_start='31 21:00'\nyear_start='02-29 20:00'\n";
+    fs::write(home.config_path(), raw).unwrap();
+    let changed = home.read().unwrap();
+    assert_eq!(changed.general.day_start.to_string(), "23:00");
+    assert_eq!(changed.general.week_start.to_string(), "Sun 22:00");
+    assert_eq!(changed.general.month_start.to_string(), "31 21:00");
+    assert_eq!(changed.general.year_start.to_string(), "02-29 20:00");
+    home.save(&changed, &changed).unwrap();
+    let saved = fs::read_to_string(home.config_path()).unwrap();
+    for expected in [
+        "day_start = \"23:00\"",
+        "week_start = \"Sun 22:00\"",
+        "month_start = \"31 21:00\"",
+        "year_start = \"02-29 20:00\"",
+    ] {
+        assert!(saved.contains(expected), "missing {expected}");
+    }
+    assert_eq!(home.read().unwrap(), changed);
+
+    for (name, value) in [
+        ("day_start", "24:00"),
+        ("day_start", "00:30"),
+        ("week_start", "Monday 00:00"),
+        ("week_start", "Mon 00:01"),
+        ("month_start", "00 00:00"),
+        ("month_start", "01 00:01"),
+        ("year_start", "02-30 00:00"),
+        ("year_start", "02-29 00:01"),
+    ] {
+        let invalid = format!("[general]\n{name}=\"{value}\"\n");
+        fs::write(home.config_path(), &invalid).unwrap();
+        assert!(home.read().is_err(), "accepted {name}={value}");
+        assert_eq!(fs::read_to_string(home.config_path()).unwrap(), invalid);
+    }
+}
+
+#[test]
 fn storage_never_overwrites_unrelated_files() {
     let dir = tempdir().unwrap();
     let h = Home::at(dir.path().to_owned()).unwrap();

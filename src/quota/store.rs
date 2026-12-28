@@ -1,7 +1,7 @@
 //! Quota history has a separate lifecycle from the rebuildable token index.
 use super::{
     Issue, View, Window, adaptive,
-    forecast::{MAX_HISTORY_SECONDS, Sample},
+    forecast::{MAX_HISTORY_SECONDS, PROFILE_ROWS, Sample},
     protocol::{Bucket, Owner, Snapshot, reason},
 };
 use crate::config::{Home, Quota};
@@ -176,19 +176,22 @@ fn load_history(
         GROUP BY s.id ORDER BY s.id DESC
     ",
     )?;
-    let (history, limit) = if cfg.adaptive_forecast {
+    let history = if cfg.adaptive_forecast {
         view.profiles = [
             vec![adaptive::Slot::default(); 168],
             vec![adaptive::Slot::default(); 168],
         ];
-        (adaptive::HISTORY_SECONDS, 12000)
+        adaptive::HISTORY_SECONDS
     } else {
-        (MAX_HISTORY_SECONDS, 3000)
+        7 * MAX_HISTORY_SECONDS
     };
     let mut newer: [Option<Sample>; 2] = [None; 2];
     let max_gap = 3 * cfg.refresh_interval_seconds as i64;
-    let mut rows = query.query((&owner.key, id, captured.saturating_sub(history), limit))?;
+    // Seven days at the minimum 30-second poll interval plus manual refreshes.
+    let mut rows = query.query((&owner.key, id, captured.saturating_sub(history), 21_000))?;
+    let mut count = 0;
     while let Some(row) = rows.next()? {
+        count += 1;
         let first = row.get::<_, i64>(0)?;
         let last = row.get::<_, i64>(1)?;
         Timestamp::from_second(first)?;
@@ -208,10 +211,16 @@ fn load_history(
                 last,
                 window,
             };
-            if last >= captured.saturating_sub(MAX_HISTORY_SECONDS) {
+            if last
+                >= captured.saturating_sub(if index == 0 {
+                    7 * MAX_HISTORY_SECONDS
+                } else {
+                    MAX_HISTORY_SECONDS
+                })
+            {
                 view.history[index].push(sample);
             }
-            if cfg.adaptive_forecast {
+            if cfg.adaptive_forecast && count <= PROFILE_ROWS {
                 if let Some(next) = newer[index] {
                     adaptive::record(&mut view.profiles[index], sample, next, max_gap);
                 }

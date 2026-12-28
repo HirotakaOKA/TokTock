@@ -10,7 +10,7 @@ Press `q` to exit. If you are typing in a field, press `Esc` first.
 
 ## Read usage
 
-The compact view shows token totals for three overlapping periods. The default time zone is `Asia/Tokyo`. **Today** starts at midnight, **Week** at midnight on Monday, and **Month** at midnight on the first. Each period ends just before the next one starts. Adding the three totals would count some usage more than once.
+The compact view shows token totals for three overlapping periods. The default time zone is `Asia/Tokyo`. **Today** starts at midnight, **Week** at midnight on Monday, and **Month** at midnight on the first. Settings can give each period its own start. Each period ends just before the next one starts. Adding the three totals would count some usage more than once.
 
 The time in the upper right is the latest scan time. If you see `!` beside it, press `d` to check **Diagnostics**.
 
@@ -24,11 +24,27 @@ Token counts up to 1,000,000 display as whole numbers by default. Larger counts 
 
 ### Model shares and charts
 
-By default, the compact view shows this week's top two models and groups the rest under **Other**. Each percentage uses the filtered period total, including usage with unknown models. Rounded percentages can add up to slightly more or less than 100%.
+**Overview**, the compact view opened with `Esc`, local **Trend** and **Breakdown** share one range and provider/model filter. The three comparison cards keep their calendar periods. Codex service windows, account history, lifetime usage and Activity have independent time scales. Windows **Menu → Compact** and **Overlay** show service limits only.
 
-The bar segments follow the order of the names. A small share can round down to zero cells, so check the percentage beside the name. A `~` marks a shortened name. On the dark theme, **Today** uses lime, **Week** blue, and **Month** violet. These colors follow the periods when you reorder them.
+Use Left and Right for day, week, month or year. In Overview, Up and Down switch between Today/24h, Week/7d, Month/30d and Year/12m. Each pair remembers your choice until exit. At 14:35, the hourly 24h chart starts yesterday at 15:00 and includes the current partial hour. Calendar periods are the defaults.
 
-Press `Enter` for **Overview** or `2` for a larger **Trend** chart. Select an interval with `Up` or `Down`. Look for the underline and the `>` row with the date or time, tokens, and response count. A bar can combine several intervals when space is tight. You can still read each interval separately in the list.
+Press `V` in Overview to switch between these two layouts without reloading. These excerpts use synthetic data.
+
+```text
+A   Today by model
+    ▪ Atlas  ████······  400  40%     ▪ Iris  █·········  50  5%
+    ▪ Birch  ███·······  300  30%
+    ... stacked chart ...
+
+B   ... stacked chart ...
+    Today by model
+    ▪ Atlas              400  40%     ▪ Iris              50  5%
+    ▪ Birch              300  30%
+```
+
+The left column holds ranks 1–8 and the right holds 9–16. Narrow views use one column. **Other (rest)** combines later ranks. Squares match layers from bottom to top in range-wide rank order. Bar height measures total tokens. Narrow charts combine nearby intervals. In ASCII or monochrome, read the total bar and numeric shares. A `~` marks a shortened name.
+
+In local **Trend**, select a time with Up or Down. Press `i` to inspect layer amounts, including layers too small to draw. Use arrows to scroll and `i` to return. In **Breakdown**, `b` changes grouping and `i` reveals the full selected name and count. The compact view shows up to three actual models. For shares of 40%, 30%, 15%, 10% and 5%, it shows 40%, 30% and 15%. Percentages use the entire filtered total.
 
 ## Check Codex limits
 
@@ -38,21 +54,22 @@ Press `4`, select **Codex limits**, press `Space`, then `s`. This allows the off
 
 Press `5` for **Demand**. Set independent **7d voluntary cap (%)** and **5h voluntary cap (%)** in Settings. A cap of 25% reserves 75% of the named window. The official maximum remains 100% for each window.
 
-- The two usage graphs preserve separate observation runs; missing readings and resets are never bridged. Windows Desktop draws the same generated model as antialiased native solid and dashed lines, while terminals retain the solid Braille lines. If native composition fails, Windows Desktop restores the same frame’s Braille output without retaining a partial drawing. The muted `|` marker spans all five graph rows at the current time and remains visible at intersections, while `│` is reserved for the percentage axis. Each projection uses the pace over **Demand lookback (min)** and extends up to **Demand horizon (min)**, ending earlier at a confirmed reset or 100%. Both settings default to 360 minutes and accept 15 to 1,440 minutes.
+- Demand fixes each graph to the current reset cycle (7 days or 5 hours ending at reset). Weekly dates mark local midnight, with lighter lines at noon. The short graph labels local hours. Narrow views skip overlapping labels. Without a confirmed active cycle, the axis follows the available recent readings and projection. History retention still applies. The display can read up to 21,000 stored snapshots, independently of the forecast lookback.
+- The two usage graphs preserve separate observation runs; missing readings and resets are never bridged. Windows Desktop draws the same generated model as antialiased native solid and dashed lines, while terminals retain the solid Braille lines. If native composition fails, Windows Desktop restores the same frame’s Braille output without retaining a partial drawing. The muted `|` marker spans all five graph rows at the current time and remains visible at intersections, while `│` is reserved for the percentage axis. Each projection uses the pace over **Demand lookback (min)** and continues to 100% or the next reset, whichever comes first. **Demand horizon (min)** sets an intermediate estimate shown beside the end reason when it precedes the endpoint and fits on screen. Both settings default to 360 minutes and accept 15 to 1,440 minutes.
 - The Demand view shows the official reading and reset, elapsed time, budget to the cap, and conditional arrival times. `pp/h` means percentage points per hour. The short and medium lookbacks are up to 30 minutes and 3 hours for 5h, and 6 and 24 hours for 7d. Each needs observations at least one third of the requested span apart. The estimate uses the medium pace when supported and otherwise uses the short pace.
 - The projection starts at the last official reading. The displayed unused budget and its average pace use the last observed usage and the time left now. The pace cut and demand index include the estimated time since that reading. A reported restriction, a reached voluntary cap, and a projected crossing have separate labels. Overview shows the main alerts without interrupting input.
 - Enable **Adaptive forecast** to evaluate low, typical and high scenarios from the latest 28 days of comparable UTC weekday/hour observations and the live pace. Each future hour needs observations on at least three dates and an hour of total coverage. Any unsupported hour falls back to the basic forecast. The scenarios are conditional. A positive **Demand plan (min)** allocates each window’s voluntary budget to a continuous work block starting now. The plan reports caps separately and assesses only the portion before each confirmed reset.
 
 Press `6` for **Activity**. The heatmap shows 364 local calendar days, with Monday-to-Sunday rows and weeks across columns; narrow terminals and Windows Desktop wrap whole weeks into additional blocks. Windows Desktop uses 10–14 DIP native squares with 2–3 DIP gaps independently of the font’s character width, while the terminal keeps the text-cell heatmap. Blank padding is outside the 364-day range, `□` is a day with no matching record, and `░` is a recorded zero. Positive days use `▂`, `▄`, `▆`, and `█`, selected at the unrounded 25%, 50%, and 75% boundaries of the interpolated P95 of positive days. The summary keeps recorded days separate from positive days and shows the actual peak value and date. `p` and `m` apply provider and model filters, and `o` cycles the database project identifiers; every change recalculates the heatmap, P95, thresholds, legend, and summary. This is local log coverage. The Codex account total has its own coverage on Overview. Press `1` or `2` to return.
 
-Left/Right changes the displayed range within **Overview** and **Trend**. Trend shows the selected range, date bounds, effective interval and filter. Left/Right changes the aggregation period on **Breakdown**. Both Trend and Breakdown highlight the current range at the top.
+Left/Right moves through the shared day, week, month, and year range pairs in **Overview**, **Trend**, and **Breakdown**. Each pair remembers whether its calendar or rolling range was last selected. Trend shows the selected range, date bounds, effective interval and filter. Trend and Breakdown highlight the current range at the top.
 
 
 - **Codex 7d** shows the percentage **used** in the official seven-day window. At 0% the track is empty. At 100% it is full. A narrow terminal can show a shorter bar or just the number. The meter is independent of **Week**, log folders, model and provider filters.
 - Open **Overview** with `Enter` or hover. **Read** shows the last successful capture. **Reset** and the countdown come from the time Codex supplied. Times use the time zone in **Settings**, initially `Asia/Tokyo`. Use **Show 7d limit** and **Show 5h limit** to control which windows appear in Overview and compact views. Demand and online reads still use the available windows.
 - When Codex reports usage for only one window, the other shows **UNKNOWN** in the Overview and Demand details if that row is visible.
 - A single `!` or double `!!` next to a percentage marks your warning or critical threshold. Only Codex can say whether ordinary usage is allowed or a limit was reached. Neither the color nor the countdown determines that.
-- The dashboard checks on startup, every five minutes and after change notifications. Press `l` (lowercase L) to refresh or click **l Refresh** in **Overview** or **Diagnostics**. Closing details keeps checks running. The countdown changes locally without contacting Codex.
+- The dashboard checks on startup, every five minutes and after change notifications. Press `l` (lowercase L) to refresh. Closing details keeps checks running. The countdown changes locally without contacting Codex.
 - To refresh without opening the dashboard, run `.\toktock.exe quota --refresh`. To read the last verified result, run `.\toktock.exe quota`. Both honor the switch. The [read-only MCP tool](MCP_CONTRACT.md#codex-quota) also works with the dashboard closed.
 
 ### When a limit is missing or stale
@@ -85,10 +102,10 @@ These shortcuts apply outside **Settings** and text fields.
 | Pin or unpin | `Space` opens and pins **Overview** from the compact view. In a detail view, `Space` or `Enter` toggles the pin. |
 | Choose a view | `1` **Overview**, `2` **Trend**, `3` **Breakdown**, `4` **Settings**, `5` **Demand**, `6` **Activity**, `d` **Diagnostics**, `?` or `F1` **Help** |
 | Cycle views | `Tab` and `Shift+Tab` cycle through **Overview**, **Trend**, **Breakdown**, **Demand**, and **Diagnostics**. |
-| Change range | `Left` and `Right`, or `[` and `]`, change the range in the current **Overview** or **Trend** tab. In **Breakdown**, they switch between **Today**, **Week**, and **Month**. |
+| Change range | `Left` and `Right`, or `[` and `]`, move through the shared day, week, month, and year range pairs in **Overview**, **Trend**, and **Breakdown**. In **Overview**, `Up` and `Down` switch between the two ranges in the current pair. |
 | Change interval | `g` cycles through automatic, hourly, daily, weekly, and monthly intervals. |
 | Enter dates | Press `c`, enter a range such as `2026-05-01..2026-05-07`, then press `Enter`. Both dates count. |
-| Select an interval or scroll | `Up` and `Down`, `k` and `j`, `PageUp` and `PageDown`, or `Home` and `End` |
+| Select or scroll | In **Overview**, `Up` and `Down` switch ranges; `k` and `j`, `PageUp` and `PageDown`, or `Home` and `End` scroll. In **Trend**, `Up` and `Down` select a time interval. In **Breakdown**, they move through the rows. |
 | Change grouping | `b` cycles through model, provider, agent, and project. Agent groups distinguish parent and child activity. |
 | Filter | `p` changes the provider and clears the model filter. `m` cycles through up to 100 recent models. |
 | Clear filters | `0` shows all providers and models and resets the range, interval, period, and grouping. |
@@ -102,7 +119,7 @@ On terminals that report mouse movement, move the pointer inside the compact fra
 
 ### Trend ranges
 
-The 24-hour range includes the current hour. In zones where the UTC offset changes between hour boundaries, the chart can show an extra interval. The 7-day and 30-day ranges include today. The 12-week and 12-month ranges include the current week and month respectively.
+**Today**, **Week**, **Month**, and **Year** use their configured local calendar starts. **24h** covers 24 hourly buckets including the current hour. A daylight-saving transition can skip or repeat a local clock label without adding an interval. **7d** and **30d** include today. **12m** includes the current month. The older **12w** setting remains readable but is not part of the normal range cycle.
 
 Custom ranges can span up to 3,660 days. For long ranges, TokTock can switch to larger intervals if hourly or daily values would produce too many rows.
 
@@ -115,8 +132,6 @@ Press `Enter` to edit text. Use `Ctrl+U` to clear the field, `Enter` to accept t
 | Setting | Values |
 |---|---|
 | Time zone | An IANA name such as `Asia/Tokyo`, `America/New_York`, or `UTC`. Saving recalculates calendar boundaries. |
-| Extra idle emoji | Add faces separated by spaces. TokTock chooses a face at startup and after each scan. |
-| Scan emoji | One face shown during a scan. Clear the field to restore `🧐`. |
 | Refresh interval | 2 to 3,600 seconds. The default is 15. |
 | Collapse delay | 1 to 3,600 seconds. The default is 8. |
 | Visible metrics | Use `Space` to show or hide a period or the share row. Reorder visible items with `Left` and `Right`. Keep at least one period visible. |
@@ -125,13 +140,15 @@ Press `Enter` to edit text. Use `Ctrl+U` to clear the field, `Enter` to accept t
 | Quota refresh (s) | 30 to 3,600 seconds. The default is 300. |
 | Quota history (d) | 1 to 3,650 days. The default is 30. A successful save removes old readings in the relevant cache. The account usage cache keeps the latest reading for each verified user and workspace. |
 | Quota warning (%) and Quota critical (%) | Whole percentages from 1 to 100, with warning below critical. The defaults are 70 and 90. |
-| Model limit | 1 to 50. The default is 5. |
+| Breakdown model limit | 1 to 50. The default is 5. |
 
-You can also choose the starting view, grouping, provider, trend range, interval, and display units. Saving restores the configured defaults for the view's filters and range.
+You can also choose the starting view, grouping, provider, trend range, interval, and display units. Changes to display preferences keep the current filters and range.
 
 Token display defaults to SI prefixes above 1,000,000. Choose `scientific` for exponent notation or `exact` for full counts. The `decimal_places` setting controls precision from 0 to 6, with a default of 2. Existing `auto` settings use SI formatting. The `k` and `m` settings retain their previous behavior. Stored values and MCP responses remain unchanged.
 
-In the terminal's detailed view, the face changes beside the time zone. If the terminal is too narrow for both, TokTock shows the time zone first. ASCII borders use `:)` while idle and `:o` during scans. The default idle faces are 🙂 😒 🥺 😑 😐 🤑 🥳 🫪. To add faces directly in `config/config.toml`, set `extra_idle_emoji = ["🤓", "☺"]` in the existing `[ui]` section. To override the scan face, set `scan_emoji` in the same section. Each entry must be a single visible symbol that fits in at most two terminal cells. Desktop shows a scan marker beside the time zone and uses DirectWrite grayscale text.
+The old `extra_idle_emoji` and `scan_emoji` fields are ignored. Remove them when editing old configurations.
+
+Each calendar start is independent. Edit the existing `[general]` section. The defaults are `day_start = "00:00"`, `week_start = "Mon 00:00"`, `month_start = "01 00:00"` and `year_start = "01-01 00:00"`. Use whole hours in the configured time zone. Missing dates use the last day of that month.
 
 If you edit `config/config.toml` directly, the optional section below shows the defaults. Edit an existing section in place. The dashboard omits this section when all values match the defaults.
 
@@ -147,7 +164,7 @@ critical_percent = 90
 
 ### Adjust the logo, colors, and layout
 
-On the first **Overview** visit, the large wordmark pulses and holds for three seconds when it fits. It then shrinks and fades as the data moves up. A small T stays at the upper right if the content leaves room. In the compact view the violet T grows and recedes, followed by the cyan T, and both return to their resting size.
+On the first **Overview** visit, the large wordmark pulses and holds for three seconds when it fits. It fades in place, then the data moves up once. In the compact view the violet T grows and recedes, followed by the cyan T, and both return to their resting size.
 
 Press `4` and move to the logo settings below **Color depth**. Use `Space` to toggle a switch, `Enter` to edit a value, and `s` to save.
 
@@ -306,7 +323,7 @@ From the extracted folder, run `.\toktock.exe desktop`. You can also create a Wi
 - In Standard, `Esc` selects the compact view and shrinks the window. `Enter` restores Overview. Use the mouse wheel to read rows that extend below the window.
 - **F9** selects Overlay. It stays above standard windows. Toggle click-through or non-activating clicks independently. Click-through ignores all pointer input. Non-activating clicks keep the current application's keyboard focus.
 - **Ctrl+Alt+F9** hides or shows the window. **Ctrl+Alt+F10** restores input in Overlay or puts it back into click-through mode. If either shortcut is unavailable, the options that could make the window unreachable stay disabled. TokTock registers those two shortcuts with Windows and does not monitor other applications' keystrokes.
-- Adjust the font size from **Menu**, or choose **Opacity…** for live whole-window, background, and text/graph sliders. Use `Tab` and the arrow keys to adjust a slider with the keyboard. Set **Background** to `0%` for a clear background. Changes apply to the current window mode.
+- Adjust the font size from **Menu**, or choose **Opacity…** for live whole-window, background, and text/graph sliders. Use `Tab` and the arrow keys to adjust a slider with the keyboard. Set **Background** to `0%` for a clear background. Changes apply to the current window mode. **Clear** is the default. **Glass (experimental)** asks Windows to blur the background. Support varies with the compositor and transparency settings. If unavailable, check the reason shown with Clear. A successful request does not guarantee visible blur. The mode and time zone appear together in the title bar.
 - The desktop window saves geometry and options for each mode in `config/desktop.toml` and restores the last mode. It moves an off-screen window into a connected monitor's work area. Leave this file in place to keep your choices. The terminal does not depend on this file.
 
 One desktop window can use a portable folder at a time. Token collection, quota readings, updates, and MCP continue to follow the existing offline and opt-in rules.

@@ -36,6 +36,14 @@ impl Mode {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum BackgroundEffect {
+    #[default]
+    Clear,
+    Glass,
+}
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub(super) struct Profile {
@@ -53,6 +61,7 @@ pub(super) struct Profile {
     pub whole: u8,
     pub background: u8,
     pub ink: u8,
+    pub effect: BackgroundEffect,
     pub compact_fields: u8,
 }
 
@@ -72,6 +81,7 @@ impl Default for Profile {
             whole: 100,
             background: 100,
             ink: 100,
+            effect: BackgroundEffect::Clear,
             compact_fields: 0x0f,
         }
     }
@@ -175,5 +185,66 @@ mod tests {
         assert_eq!(prefs.profiles[0].background, 100);
         assert_eq!(home.read().unwrap(), cfg);
         drop(lock);
+    }
+
+    #[test]
+    fn legacy_profiles_default_to_clear_without_losing_opacity() {
+        let mut profile: Profile =
+            toml::from_str("whole = 20\nbackground = 0\nink = 100\n").unwrap();
+        profile.normalize();
+        assert_eq!(profile.effect, BackgroundEffect::Clear);
+        assert_eq!(
+            (profile.whole, profile.background, profile.ink),
+            (20, 0, 100)
+        );
+    }
+
+    #[test]
+    fn each_profile_preserves_its_effect_and_opacity_across_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path().into()).unwrap();
+        let _lock = home.lock("config/desktop.lock").unwrap();
+        home.init().unwrap();
+        let mut prefs = Preferences::default();
+        for (profile, (effect, background)) in prefs.profiles.iter_mut().zip([
+            (BackgroundEffect::Clear, 0),
+            (BackgroundEffect::Glass, 65),
+            (BackgroundEffect::Clear, 100),
+        ]) {
+            profile.effect = effect;
+            profile.background = background;
+        }
+        prefs.save(&home).unwrap();
+
+        let loaded = Preferences::load(&home).unwrap();
+        assert_eq!(loaded.profiles[0].effect, BackgroundEffect::Clear);
+        assert_eq!(loaded.profiles[1].effect, BackgroundEffect::Glass);
+        assert_eq!(loaded.profiles[2].effect, BackgroundEffect::Clear);
+        assert_eq!(
+            loaded.profiles.map(|profile| profile.background),
+            [0, 65, 100]
+        );
+    }
+
+    #[test]
+    fn effect_survives_normalization_and_a_failed_save_attempt() {
+        let mut profile: Profile =
+            toml::from_str("whole = 0\nbackground = 255\nink = 0\neffect = \"glass\"\n").unwrap();
+        profile.normalize();
+        assert_eq!(profile.effect, BackgroundEffect::Glass);
+        assert_eq!(
+            (profile.whole, profile.background, profile.ink),
+            (20, 100, 20)
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path().join("not-created")).unwrap();
+        let prefs = Preferences {
+            profiles: [profile, Profile::default(), Profile::default()],
+            ..Preferences::default()
+        };
+        assert!(prefs.save(&home).is_err());
+        assert_eq!(prefs.profiles[0].effect, BackgroundEffect::Glass);
+        assert_eq!(prefs.profiles[0].background, 100);
     }
 }

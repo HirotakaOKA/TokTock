@@ -439,7 +439,7 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
         terminal
             .draw(|frame| {
-                render::draw(frame, app);
+                render::draw_phase(frame, app, Some(render::Phase::Done));
             })
             .unwrap();
         let body = plain(terminal.backend().buffer());
@@ -448,10 +448,11 @@ mod tests {
         body
     }
 
-    fn sample_app() -> App {
+    fn sample_app_with_range(range: &str) -> App {
         let temp = tempfile::tempdir().unwrap();
         let home = Home::at(temp.path().to_owned()).unwrap();
         let mut cfg = Config::default();
+        cfg.ui.range = range.into();
         cfg.collectors.codex.enabled = false;
         cfg.collectors.claude_code.enabled = false;
         scan::scan(&home, &cfg, false).unwrap();
@@ -460,9 +461,392 @@ mod tests {
         app
     }
 
+    fn sample_app() -> App {
+        sample_app_with_range("today")
+    }
+
     #[test]
-    fn overview_intro_lifts_content_and_leaves_room_for_a_small_mark() {
+    fn overview_keeps_model_ranking_when_breakdown_group_changes() {
         let mut app = sample_app();
+        app.page = Page::Summary;
+        app.selection.by = crate::aggregate::Group::Provider;
+        let dashboard = app.data.as_mut().unwrap();
+        dashboard.selection.by = crate::aggregate::Group::Provider;
+        dashboard.ranking = vec![crate::aggregate::Row {
+            name: "codex".into(),
+            total: 80,
+            share: 1.0,
+            is_other: false,
+        }];
+        let body = screen(&mut app, 96, 30);
+        assert!(body.contains("Today by model"), "{body}");
+        assert!(!body.contains("Today by provider"), "{body}");
+    }
+
+    #[test]
+    fn provider_agent_and_project_breakdowns_return_to_model_overview_and_trend() {
+        use crate::aggregate::{Group, Row};
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let mut app = sample_app_with_range("24h");
+        app.page = Page::Models;
+        let dashboard = app.data.as_mut().unwrap();
+        dashboard.trend.total = 100;
+        dashboard.trend.events = 2;
+        dashboard.model_ranking = [("model-a", 80, 0.8), ("model-b", 20, 0.2)]
+            .into_iter()
+            .map(|(name, total, share)| Row {
+                name: name.into(),
+                total,
+                share,
+                is_other: false,
+            })
+            .collect();
+        for (index, total) in [(5, 80), (22, 20)] {
+            dashboard.series[index].total = total;
+            dashboard.series[index].events = 1;
+        }
+        dashboard.model_series = vec![vec![0, 0]; dashboard.series.len()];
+        dashboard.model_series[5] = vec![80, 0];
+        dashboard.model_series[22] = vec![0, 20];
+
+        for (group, group_name, row_name) in [
+            (Group::Provider, "provider", "codex"),
+            (Group::Agent, "agent", "root"),
+            (
+                Group::Project,
+                "project",
+                "0123456789abcdef0123456789abcdef",
+            ),
+        ] {
+            if app.page != Page::Models {
+                assert!(matches!(
+                    app.key(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::NONE)),
+                    Effect::Draw
+                ));
+            }
+            assert!(matches!(
+                app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::NONE)),
+                Effect::Query
+            ));
+            assert_eq!(app.selection.by, group);
+            let dashboard = app.data.as_mut().unwrap();
+            dashboard.selection.by = group;
+            dashboard.ranking = vec![Row {
+                name: row_name.into(),
+                total: 100,
+                share: 1.0,
+                is_other: false,
+            }];
+
+            let grouped = screen(&mut app, 96, 30);
+            assert!(
+                grouped.contains(&format!("24h by {group_name}")),
+                "{grouped}"
+            );
+            assert!(grouped.contains(row_name), "{grouped}");
+
+            assert!(matches!(
+                app.key(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE)),
+                Effect::Draw
+            ));
+            let trend = screen(&mut app, 96, 30);
+            assert!(trend.contains("Range 24h"), "{trend}");
+            assert!(trend.contains("100 tokens"), "{trend}");
+
+            assert!(matches!(
+                app.key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE)),
+                Effect::Draw
+            ));
+            let overview = screen(&mut app, 96, 30);
+            assert!(overview.contains("24h by model"), "{overview}");
+            assert!(
+                !overview.contains(&format!("24h by {group_name}")),
+                "{overview}"
+            );
+            assert!(overview.contains("model-a"), "{overview}");
+        }
+    }
+
+    fn usage_fixture(
+        rows: &[(&str, &str, &str, i64)],
+    ) -> (tempfile::TempDir, rusqlite::Connection, App) {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path().to_owned()).unwrap();
+        let mut cfg = home.init().unwrap();
+        cfg.general.timezone = "UTC".parse().unwrap();
+        cfg.ui.range = "today".into();
+        let db = db::writer(&home.database(&cfg).unwrap()).unwrap();
+        db.execute_batch(
+            "INSERT INTO sources(id,path_key,root_key,provider)
+            VALUES(1,'a','root','codex'),(2,'b','root','claude_code')",
+        )
+        .unwrap();
+        for (i, &(at, provider, model, total)) in rows.iter().enumerate() {
+            db.execute(
+                "INSERT INTO records(source_id,ordinal,provider,event_key,session_key,agent,
+                time_ms,model,input_uncached,cache_read,cache_write,output,reasoning,
+                quality,kind,finalized,epoch,revision,chosen)
+                VALUES(CASE ?2 WHEN 'codex' THEN 1 ELSE 2 END,?1,?2,printf('%032x',?1),'fixture',
+                'root',?3,?4,?5,0,0,0,0,'confirmed','record',1,1,'fixture',1)",
+                (
+                    i,
+                    provider,
+                    at.parse::<Timestamp>().unwrap().as_millisecond(),
+                    model,
+                    total,
+                ),
+            )
+            .unwrap();
+        }
+        let mut app = App::new(cfg, false);
+        app.page = Page::Summary;
+        (dir, db, app)
+    }
+
+    #[test]
+    fn rapid_range_changes_keep_filtered_results_after_late_reply_and_compact_restore() {
+        use crate::domain::Provider;
+        use crossterm::event::{KeyCode::*, KeyEvent, KeyModifiers};
+        let now: Timestamp = "2026-12-26T12:00:00Z".parse().unwrap();
+        let (_dir, db, mut app) = usage_fixture(&[
+            ("2026-12-25T18:00:00Z", "codex", "model-a", 456),
+            ("2026-12-26T01:00:00Z", "codex", "model-a", 123),
+            ("2026-12-26T01:00:00Z", "codex", "model-b", 789),
+            ("2026-12-26T01:00:00Z", "claude_code", "model-a", 918),
+        ]);
+        let key = |app: &mut App, code| app.key(KeyEvent::new(code, KeyModifiers::NONE));
+        for mode in [
+            quota::Status::Unavailable,
+            quota::Status::Available,
+            quota::Status::Error,
+        ] {
+            app.cfg.quota.enabled = mode != quota::Status::Unavailable;
+            app.cfg.quota.account_usage = app.cfg.quota.enabled;
+            app.quota = match mode {
+                quota::Status::Available => {
+                    let mut view = quota::View::default();
+                    view.weekly = Some(quota::Window {
+                        used_percent: Some(37),
+                        ..Default::default()
+                    });
+                    view.captured_at = Some(Timestamp::now().as_second());
+                    view.account.captured_at = view.captured_at;
+                    view.account.usage = Some(
+                        serde_json::from_value(serde_json::json!({
+                            "summary": {"lifetime_tokens": 987654}
+                        }))
+                        .unwrap(),
+                    );
+                    view
+                }
+                quota::Status::Error => quota::View::network_error(),
+                _ => quota::View::default(),
+            };
+            let online = app.quota.clone();
+            assert_eq!(
+                online.status(app.cfg.quota, Timestamp::now().as_second()),
+                mode
+            );
+            app.selection = Selection::new(&app.cfg);
+            let old = Dashboard::read(&db, &app.cfg, app.selection.clone(), now).unwrap();
+            assert_eq!(old.trend.total, 1830);
+            app.selection.provider = Some(Provider::Codex);
+            app.selection.model = Some("model-a".into());
+            let activity = |a: &App| {
+                let mut selected = a.selection.clone();
+                selected.activity = true;
+                Dashboard::read(&db, &a.cfg, selected, now)
+                    .unwrap()
+                    .activity_days
+            };
+            let daily = activity(&app);
+            assert_eq!(daily.iter().map(|b| b.total).sum::<i64>(), 579);
+            let (requests, rx) = mpsc::channel();
+            let (tx, results) = mpsc::channel();
+            let mut reader = Reader {
+                requests,
+                results,
+                latest: 0,
+            };
+            for code in [Right, Right, Left, Left, Down] {
+                assert!(matches!(key(&mut app, code), Effect::Query));
+                reader.request(&mut app);
+            }
+            let (version, cfg, requested) = rx.try_iter().last().unwrap();
+            assert_eq!(version, 5);
+            assert_eq!(requested.range.label(), "24h");
+            let latest = Dashboard::read(&db, &cfg, requested, now).unwrap();
+            assert_eq!(
+                (
+                    latest.summary.today.total,
+                    latest.summary.week.total,
+                    latest.summary.month.total
+                ),
+                (123, 579, 579)
+            );
+            tx.send((version, Ok(latest))).unwrap();
+            assert!(reader.receive(&mut app));
+            let assert_views = |app: &mut App| {
+                for code in [Char('1'), Esc, Enter, Char('2'), Char('3'), Char('1')] {
+                    assert!(matches!(key(app, code), Effect::Draw));
+                    let d = app.data.as_ref().unwrap();
+                    assert_eq!(d.selection, app.selection);
+                    assert_eq!(d.trend.total, 579);
+                    let compact = app.page == Page::Compact;
+                    let body = if compact {
+                        screen(app, 76, 5)
+                    } else {
+                        screen(app, 120, 48)
+                    };
+                    assert!(body.contains("24h") && body.contains("579"), "{body}");
+                    if compact {
+                        assert!(body.contains("model-a") && body.contains("100%"), "{body}");
+                    }
+                    assert_eq!(app.quota, online);
+                }
+            };
+            assert_views(&mut app);
+            tx.send((1, Ok(old))).unwrap();
+            assert!(!reader.receive(&mut app));
+            assert_views(&mut app);
+            assert_eq!(activity(&app), daily);
+        }
+    }
+
+    #[test]
+    fn esc_compact_shows_real_top_three_over_the_full_total_even_at_narrow_widths() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let at = "2026-12-26T12:00:00Z";
+        for count in [0, 1, 2, 3, 4, 5, 18] {
+            let names = ["Other", "Beta", "Gamma", "Delta", "Echo"];
+            let totals = [40, 30, 15, 10, 5];
+            let models: Vec<_> = (0..count)
+                .map(|i| {
+                    names
+                        .get(i)
+                        .map_or_else(|| format!("extra{i}"), |s| s.to_string())
+                })
+                .collect();
+            let rows: Vec<_> = models
+                .iter()
+                .enumerate()
+                .map(|(i, model)| {
+                    (
+                        at,
+                        "codex",
+                        model.as_str(),
+                        totals.get(i).copied().unwrap_or(0),
+                    )
+                })
+                .collect();
+            let (_dir, db, mut app) = usage_fixture(&rows);
+            let data =
+                Dashboard::read(&db, &app.cfg, app.selection.clone(), at.parse().unwrap()).unwrap();
+            if count > 16 {
+                assert_eq!(data.model_ranking.len(), 17);
+                assert!(data.model_ranking[16].is_other);
+                for limit in [1, 5, 16, 50] {
+                    let mut cfg = app.cfg.clone();
+                    cfg.ui.max_models = limit;
+                    let result =
+                        Dashboard::read(&db, &cfg, app.selection.clone(), at.parse().unwrap())
+                            .unwrap();
+                    assert_eq!(
+                        serde_json::json!(result.model_ranking),
+                        serde_json::json!(data.model_ranking)
+                    );
+                    assert_eq!(result.model_series, data.model_series);
+                    assert_eq!(
+                        result.ranking.len(),
+                        limit.min(count) + usize::from(limit < count)
+                    );
+                    for (i, row) in result.ranking.iter().enumerate() {
+                        let rest = i == limit;
+                        let value = if rest {
+                            totals.iter().skip(i).sum()
+                        } else {
+                            totals.get(i).copied().unwrap_or(0)
+                        };
+                        assert_eq!(row.is_other, rest);
+                        assert_eq!(row.total, value);
+                        assert_eq!(row.share, value as f64 / 100.);
+                    }
+                }
+            }
+            app.data = Some(data);
+            app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+            assert_eq!(app.page, Page::Compact);
+            for (w, h) in [(30, 8), (76, 5)] {
+                let body = screen(&mut app, w, h);
+                let denominator: i64 = totals.iter().take(count).sum();
+                if count == 0 {
+                    assert!(body.contains("No data"), "{body}");
+                }
+                for (i, name) in names.iter().enumerate() {
+                    let visible = i < count.min(3);
+                    assert_eq!(body.matches(name).count(), usize::from(visible), "{body}");
+                    if visible {
+                        let share = format!("{:.0}%", totals[i] as f64 * 100. / denominator as f64);
+                        let row = body.lines().find(|line| line.contains(name)).unwrap();
+                        assert!(row.split_once(name).unwrap().1.contains(&share), "{body}");
+                    }
+                }
+                assert!(!body.contains("extra"), "{body}");
+            }
+        }
+    }
+
+    #[test]
+    fn reader_ignores_old_range_and_filter_responses() {
+        use crate::{
+            config::Home,
+            dashboard::{Dashboard, Range, Selection},
+            domain::Provider,
+        };
+        use std::sync::mpsc;
+
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path().to_owned()).unwrap();
+        let cfg = home.init().unwrap();
+        let db = crate::db::writer(&home.database(&cfg).unwrap()).unwrap();
+        let now = "2026-12-26T12:00:00Z".parse().unwrap();
+        let old = Dashboard::read(&db, &cfg, Selection::new(&cfg), now).unwrap();
+        let mut latest_selection = Selection::new(&cfg);
+        latest_selection.range = Range::Preset(
+            crate::config::Ui::RANGES
+                .iter()
+                .position(|&range| range == "24h")
+                .unwrap(),
+        );
+        latest_selection.provider = Some(Provider::Codex);
+        latest_selection.model = Some("model-a".into());
+        let latest = Dashboard::read(&db, &cfg, latest_selection.clone(), now).unwrap();
+        let (requests, _pending_requests) = mpsc::channel();
+        let (results_tx, results) = mpsc::channel();
+        let reader = Reader {
+            requests,
+            results,
+            latest: 2,
+        };
+        let mut app = App::new(cfg, false);
+        app.selection = latest_selection;
+        app.pending_query = true;
+
+        results_tx.send((1, Ok(old))).unwrap();
+        assert!(!reader.receive(&mut app));
+        assert!(app.pending_query);
+        assert!(app.data.is_none());
+
+        results_tx.send((2, Ok(latest))).unwrap();
+        assert!(reader.receive(&mut app));
+        assert!(!app.pending_query);
+        assert_eq!(app.data.as_ref().unwrap().selection, app.selection);
+    }
+
+    #[test]
+    fn overview_intro_fades_in_place_then_reclaims_the_logo_once() {
+        let mut app = sample_app_with_range("7d");
         app.desktop_colors = true;
         app.cfg.ui.color = "truecolor".into();
         if !palette::Palette::with_native_color(&app.cfg.ui, true).can_animate() {
@@ -494,13 +878,38 @@ mod tests {
                 .position(|line| line.contains("Range 7 days"))
                 .unwrap()
         };
+        let middle = draw(
+            &mut terminal,
+            &mut app,
+            &mut motion,
+            entered + Duration::from_millis(3350),
+        );
+        assert_eq!(row(&middle), row(&opening));
+        assert_eq!(
+            middle.lines().take(row(&middle)).collect::<Vec<_>>(),
+            opening.lines().take(row(&opening)).collect::<Vec<_>>()
+        );
+        let last = draw(
+            &mut terminal,
+            &mut app,
+            &mut motion,
+            entered + Duration::from_millis(3699),
+        );
+        assert_eq!(row(&last), row(&opening));
+        assert!(
+            !last
+                .lines()
+                .skip(3)
+                .take(5)
+                .any(|s| s.contains(['▀', '▄', '█']))
+        );
         let settled_at = entered + Duration::from_secs(4);
         let settled = draw(&mut terminal, &mut app, &mut motion, settled_at);
         assert_eq!(row(&opening) - row(&settled), 5);
         assert!(motion.deadline().is_none());
         let cells = terminal.backend().buffer();
         assert!(
-            (2..=6).any(|y| (88..=93).any(|x| matches!(cells[(x, y)].symbol(), "▀" | "▄" | "█")))
+            !(2..=6).any(|y| (88..=93).any(|x| matches!(cells[(x, y)].symbol(), "▀" | "▄" | "█")))
         );
 
         app.page = Page::Trend;
@@ -511,9 +920,9 @@ mod tests {
     }
 
     #[test]
-    fn overview_intro_uses_a_static_mark_at_low_color_depths() {
+    fn overview_skips_intro_without_a_residual_mark_at_low_color_depths() {
         for color in ["16", "mono"] {
-            let mut app = sample_app();
+            let mut app = sample_app_with_range("7d");
             app.page = Page::Summary;
             app.cfg.ui.color = color.into();
             let mut motion = render::Motion::default();
@@ -531,112 +940,176 @@ mod tests {
             let buffer = terminal.backend().buffer();
             assert!(plain(buffer).contains("Range 7 days"), "{color}");
             assert!(
-                (1..=6).any(|y| (88..=93).any(|x| buffer[(x, y)].symbol() == "#")),
-                "missing static logo in {color}"
+                !(1..=6).any(|y| (88..=93).any(|x| buffer[(x, y)].symbol() == "#")),
+                "unexpected residual logo in {color}"
             );
         }
     }
 
     #[test]
-    fn changing_scan_emoji_keeps_the_timezone_and_overview_in_place() {
-        use crate::config::Ui;
-
-        let mut app = sample_app();
-        app.page = Page::Summary;
-        let locate = |body: &str, needle: &str| {
-            body.lines()
-                .enumerate()
-                .find_map(|(row, line)| {
-                    line.split_once(needle)
-                        .map(|(prefix, _)| (row, prefix.width()))
-                })
-                .unwrap_or_else(|| panic!("{needle} is missing from:\n{body}"))
-        };
-        let modes = [
-            (None, "rounded", "Asia/Tokyo"),
-            (
-                Some("長いモデル名-version-with-suffix"),
-                "rounded",
-                "America/Argentina/Buenos_Aires",
-            ),
-            (None, "ascii", "Asia/Tokyo"),
-        ];
-        for (model, border, zone) in modes {
-            app.selection.model = model.map(str::to_owned);
-            app.data.as_mut().unwrap().selection = app.selection.clone();
-            app.cfg.ui.border = border.into();
-            app.cfg.general.timezone = zone.parse().unwrap();
-            let zone_prefix = &zone[..8];
-            let ascii = palette::Palette::new(&app.cfg.ui).ascii;
-            for width in 22..=96 {
-                app.set_scanning(false);
-                app.failure = None;
-                app.pending_query = false;
-                let idle = screen(&mut app, width, 26);
-                let expected = (locate(&idle, zone_prefix), locate(&idle, "Trend  ").0);
-                for face in Ui::IDLE_EMOJI.into_iter().chain(["☺", "👩‍💻"]) {
-                    app.idle_emoji = face.into();
-                    let body = screen(&mut app, width, 26);
-                    assert_eq!(
-                        (locate(&body, zone_prefix), locate(&body, "Trend  ").0),
-                        expected,
-                        "{width} columns, {zone}, {face}"
-                    );
-                    if width == 96 {
-                        assert!(body.contains(if ascii { ":)" } else { face }));
-                    }
-                }
-                app.set_scanning(true);
-                for face in [Ui::SCAN_EMOJI, "☺"] {
-                    app.cfg.ui.scan_emoji = face.into();
-                    app.pending_query = true;
-                    let body = screen(&mut app, width, 26);
-                    assert_eq!(
-                        (locate(&body, zone_prefix), locate(&body, "Trend  ").0),
-                        expected
-                    );
-                    assert!(!body.contains("scanning") && !body.contains("Updating"));
-                    if width == 96 {
-                        assert!(body.contains(if ascii { ":o" } else { face }));
-                    }
-                }
-                app.set_scanning(false);
-                app.failure = Some("Fixture scan failed".into());
-                let failed = screen(&mut app, width, 26);
-                assert_eq!(
-                    (locate(&failed, zone_prefix), locate(&failed, "Trend  ").0),
-                    expected
-                );
-            }
+    fn account_arrows_and_unrelated_preferences_preserve_local_range() {
+        use crossterm::event::{KeyCode::*, KeyEvent, KeyModifiers};
+        let mut a = sample_app_with_range("today");
+        let press = |a: &mut App, c| a.key(KeyEvent::new(c, KeyModifiers::NONE));
+        for key in [Char('1'), Down, Right, Char('2'), Char('a')] {
+            press(&mut a, key);
         }
+        assert!(a.trend_account);
+        let before = a.selection.clone();
+        for key in [Left, Right, Char('['), Char(']')] {
+            assert!(matches!(press(&mut a, key), state::Effect::None));
+            assert_eq!(a.selection, before);
+        }
+        press(&mut a, Char('4'));
+        let previous = a.data.take();
+        let mut cfg = a.cfg.clone();
+        cfg.ui.color = "mono".into();
+        a.saved(cfg);
+        assert_eq!(a.selection, before);
+        press(&mut a, Left);
+        assert_eq!(a.selection.range.label(), "24h");
+        a.data = previous;
+        a.data.as_mut().unwrap().models = vec!["stale".into()];
+        press(&mut a, Char('p'));
+        press(&mut a, Char('m'));
+        assert!(a.selection.model.is_none());
     }
 
     #[test]
-    fn idle_emoji_is_held_until_scanning_finishes_and_can_use_added_faces() {
-        use crate::config::Ui;
-
-        let mut cfg = Config::default();
-        cfg.ui.extra_idle_emoji.push("🤓".into());
-        fastrand::seed(42);
-        let mut app = App::new(cfg, false);
-        let mut seen = std::collections::HashSet::new();
-        for _ in 0..128 {
-            let current = app.scan_status_emoji(false).to_owned();
-            seen.insert(current.clone());
-            app.set_scanning(false);
-            assert_eq!(app.scan_status_emoji(false), current);
-            app.set_scanning(true);
-            assert_eq!(app.scan_status_emoji(false), Ui::SCAN_EMOJI);
-            app.set_scanning(false);
-        }
-        assert_eq!(
-            seen,
-            Ui::IDLE_EMOJI
-                .into_iter()
-                .chain(["🤓"])
-                .map(str::to_owned)
-                .collect()
+    fn small_trend_and_item_details_retain_tiny_layers_and_long_names() {
+        use crossterm::event::{KeyCode::*, KeyEvent, KeyModifiers};
+        let mut a = sample_app_with_range("24h");
+        let press = |a: &mut App, c| a.key(KeyEvent::new(c, KeyModifiers::NONE));
+        let d = a.data.as_mut().unwrap();
+        let name = "very-long-name-".repeat(6) + "tail";
+        d.model_ranking = vec![crate::aggregate::Row {
+            name: name.clone(),
+            total: 1,
+            share: 1.,
+            is_other: false,
+        }];
+        d.ranking = d.model_ranking.clone();
+        d.ranking.push(crate::aggregate::Row {
+            name: "Second".into(),
+            total: 1,
+            share: 0.5,
+            is_other: false,
+        });
+        d.model_series = vec![vec![1]; d.series.len()];
+        press(&mut a, Char('2'));
+        let selected = screen(&mut a, 76, 5);
+        assert!(
+            selected.contains("> ") && selected.contains("events"),
+            "{selected}"
         );
+        press(&mut a, Char('i'));
+        let detail = screen(&mut a, 40, 12);
+        assert!(
+            detail.contains("1  very") && detail.contains("tail"),
+            "{detail}"
+        );
+        press(&mut a, Char('3'));
+        press(&mut a, Down);
+        assert!(screen(&mut a, 76, 5).contains("Second"));
+        press(&mut a, Char('i'));
+        assert!(screen(&mut a, 76, 5).contains("Second"));
+        press(&mut a, Char('i'));
+        press(&mut a, End);
+        press(&mut a, Char('1'));
+        press(&mut a, Char('3'));
+        assert_eq!((a.scroll, a.model_cursor), (0, 0));
+        press(&mut a, Char('i'));
+        assert!(screen(&mut a, 40, 12).contains("tail"));
+    }
+
+    #[test]
+    fn overview_v_is_a_local_redraw_and_scroll_survives_pending_breakdown() {
+        use crossterm::event::{KeyCode::*, KeyEvent, KeyEventKind, KeyModifiers as M};
+        let mut a = sample_app();
+        a.page = Page::Summary;
+        let initial = a.selection.clone();
+        let data = a.data.as_ref().unwrap() as *const _;
+        assert!(!a.legend_below);
+        for (ch, mods) in [('v', M::NONE), ('V', M::SHIFT), ('V', M::NONE)] {
+            let before = a.legend_below;
+            assert!(matches!(
+                a.key(KeyEvent::new(Char(ch), mods)),
+                state::Effect::Draw
+            ));
+            assert_ne!(a.legend_below, before);
+            assert_eq!(a.selection, initial);
+            assert_eq!(data, a.data.as_ref().unwrap() as *const _);
+        }
+        for mods in [M::ALT, M::CONTROL, M::SUPER] {
+            a.key(KeyEvent::new(Char('v'), mods));
+        }
+        a.key(KeyEvent::new_with_kind(
+            Char('v'),
+            M::NONE,
+            KeyEventKind::Repeat,
+        ));
+        assert!(a.legend_below);
+        a.key(KeyEvent::new(Char('3'), M::NONE));
+        a.key(KeyEvent::new(Char('v'), M::NONE));
+        assert!(a.legend_below);
+        a.key(KeyEvent::new(Down, M::NONE));
+        a.key(KeyEvent::new(Right, M::NONE));
+        assert!(screen(&mut a, 44, 8).contains("Updating"));
+        assert_eq!(a.scroll, 1);
+        a.failure = Some("failed".into());
+        assert!(screen(&mut a, 44, 8).contains("Cannot load"));
+        assert_eq!(a.scroll, 1);
+        a.failure = None;
+        a.data.as_mut().unwrap().selection = a.selection.clone();
+        screen(&mut a, 44, 8);
+        assert_eq!(a.scroll, 1);
+    }
+
+    #[test]
+    fn scan_keeps_display_stable_and_refresh_is_keyboard_only() {
+        use crossterm::event::{
+            KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+        };
+        let mut app = sample_app();
+        app.page = Page::Summary;
+        app.cfg.quota.enabled = true;
+        for width in [56, 96, 120] {
+            for border in ["ascii", "rounded"] {
+                app.cfg.ui.border = border.into();
+                let mut term = Terminal::new(TestBackend::new(width, 32)).unwrap();
+                app.set_scanning(false);
+                term.draw(|f| {
+                    render::draw(f, &mut app);
+                })
+                .unwrap();
+                let before = plain(term.backend().buffer());
+                app.set_scanning(true);
+                term.draw(|f| {
+                    render::draw(f, &mut app);
+                })
+                .unwrap();
+                let after = plain(term.backend().buffer());
+                assert_eq!(before, after);
+                assert!(!after.contains("l Refresh") && !after.contains("! d Issues"));
+                for column in 1..width - 1 {
+                    assert!(matches!(
+                        app.mouse(MouseEvent {
+                            kind: MouseEventKind::Down(MouseButton::Left),
+                            column,
+                            row: 0,
+                            modifiers: KeyModifiers::NONE
+                        }),
+                        state::Effect::None
+                    ));
+                }
+            }
+        }
+        assert!(matches!(
+            app.key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE)),
+            state::Effect::RefreshLimits
+        ));
+        app.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE));
+        assert_eq!(app.page, Page::Diagnostics);
     }
 
     #[test]
@@ -647,7 +1120,8 @@ mod tests {
         d.summary.today.total = 12345;
         d.summary.week.total = 100000;
         d.summary.month.total = 345678;
-        d.weekly = [
+        d.trend.total = 100000;
+        d.model_ranking = [
             ("日本語の長いモデル名-large", 68000),
             ("日本語の長いモデル名-fast", 31990),
             ("small", 10),
@@ -660,7 +1134,7 @@ mod tests {
             is_other: false,
         })
         .collect();
-        d.ranking = d.weekly.clone();
+        d.ranking = d.model_ranking.clone();
         for (w, h) in [
             (76, 5),
             (47, 5),
@@ -749,7 +1223,6 @@ mod tests {
             present(&mut terminal, &mut clock, &mut app, at);
             present(&mut sparse, &mut late, &mut app, at);
             let rest = visible_buffer(&terminal);
-            let target = app.quota_target;
             let start = clock.deadline().unwrap();
             assert_eq!(start - at, Duration::from_nanos(1_000_000_000 / 24));
             for ms in [50, 90, 135, 169] {
@@ -765,7 +1238,6 @@ mod tests {
             assert_eq!(visible_buffer(&sparse), moving);
             assert_ne!(moving, rest);
             present(&mut terminal, &mut clock, &mut app, now);
-            assert_eq!(target, app.quota_target);
             assert_eq!(clock.deadline(), late.deadline());
             let end = at + Duration::from_millis(end);
             clock.tick(&mut terminal, end).unwrap();

@@ -329,6 +329,46 @@ fn nullable_limit_owner_keeps_windows_and_checks_any_present_user() {
 }
 
 #[test]
+fn demand_cycle_uses_stored_week_and_extends_to_full_usage() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = Home::at(temp.path().into()).unwrap();
+    let key = owner("alice-private", "north");
+    let cfg = Quota {
+        demand_lookback_minutes: 15,
+        ..Quota::default()
+    };
+    let mut data = sample();
+    for (at, used) in [(600000, 4), (999400, 31), (1000000, 32)] {
+        data["rateLimitsByLimitId"]["codex"]["primary"]["usedPercent"] = json!(used);
+        store::save(&home, &key, &Snapshot::read(&key, &data).unwrap(), at, cfg).unwrap();
+    }
+    let mut view = store::load(&home, &key, cfg).unwrap().unwrap();
+    let (plot, bounds) = view.cycle_chart(cfg, 1000000, true);
+    assert_eq!(bounds, Some((595200, 1200000)));
+    assert_eq!(plot.segments.len(), 2);
+    assert_eq!(plot.segments[0][0].at, 600000);
+    let recent = view.demand_chart(cfg, 1000000, true, 900, 21600);
+    let (start, end) = plot.projection.unwrap();
+    let (prior, limited) = recent.projection.unwrap();
+    assert_eq!(start, prior);
+    assert_eq!((limited.at, limited.used), (1021600, 68.0));
+    assert_eq!((end.at, end.used), (1040800, 100.0));
+    assert_eq!(
+        (end.used - start.used) * (limited.at - start.at) as f64,
+        (limited.used - start.used) * (end.at - start.at) as f64
+    );
+    assert_eq!(recent.segments.len(), 1);
+    assert_eq!(view.cycle_chart(cfg, 1200000, true).1, None);
+    view.weekly.as_mut().unwrap().resets_at = None;
+    assert_eq!(view.cycle_chart(cfg, 1000000, true).1, None);
+    view.short_term.as_mut().unwrap().resets_at = Some(1001800);
+    assert_eq!(
+        view.cycle_chart(cfg, 1000000, false).1,
+        Some((983800, 1001800))
+    );
+}
+
+#[test]
 fn transactional_history_dedup_isolation_retention_and_failed_refresh() {
     let temp = tempfile::tempdir().unwrap();
     let home = Home::at(temp.path().into()).unwrap();
@@ -792,6 +832,29 @@ fn demand_chart_stops_actuals_at_the_latest_read_and_caps_the_projection() {
             .projection
             .is_none()
     );
+
+    let preview = Quota {
+        demand_lookback_minutes: 30,
+        demand_horizon_minutes: 15,
+        ..cfg
+    };
+    view.short_term = Some(window(60, now + 7200));
+    view.history[1] = vec![sample(600, Some(window(55, now + 7200)))];
+    let end = view
+        .cycle_chart(preview, now + 60, false)
+        .0
+        .projection
+        .unwrap()
+        .1;
+    assert_eq!((end.at, end.used), (now + 4800, 100.0));
+    view.history[1][0].window = Some(window(59, now + 7200));
+    let end = view
+        .cycle_chart(preview, now + 60, false)
+        .0
+        .projection
+        .unwrap()
+        .1;
+    assert_eq!((end.at, end.used), (now + 7200, 72.0));
 }
 
 #[test]

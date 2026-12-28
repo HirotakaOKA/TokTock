@@ -24,9 +24,84 @@ pub struct Palette {
     shadow: Option<Style>,
     pub periods: [Style; 3],
     pub series: [Style; 4],
+    models: &'static [Color],
     pub ascii: bool,
     wave: Option<Wave>,
 }
+
+// Match the Overview and Trend legends. Keep all 16 indexed swatches distinct.
+const DARK_MODELS: [Color; 16] = [
+    Color::from_u32(0x7BB1FF),
+    Color::from_u32(0xBC9BFF),
+    Color::from_u32(0xC2F677),
+    Color::from_u32(0xA9EBFF),
+    Color::from_u32(0xFFB27D),
+    Color::from_u32(0xF58FC2),
+    Color::from_u32(0x57D9B3),
+    Color::from_u32(0xFFD372),
+    Color::from_u32(0x9295FF),
+    Color::from_u32(0xE7B5FF),
+    Color::from_u32(0x99CC68),
+    Color::from_u32(0x46C2ED),
+    Color::from_u32(0xFF928C),
+    Color::from_u32(0xE58CEC),
+    Color::from_u32(0x98E2C9),
+    Color::from_u32(0xE5C98A),
+];
+const LIGHT_MODELS: [Color; 16] = [
+    Color::from_u32(0x204DA3),
+    Color::from_u32(0x5834A7),
+    Color::from_u32(0x385D03),
+    Color::from_u32(0x075269),
+    Color::from_u32(0x984512),
+    Color::from_u32(0x9B2E68),
+    Color::from_u32(0x006553),
+    Color::from_u32(0x805000),
+    Color::from_u32(0x4049B6),
+    Color::from_u32(0x78368A),
+    Color::from_u32(0x516A1E),
+    Color::from_u32(0x006189),
+    Color::from_u32(0xA33336),
+    Color::from_u32(0x933D96),
+    Color::from_u32(0x27654B),
+    Color::from_u32(0x70541F),
+];
+const DARK_INDEXED: [Color; 16] = [
+    Color::Indexed(111),
+    Color::Indexed(141),
+    Color::Indexed(156),
+    Color::Indexed(153),
+    Color::Indexed(216),
+    Color::Indexed(211),
+    Color::Indexed(79),
+    Color::Indexed(221),
+    Color::Indexed(105),
+    Color::Indexed(183),
+    Color::Indexed(113),
+    Color::Indexed(75),
+    Color::Indexed(210),
+    Color::Indexed(177),
+    Color::Indexed(116),
+    Color::Indexed(186),
+];
+const LIGHT_INDEXED: [Color; 16] = [
+    Color::Indexed(25),
+    Color::Indexed(61),
+    Color::Indexed(58),
+    Color::Indexed(23),
+    Color::Indexed(94),
+    Color::Indexed(89),
+    Color::Indexed(29),
+    Color::Indexed(130),
+    Color::Indexed(62),
+    Color::Indexed(96),
+    Color::Indexed(64),
+    Color::Indexed(24),
+    Color::Indexed(131),
+    Color::Indexed(97),
+    Color::Indexed(59),
+    Color::Indexed(100),
+];
 
 impl Palette {
     pub fn new(ui: &Ui) -> Self {
@@ -35,7 +110,6 @@ impl Palette {
 
     pub fn with_native_color(ui: &Ui, native: bool) -> Self {
         let ascii = ui.border == "ascii" || std::env::var("TERM").is_ok_and(|s| s == "dumb");
-        let light = ui.theme == "light";
         let auto = if native {
             "truecolor"
         } else {
@@ -47,8 +121,13 @@ impl Palette {
             }
         };
         let depth = if ui.color == "auto" { auto } else { &ui.color };
+        Self::resolved(ui, ascii, depth, std::env::var_os("NO_COLOR").is_some())
+    }
+
+    pub(super) fn resolved(ui: &Ui, ascii: bool, depth: &str, no_color: bool) -> Self {
+        let light = ui.theme == "light";
         let bold = Modifier::BOLD;
-        if ui.theme == "mono" || depth == "mono" || std::env::var_os("NO_COLOR").is_some() {
+        if ui.theme == "mono" || depth == "mono" || no_color {
             let base = Style::default();
             let accent = base.add_modifier(bold);
             return Self {
@@ -65,6 +144,7 @@ impl Palette {
                 shadow: None,
                 periods: [accent; 3],
                 series: [accent; 4],
+                models: &[],
                 ascii,
                 wave: None,
             };
@@ -169,6 +249,13 @@ impl Palette {
             shadow: Some(base.fg(shade)),
             periods: [lime, blue, violet].map(|color| base.fg(color).bg(panel)),
             series: [blue, violet, lime, cyan].map(|color| base.fg(color)),
+            models: match (depth, light) {
+                ("truecolor", false) => &DARK_MODELS,
+                ("truecolor", true) => &LIGHT_MODELS,
+                ("256", false) => &DARK_INDEXED,
+                ("256", true) => &LIGHT_INDEXED,
+                _ => &[],
+            },
             ascii,
             wave: (!ascii && matches!(depth, "truecolor" | "256")).then_some(Wave {
                 light,
@@ -176,6 +263,22 @@ impl Palette {
                 glow: 0.0,
             }),
         }
+    }
+
+    /// Zero-based usage rank. Reserve the neutral tone for Other and overflow.
+    pub fn model(&self, rank: usize) -> Style {
+        if rank >= 16 {
+            return self.muted;
+        }
+        match self.models.get(rank) {
+            Some(&color) => self.base.fg(color),
+            None => self.series[rank % self.series.len()],
+        }
+    }
+
+    // U+25AA occupies one cell in Japanese Windows consoles, where U+25A0 takes two.
+    pub fn model_marker(&self) -> &'static str {
+        if self.ascii { "#" } else { "▪" }
     }
 
     pub fn can_animate(&self) -> bool {

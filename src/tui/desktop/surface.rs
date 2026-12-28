@@ -1,7 +1,11 @@
 #[path = "text.rs"]
 mod text;
 
-use super::{CLOSE_CELLS, MENU_CELLS, preferences::Profile, wide};
+use super::{
+    CLOSE_CELLS, MENU_CELLS,
+    preferences::{BackgroundEffect, Profile},
+    wide,
+};
 use crate::tui::render::{NativeActivityState, NativeCellRect, NativeFrame, NativeOverlay};
 use anyhow::{Result, ensure};
 use ratatui::{
@@ -16,10 +20,301 @@ use std::{
 };
 use unicode_width::UnicodeWidthStr;
 use windows_sys::Win32::{
-    Foundation::{HWND, POINT, RECT, SIZE},
+    Foundation::{FreeLibrary, HMODULE, HWND, POINT, RECT, SIZE},
     Graphics::Gdi::*,
+    System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW},
     UI::WindowsAndMessaging::{ULW_ALPHA, UpdateLayeredWindow},
 };
+
+const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
+const DWMSBT_NONE: i32 = 1;
+const DWMSBT_TRANSIENTWINDOW: i32 = 3;
+const GLASS_MINIMUM_BUILD: u32 = 22_621;
+
+type DwmSetWindowAttribute = unsafe extern "system" fn(HWND, u32, *const c_void, u32) -> i32;
+
+#[link(name = "advapi32")]
+unsafe extern "system" {
+    fn RegGetValueW(
+        key: *mut c_void,
+        sub_key: *const u16,
+        value: *const u16,
+        flags: u32,
+        value_type: *mut u32,
+        data: *mut c_void,
+        data_size: *mut u32,
+    ) -> i32;
+}
+
+pub(super) struct BackdropStatus {
+    pub effective: Option<BackgroundEffect>,
+    pub message: String,
+}
+
+struct DwmApi {
+    module: HMODULE,
+    set: DwmSetWindowAttribute,
+}
+
+impl DwmApi {
+    unsafe fn load() -> Option<Self> {
+        let module = unsafe {
+            LoadLibraryExW(
+                wide("dwmapi.dll").as_ptr(),
+                null_mut(),
+                LOAD_LIBRARY_SEARCH_SYSTEM32,
+            )
+        };
+        if module.is_null() {
+            return None;
+        }
+        let set = unsafe { GetProcAddress(module, c"DwmSetWindowAttribute".as_ptr().cast()) };
+        match set {
+            Some(set) => Some(Self {
+                module,
+                set: unsafe {
+                    std::mem::transmute::<unsafe extern "system" fn() -> isize, DwmSetWindowAttribute>(
+                        set,
+                    )
+                },
+            }),
+            None => {
+                unsafe { FreeLibrary(module) };
+                None
+            }
+        }
+    }
+}
+
+impl Drop for DwmApi {
+    fn drop(&mut self) {
+        unsafe { FreeLibrary(self.module) };
+    }
+}
+
+fn windows_build() -> Option<u32> {
+    // Use the public registry API. If the value is absent, keep Clear.
+    let mut digits = [0u16; 16];
+    let mut bytes = size_of::<[u16; 16]>() as u32;
+    let code = unsafe {
+        RegGetValueW(
+            (0x8000_0002u32 as i32 as isize) as *mut c_void, // HKEY_LOCAL_MACHINE
+            wide(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion").as_ptr(),
+            wide("CurrentBuildNumber").as_ptr(),
+            0x0000_0002, // RRF_RT_REG_SZ
+            null_mut(),
+            digits.as_mut_ptr().cast(),
+            &mut bytes,
+        )
+    };
+    if code != 0 {
+        return None;
+    }
+    let end = digits.iter().position(|&digit| digit == 0)?;
+    String::from_utf16(&digits[..end]).ok()?.parse().ok()
+}
+
+fn transparency_effects(value: Option<u32>) -> Option<bool> {
+    value.map(|value| value != 0)
+}
+
+fn current_user_key() -> *mut c_void {
+    (0x8000_0001u32 as i32 as isize) as *mut c_void
+}
+
+fn transparency_registry_read_at(
+    key: *mut c_void,
+    sub_key: &str,
+    name: &str,
+) -> (i32, Option<bool>) {
+    let sub_key = wide(sub_key);
+    let name = wide(name);
+    let mut enabled = 0u32;
+    let mut size = size_of::<u32>() as u32;
+    let result = unsafe {
+        RegGetValueW(
+            key,
+            sub_key.as_ptr(),
+            name.as_ptr(),
+            0x0000_0010,
+            null_mut(),
+            (&mut enabled as *mut u32).cast(),
+            &mut size,
+        )
+    };
+    let value = (result == 0 && size == size_of::<u32>() as u32)
+        .then(|| transparency_effects(Some(enabled)))
+        .flatten();
+    (result, value)
+}
+
+fn transparency_registry_read() -> (i32, Option<bool>) {
+    transparency_registry_read_at(
+        current_user_key(),
+        "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+        "EnableTransparency",
+    )
+}
+
+fn windows_transparency_effects() -> Option<bool> {
+    transparency_registry_read().1
+}
+
+fn clear_result(
+    build: Option<u32>,
+    may_have_glass: &mut bool,
+    set: impl Fn(i32) -> i32,
+) -> BackdropStatus {
+    if !*may_have_glass {
+        return BackdropStatus {
+            effective: Some(BackgroundEffect::Clear),
+            message: if build.is_some_and(|build| build < GLASS_MINIMUM_BUILD) {
+                "Clear active; system backdrops are unsupported on this Windows build".into()
+            } else {
+                "Clear active".into()
+            },
+        };
+    }
+    if build.is_some_and(|build| build < GLASS_MINIMUM_BUILD) {
+        // A live backdrop could only have been set on a supported build; keep
+        // the conservative state when version detection later becomes unclear.
+        return BackdropStatus {
+            effective: None,
+            message: "Cannot confirm Clear; system backdrops are unsupported on this Windows build"
+                .into(),
+        };
+    }
+
+    let first = set(DWMSBT_NONE);
+    if first >= 0 {
+        *may_have_glass = false;
+        return BackdropStatus {
+            effective: Some(BackgroundEffect::Clear),
+            message: "Clear active".into(),
+        };
+    }
+
+    let retry = set(DWMSBT_NONE);
+    if retry >= 0 {
+        *may_have_glass = false;
+    }
+    BackdropStatus {
+        effective: (retry >= 0).then_some(BackgroundEffect::Clear),
+        message: if retry >= 0 {
+            format!(
+                "Clear active: reset retry succeeded after HRESULT 0x{:08X}",
+                first as u32
+            )
+        } else {
+            format!(
+                "Clear reset failed (HRESULT 0x{:08X}); retry failed (HRESULT 0x{:08X})",
+                first as u32, retry as u32
+            )
+        },
+    }
+}
+
+pub(super) fn backdrop_result_for_hwnd(
+    requested: BackgroundEffect,
+    build: Option<u32>,
+    transparency: Option<bool>,
+    may_have_glass: &mut bool,
+    set: impl Fn(i32) -> i32,
+) -> BackdropStatus {
+    if requested == BackgroundEffect::Clear {
+        return clear_result(build, may_have_glass, set);
+    }
+    let failure = if build.is_none_or(|build| build < GLASS_MINIMUM_BUILD) {
+        match build {
+            Some(build) => format!("Glass requires Windows build 22621 (found {build})"),
+            None => "Windows version is unavailable".into(),
+        }
+    } else if transparency != Some(true) {
+        match transparency {
+            Some(false) => "Windows Transparency effects are disabled".into(),
+            None => "Windows Transparency effects setting is unavailable".into(),
+            Some(true) => unreachable!(),
+        }
+    } else {
+        let result = set(DWMSBT_TRANSIENTWINDOW);
+        if result >= 0 {
+            *may_have_glass = true;
+            return BackdropStatus {
+                effective: Some(BackgroundEffect::Glass),
+                message:
+                    "Glass preview active; visual appearance is unverified after layered drawing"
+                        .into(),
+            };
+        }
+        format!("Windows rejected Glass (HRESULT 0x{:08X})", result as u32)
+    };
+    let mut reset = clear_result(build, may_have_glass, set);
+    reset.message = if reset.effective == Some(BackgroundEffect::Clear) {
+        format!("{}; Glass not applied: {failure}", reset.message)
+    } else {
+        format!("Glass not applied: {failure}; {}", reset.message)
+    };
+    reset
+}
+
+#[cfg(test)]
+fn backdrop_result(
+    requested: BackgroundEffect,
+    build: Option<u32>,
+    transparency: Option<bool>,
+    set: impl Fn(i32) -> i32,
+) -> BackdropStatus {
+    let mut may_have_glass = !build.is_some_and(|build| build < GLASS_MINIMUM_BUILD);
+    backdrop_result_for_hwnd(requested, build, transparency, &mut may_have_glass, set)
+}
+
+fn api_unavailable_for_hwnd(requested: BackgroundEffect, may_have_glass: bool) -> BackdropStatus {
+    BackdropStatus {
+        effective: (!may_have_glass).then_some(BackgroundEffect::Clear),
+        message: if may_have_glass {
+            "Clear reset failed: DWM background API is unavailable".into()
+        } else if requested == BackgroundEffect::Clear {
+            "Clear active: DWM background API is unavailable".into()
+        } else {
+            "Glass unavailable; Clear active: DWM background API is unavailable".into()
+        },
+    }
+}
+
+#[cfg(test)]
+fn api_unavailable(requested: BackgroundEffect) -> BackdropStatus {
+    api_unavailable_for_hwnd(requested, false)
+}
+
+pub(super) fn apply_backdrop(
+    hwnd: HWND,
+    requested: BackgroundEffect,
+    may_have_glass: &mut bool,
+) -> BackdropStatus {
+    if requested == BackgroundEffect::Clear && !*may_have_glass {
+        return BackdropStatus {
+            effective: Some(requested),
+            message: "Clear active".into(),
+        };
+    }
+    let Some(api) = (unsafe { DwmApi::load() }) else {
+        return api_unavailable_for_hwnd(requested, *may_have_glass);
+    };
+    backdrop_result_for_hwnd(
+        requested,
+        windows_build(),
+        windows_transparency_effects(),
+        may_have_glass,
+        |value| unsafe {
+            (api.set)(
+                hwnd,
+                DWMWA_SYSTEMBACKDROP_TYPE,
+                (&value as *const i32).cast(),
+                size_of::<i32>() as u32,
+            )
+        },
+    )
+}
 
 struct Dib {
     dc: HDC,
@@ -85,6 +380,7 @@ impl Drop for Dib {
 }
 
 pub(super) struct NativeDraw<'a> {
+    pub base_bg: Color,
     pub frame: Option<&'a NativeFrame>,
     pub generation: u64,
 }
@@ -96,6 +392,8 @@ pub(super) struct Surface {
     regular: HFONT,
     bold: HFONT,
     prior_font: HGDIOBJ,
+    title_font: HFONT,
+    pub title_cw: i32,
     text: Option<text::Text>,
     pub cell: (i32, i32),
     pub dpi: u32,
@@ -133,6 +431,10 @@ fn font(points: i32, dpi: u32, bold: bool, family: &str) -> HFONT {
 fn pixel(rgb: [u8; 3], alpha: u8) -> u32 {
     let scale = |v: u8| u32::from(v) * u32::from(alpha) / 255;
     u32::from(alpha) << 24 | scale(rgb[0]) << 16 | scale(rgb[1]) << 8 | scale(rgb[2])
+}
+
+fn stacked_pixel(mask: u32, lower: [u8; 3], upper: [u8; 3], ink: u8) -> u32 {
+    pixel(if mask & 255 == 0 { upper } else { lower }, ink)
 }
 
 fn blend(src: u32, dst: u32, a: u8) -> u32 {
@@ -370,6 +672,22 @@ fn native_plan(
                         dashed: false,
                     });
                 }
+                for &(fraction, major) in &model.grid {
+                    let x = bounds.left as f32
+                        + fraction as f32 * (bounds.right - bounds.left - 1).max(0) as f32;
+                    shapes.push(text::Shape::Line {
+                        clip,
+                        from: [x, bounds.top as f32],
+                        to: [x, (bounds.bottom - 1) as f32],
+                        color: if major {
+                            grid
+                        } else {
+                            rgba(color(colors[2], fg), ink / 5)
+                        },
+                        width: scale.max(1.0),
+                        dashed: !major,
+                    });
+                }
                 if let Some((from, to)) = model.projection {
                     shapes.push(text::Shape::Line {
                         clip,
@@ -574,6 +892,7 @@ struct NativeCompose {
 
 #[derive(Clone, Copy)]
 struct CellCompose<'a> {
+    base_bg: Color,
     body: &'a Buffer,
     size: (i32, i32),
     cell: (i32, i32),
@@ -671,6 +990,8 @@ fn compose_cells(args: CellCompose<'_>, out: &mut [u32], mask: &[u32]) {
             let end = x
                 .saturating_add(c.symbol().width().clamp(1, 2) as u16)
                 .min(args.body.area.width);
+            // Both halves of an Overview stack are ink, even on a transparent background.
+            let stacked = c.symbol() == "▄" && c.bg != Color::Reset && c.bg != args.base_bg;
             let set_bg = pixel(b, args.back);
             let px = i32::from(x) * cw;
             let py = args.title + i32::from(y) * ch;
@@ -678,7 +999,11 @@ fn compose_cells(args: CellCompose<'_>, out: &mut [u32], mask: &[u32]) {
                 let row = yy as usize * stride;
                 for xx in px..(i32::from(end) * cw).min(width) {
                     let j = row + xx as usize;
-                    out[j] = mix(set_bg, mask[j], f, args.ink);
+                    out[j] = if stacked {
+                        stacked_pixel(mask[j], f, b, args.ink)
+                    } else {
+                        mix(set_bg, mask[j], f, args.ink)
+                    };
                 }
             }
             x = end;
@@ -735,17 +1060,24 @@ impl Surface {
         };
         let regular = font(points, dpi, false, family);
         let bold = font(points, dpi, true, family);
-        if regular.is_null() || bold.is_null() {
+        // The top bar carries the only recovery hint in a click-through window.
+        // Keep room for both lines even at 300 DIP with a large body font.
+        let title_font = font(points.min(10), dpi, true, family);
+        if regular.is_null() || bold.is_null() || title_font.is_null() {
             unsafe {
                 DeleteObject(regular);
                 DeleteObject(bold);
+                DeleteObject(title_font);
             }
             anyhow::bail!("Cannot load the desktop font.");
         }
         // The mask DC uses grayscale antialiasing so alpha remains channel independent.
         let mut metrics = TEXTMETRICW::default();
+        let mut title_metrics = TEXTMETRICW::default();
         let prior_font = unsafe {
-            let prior = SelectObject(mask.dc, regular);
+            let prior = SelectObject(mask.dc, title_font);
+            GetTextMetricsW(mask.dc, &mut title_metrics);
+            SelectObject(mask.dc, regular);
             SetBkMode(mask.dc, TRANSPARENT as i32);
             SetTextColor(mask.dc, 0x00ff_ffff);
             GetTextMetricsW(mask.dc, &mut metrics);
@@ -758,6 +1090,8 @@ impl Surface {
             regular,
             bold,
             prior_font,
+            title_font,
+            title_cw: title_metrics.tmAveCharWidth.max(1),
             text,
             dpi,
             size,
@@ -791,12 +1125,36 @@ impl Surface {
         self.out.pixels()[..(title_height.min(height) * width) as usize].fill(pixel(bar, 255));
         self.mask.pixels().fill(0);
         let mut text = Vec::new();
-        let close = (width - cw * CLOSE_CELLS).max(0);
-        let menu = (close - cw * MENU_CELLS).max(0);
+        let close = (width - self.title_cw * CLOSE_CELLS).max(0);
+        let menu = (close - self.title_cw * MENU_CELLS).max(0);
         let bottom = title_height.min(height);
-        self.glyph(0, 0, menu, bottom, header, true, &mut text);
-        self.glyph(menu, 0, close, bottom, " [Menu]", true, &mut text);
-        self.glyph(close, 0, width, bottom, " [X]", true, &mut text);
+        unsafe { SelectObject(self.mask.dc, self.title_font) };
+        let title = |left, top, right, bottom, label: &str| {
+            let mut bounds = RECT {
+                left,
+                top,
+                right,
+                bottom,
+            };
+            let mut label = wide(label);
+            unsafe {
+                DrawTextW(
+                    self.mask.dc,
+                    label.as_mut_ptr(),
+                    -1,
+                    &mut bounds,
+                    DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
+                );
+            }
+        };
+        if let Some((first, second)) = header.split_once('\n') {
+            title(0, 0, menu, ch, first);
+            title(0, ch, menu, bottom, second);
+        } else {
+            title(0, 0, menu, bottom, header);
+        }
+        title(menu, 0, close, bottom, " [Menu]");
+        title(close, 0, width, bottom, " [X]");
         for y in 0..body.area.height {
             let mut x = 0;
             while x < body.area.width {
@@ -861,6 +1219,7 @@ impl Surface {
             }
         }
         let cells = CellCompose {
+            base_bg: native.base_bg,
             body,
             size: self.size,
             cell: self.cell,
@@ -961,6 +1320,7 @@ impl Drop for Surface {
             SelectObject(self.mask.dc, self.prior_font);
             DeleteObject(self.regular);
             DeleteObject(self.bold);
+            DeleteObject(self.title_font);
         }
     }
 }
@@ -1355,6 +1715,7 @@ mod tests {
                     height: 5,
                 },
                 model: crate::tui::render::demand_chart::PlotModel {
+                    grid: vec![],
                     started_at: 0,
                     ended_at: 1,
                     observed: vec![vec![
@@ -1486,6 +1847,7 @@ mod tests {
                 fail_after_first: false,
             },
             CellCompose {
+                base_bg: Color::Reset,
                 body,
                 size,
                 cell: frame.cell,
@@ -2499,5 +2861,526 @@ mod tests {
         assert!(checked_boundary_output > 0);
         assert!(checked_invisible_output > 0);
         assert!(checked_next_chunk_output > 0);
+    }
+
+    #[test]
+    fn fresh_clear_does_not_require_a_backdrop_reset() {
+        use std::cell::RefCell;
+
+        let calls = RefCell::new(Vec::new());
+        let mut may_have_glass = false;
+        let clear = backdrop_result_for_hwnd(
+            BackgroundEffect::Clear,
+            Some(GLASS_MINIMUM_BUILD),
+            Some(true),
+            &mut may_have_glass,
+            |value| {
+                calls.borrow_mut().push(value);
+                -2_147_024_809
+            },
+        );
+
+        assert_eq!(clear.effective, Some(BackgroundEffect::Clear));
+        assert!(calls.borrow().is_empty());
+        assert_eq!(clear.message, "Clear active");
+        assert!(!may_have_glass);
+    }
+
+    #[test]
+    fn live_glass_falls_back_to_clear_when_transparency_is_disabled() {
+        use std::cell::RefCell;
+
+        let calls = RefCell::new(Vec::new());
+        let mut may_have_glass = false;
+        let glass = backdrop_result_for_hwnd(
+            BackgroundEffect::Glass,
+            Some(GLASS_MINIMUM_BUILD),
+            Some(true),
+            &mut may_have_glass,
+            |value| {
+                calls.borrow_mut().push(value);
+                0
+            },
+        );
+        assert_eq!(glass.effective, Some(BackgroundEffect::Glass));
+        assert!(may_have_glass);
+
+        let disabled = backdrop_result_for_hwnd(
+            BackgroundEffect::Glass,
+            Some(GLASS_MINIMUM_BUILD),
+            Some(false),
+            &mut may_have_glass,
+            |value| {
+                calls.borrow_mut().push(value);
+                0
+            },
+        );
+
+        assert_eq!(disabled.effective, Some(BackgroundEffect::Clear));
+        assert!(!may_have_glass);
+        assert!(
+            disabled
+                .message
+                .contains("Transparency effects are disabled")
+        );
+        assert_eq!(*calls.borrow(), [DWMSBT_TRANSIENTWINDOW, DWMSBT_NONE]);
+    }
+
+    #[test]
+    fn rejected_initial_glass_does_not_need_a_reset_or_close() {
+        let mut active = false;
+        let failed = backdrop_result_for_hwnd(
+            BackgroundEffect::Glass,
+            Some(GLASS_MINIMUM_BUILD),
+            Some(true),
+            &mut active,
+            |value| {
+                assert_eq!(value, DWMSBT_TRANSIENTWINDOW);
+                -2_147_024_809
+            },
+        );
+        assert_eq!(failed.effective, Some(BackgroundEffect::Clear));
+        assert!(failed.message.contains("0x80070057"));
+        assert!(!active);
+    }
+
+    #[test]
+    fn failed_glass_reset_keeps_the_hwnd_marked_until_clear_recovers() {
+        use std::cell::RefCell;
+
+        let calls = RefCell::new(Vec::new());
+        let mut may_have_glass = false;
+        let accepted = backdrop_result_for_hwnd(
+            BackgroundEffect::Glass,
+            Some(GLASS_MINIMUM_BUILD),
+            Some(true),
+            &mut may_have_glass,
+            |_| 0,
+        );
+        assert_eq!(accepted.effective, Some(BackgroundEffect::Glass));
+        let failed = backdrop_result_for_hwnd(
+            BackgroundEffect::Glass,
+            Some(GLASS_MINIMUM_BUILD),
+            Some(true),
+            &mut may_have_glass,
+            |value| {
+                calls.borrow_mut().push(value);
+                -2_147_024_809
+            },
+        );
+        assert_eq!(failed.effective, None);
+        assert!(may_have_glass);
+        assert!(failed.message.contains("Clear reset failed"));
+
+        let recovered = backdrop_result_for_hwnd(
+            BackgroundEffect::Clear,
+            Some(GLASS_MINIMUM_BUILD),
+            Some(true),
+            &mut may_have_glass,
+            |value| {
+                calls.borrow_mut().push(value);
+                0
+            },
+        );
+
+        assert_eq!(recovered.effective, Some(BackgroundEffect::Clear));
+        assert!(!may_have_glass);
+        assert_eq!(
+            *calls.borrow(),
+            [
+                DWMSBT_TRANSIENTWINDOW,
+                DWMSBT_NONE,
+                DWMSBT_NONE,
+                DWMSBT_NONE
+            ]
+        );
+    }
+
+    #[test]
+    fn stacked_half_blocks_keep_both_ink_colours_at_zero_background() {
+        let mut mask = Dib::new(8, 16).unwrap();
+        mask.pixels().fill(0);
+        assert!(cell_shape(
+            mask.dc,
+            RECT {
+                left: 0,
+                top: 0,
+                right: 8,
+                bottom: 16
+            },
+            "▄"
+        ));
+        let lower = [123, 177, 255];
+        let upper = [188, 155, 255];
+        for (i, &coverage) in mask.pixels().iter().enumerate() {
+            let colour = if i < 64 { upper } else { lower };
+            for alpha in [51, 128, 255] {
+                assert_eq!(
+                    stacked_pixel(coverage, lower, upper, alpha),
+                    pixel(colour, alpha)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn backdrop_success_failure_unsupported_and_reset_are_observable() {
+        use std::cell::RefCell;
+
+        let calls = RefCell::new(Vec::new());
+        let set = |value| {
+            calls.borrow_mut().push(value);
+            0
+        };
+        let glass = backdrop_result(
+            BackgroundEffect::Glass,
+            Some(GLASS_MINIMUM_BUILD),
+            Some(true),
+            set,
+        );
+        assert_eq!(glass.effective, Some(BackgroundEffect::Glass));
+        assert_eq!(*calls.borrow(), [DWMSBT_TRANSIENTWINDOW]);
+        assert!(glass.message.contains("preview"));
+        assert!(glass.message.contains("unverified"));
+
+        let glass_again = backdrop_result(
+            BackgroundEffect::Glass,
+            Some(GLASS_MINIMUM_BUILD),
+            Some(true),
+            set,
+        );
+        let clear_after_glass = backdrop_result(
+            BackgroundEffect::Clear,
+            Some(GLASS_MINIMUM_BUILD),
+            Some(true),
+            set,
+        );
+        assert_eq!(glass_again.effective, Some(BackgroundEffect::Glass));
+        assert_eq!(clear_after_glass.effective, Some(BackgroundEffect::Clear));
+        assert_eq!(
+            *calls.borrow(),
+            [DWMSBT_TRANSIENTWINDOW, DWMSBT_TRANSIENTWINDOW, DWMSBT_NONE]
+        );
+
+        calls.borrow_mut().clear();
+        let rejected = backdrop_result(
+            BackgroundEffect::Glass,
+            Some(GLASS_MINIMUM_BUILD),
+            Some(true),
+            |value| {
+                calls.borrow_mut().push(value);
+                if value == DWMSBT_TRANSIENTWINDOW {
+                    -2_147_024_809
+                } else {
+                    0
+                }
+            },
+        );
+        assert_eq!(rejected.effective, Some(BackgroundEffect::Clear));
+        assert_eq!(*calls.borrow(), [DWMSBT_TRANSIENTWINDOW, DWMSBT_NONE]);
+        assert!(rejected.message.contains("0x80070057"));
+
+        calls.borrow_mut().clear();
+        let unsupported = backdrop_result(
+            BackgroundEffect::Glass,
+            Some(GLASS_MINIMUM_BUILD - 1),
+            Some(true),
+            set,
+        );
+        assert_eq!(unsupported.effective, Some(BackgroundEffect::Clear));
+        assert!(calls.borrow().is_empty());
+        assert!(unsupported.message.contains("22620"));
+
+        calls.borrow_mut().clear();
+        let effects_off = backdrop_result(
+            BackgroundEffect::Glass,
+            Some(GLASS_MINIMUM_BUILD),
+            Some(false),
+            set,
+        );
+        assert_eq!(effects_off.effective, Some(BackgroundEffect::Clear));
+        assert_eq!(*calls.borrow(), [DWMSBT_NONE]);
+        assert!(
+            effects_off
+                .message
+                .contains("Transparency effects are disabled")
+        );
+
+        calls.borrow_mut().clear();
+        let clear = backdrop_result(BackgroundEffect::Clear, None, None, set);
+        assert_eq!(clear.effective, Some(BackgroundEffect::Clear));
+        assert_eq!(*calls.borrow(), [DWMSBT_NONE]);
+
+        let clear_reset_failed =
+            backdrop_result(BackgroundEffect::Clear, None, None, |_| -2_147_024_809);
+        assert_eq!(clear_reset_failed.effective, None);
+        assert!(clear_reset_failed.message.contains("0x80070057"));
+        assert!(clear_reset_failed.message.contains("retry failed"));
+
+        calls.borrow_mut().clear();
+        let rejected_and_not_reset = backdrop_result(
+            BackgroundEffect::Glass,
+            Some(GLASS_MINIMUM_BUILD),
+            Some(true),
+            |value| {
+                calls.borrow_mut().push(value);
+                -2_147_024_809
+            },
+        );
+        assert_eq!(rejected_and_not_reset.effective, None);
+        assert_eq!(
+            *calls.borrow(),
+            [DWMSBT_TRANSIENTWINDOW, DWMSBT_NONE, DWMSBT_NONE]
+        );
+        assert!(!rejected_and_not_reset.message.contains("Clear active"));
+        assert!(
+            rejected_and_not_reset
+                .message
+                .contains("Clear reset failed")
+        );
+
+        assert_eq!(
+            api_unavailable(BackgroundEffect::Glass).effective,
+            Some(BackgroundEffect::Clear)
+        );
+        assert!(
+            api_unavailable(BackgroundEffect::Glass)
+                .message
+                .contains("unavailable")
+        );
+        assert_eq!(
+            api_unavailable(BackgroundEffect::Clear).effective,
+            Some(BackgroundEffect::Clear)
+        );
+        assert!(
+            api_unavailable(BackgroundEffect::Clear)
+                .message
+                .contains("Clear active")
+        );
+    }
+
+    #[test]
+    fn transparency_registry_values_are_interpreted_as_windows_settings() {
+        assert_eq!(transparency_effects(Some(0)), Some(false));
+        assert_eq!(transparency_effects(Some(1)), Some(true));
+        assert_eq!(transparency_effects(None), None);
+    }
+
+    #[test]
+    fn disabled_transparency_falls_back_to_clear_even_when_windows_accepts_attributes() {
+        use std::cell::RefCell;
+
+        let calls = RefCell::new(Vec::new());
+        let glass = backdrop_result(
+            BackgroundEffect::Glass,
+            Some(GLASS_MINIMUM_BUILD),
+            Some(false),
+            |value| {
+                calls.borrow_mut().push(value);
+                0
+            },
+        );
+
+        assert_eq!(glass.effective, Some(BackgroundEffect::Clear));
+        assert_eq!(*calls.borrow(), [DWMSBT_NONE]);
+        assert!(glass.message.contains("Transparency effects are disabled"));
+        assert!(glass.message.contains("Glass not applied"));
+    }
+
+    #[test]
+    fn missing_transparency_setting_falls_back_to_clear_with_diagnosis() {
+        use std::cell::RefCell;
+
+        let calls = RefCell::new(Vec::new());
+        let glass = backdrop_result(
+            BackgroundEffect::Glass,
+            Some(GLASS_MINIMUM_BUILD),
+            None,
+            |value| {
+                calls.borrow_mut().push(value);
+                0
+            },
+        );
+
+        assert_eq!(glass.effective, Some(BackgroundEffect::Clear));
+        assert_eq!(*calls.borrow(), [DWMSBT_NONE]);
+        assert!(
+            glass
+                .message
+                .contains("Transparency effects setting is unavailable")
+        );
+        assert!(glass.message.contains("Glass not applied"));
+    }
+
+    #[test]
+    fn fresh_clear_on_unsupported_windows_does_not_call_backdrop_attribute() {
+        use std::cell::RefCell;
+
+        let calls = RefCell::new(Vec::new());
+        let clear = backdrop_result(
+            BackgroundEffect::Clear,
+            Some(GLASS_MINIMUM_BUILD - 1),
+            Some(true),
+            |value| {
+                calls.borrow_mut().push(value);
+                -2_147_024_809
+            },
+        );
+
+        assert_eq!(clear.effective, Some(BackgroundEffect::Clear));
+        assert!(calls.borrow().is_empty());
+        assert!(clear.message.contains("Clear active"));
+    }
+
+    #[test]
+    fn clear_reset_retries_once_after_a_failure() {
+        use std::cell::Cell;
+
+        let attempts = Cell::new(0);
+        let clear = backdrop_result(
+            BackgroundEffect::Clear,
+            Some(GLASS_MINIMUM_BUILD),
+            Some(true),
+            |_| {
+                let attempt = attempts.get();
+                attempts.set(attempt + 1);
+                if attempt == 0 { -2_147_024_809 } else { 0 }
+            },
+        );
+
+        assert_eq!(attempts.get(), 2);
+        assert_eq!(clear.effective, Some(BackgroundEffect::Clear));
+        assert!(clear.message.contains("retry succeeded"));
+    }
+
+    #[test]
+    fn accepted_glass_remains_active_for_layered_preview() {
+        use std::cell::RefCell;
+
+        let calls = RefCell::new(Vec::new());
+        let status = backdrop_result(
+            BackgroundEffect::Glass,
+            Some(GLASS_MINIMUM_BUILD),
+            Some(true),
+            |value| {
+                calls.borrow_mut().push(value);
+                0
+            },
+        );
+
+        assert_eq!(status.effective, Some(BackgroundEffect::Glass));
+        assert_eq!(*calls.borrow(), [DWMSBT_TRANSIENTWINDOW]);
+        assert!(status.message.contains("preview"));
+        assert!(status.message.contains("unverified"));
+    }
+
+    #[test]
+    fn explicit_clear_after_glass_reports_recovery_when_reset_fails() {
+        use std::cell::RefCell;
+
+        let calls = RefCell::new(Vec::new());
+        let glass = backdrop_result(
+            BackgroundEffect::Glass,
+            Some(GLASS_MINIMUM_BUILD),
+            Some(true),
+            |value| {
+                calls.borrow_mut().push(value);
+                0
+            },
+        );
+        assert_eq!(glass.effective, Some(BackgroundEffect::Glass));
+        assert_eq!(*calls.borrow(), [DWMSBT_TRANSIENTWINDOW]);
+
+        let clear = backdrop_result(
+            BackgroundEffect::Clear,
+            Some(GLASS_MINIMUM_BUILD),
+            Some(true),
+            |value| {
+                calls.borrow_mut().push(value);
+                -2_147_024_809
+            },
+        );
+
+        assert_eq!(clear.effective, None);
+        assert_eq!(
+            *calls.borrow(),
+            [DWMSBT_TRANSIENTWINDOW, DWMSBT_NONE, DWMSBT_NONE]
+        );
+        assert!(clear.message.contains("retry failed"));
+        assert!(!clear.message.contains("Clear active"));
+    }
+
+    #[test]
+    fn unavailable_dwm_api_on_a_fresh_clear_window_reports_clear_active() {
+        let status = api_unavailable(BackgroundEffect::Clear);
+
+        assert_eq!(status.effective, Some(BackgroundEffect::Clear));
+        assert!(status.message.contains("Clear active"));
+        assert!(status.message.contains("DWM background API is unavailable"));
+    }
+
+    #[test]
+    fn failed_clear_reset_can_recover_on_a_later_attempt() {
+        use std::cell::Cell;
+
+        let attempts = Cell::new(0);
+        let failed = backdrop_result(
+            BackgroundEffect::Clear,
+            Some(GLASS_MINIMUM_BUILD),
+            Some(true),
+            |_| {
+                attempts.set(attempts.get() + 1);
+                -2_147_024_809
+            },
+        );
+        assert_eq!(failed.effective, None);
+        assert_eq!(attempts.get(), 2);
+        assert!(failed.message.contains("retry failed"));
+
+        let recovered = backdrop_result(
+            BackgroundEffect::Clear,
+            Some(GLASS_MINIMUM_BUILD),
+            Some(true),
+            |_| 0,
+        );
+        assert_eq!(recovered.effective, Some(BackgroundEffect::Clear));
+        assert_eq!(recovered.message, "Clear active");
+    }
+
+    #[test]
+    fn current_user_registry_handle_is_sign_extended_on_x64() {
+        if size_of::<usize>() == 8 {
+            assert_eq!(
+                current_user_key() as isize,
+                (0x8000_0001u32 as i32) as isize
+            );
+        }
+    }
+
+    #[test]
+    fn missing_transparency_value_under_valid_hkcu_is_not_an_invalid_handle() {
+        const ERROR_FILE_NOT_FOUND: i32 = 2;
+        const ERROR_INVALID_HANDLE: i32 = 6;
+        let sub_key = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
+        let missing_name = "TokTockMissingTransparencyTest_6df674e9";
+
+        let (missing_result, missing_value) =
+            transparency_registry_read_at(current_user_key(), sub_key, missing_name);
+        assert_eq!(missing_result, ERROR_FILE_NOT_FOUND);
+        assert_eq!(missing_value, None);
+
+        let (invalid_result, invalid_value) =
+            transparency_registry_read_at(usize::MAX as *mut c_void, sub_key, missing_name);
+        assert_eq!(invalid_result, ERROR_INVALID_HANDLE);
+        assert_eq!(invalid_value, None);
+    }
+
+    #[test]
+    fn supported_windows_registry_query_allows_a_missing_live_value() {
+        const ERROR_INVALID_HANDLE: i32 = 6;
+        let (result, value) = transparency_registry_read();
+
+        assert_ne!(result, ERROR_INVALID_HANDLE, "HKCU must be sign-extended");
+        assert_eq!(value.is_some(), result == 0);
     }
 }

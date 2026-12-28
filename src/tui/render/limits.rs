@@ -128,21 +128,9 @@ pub(super) fn header(a: &mut App, p: Palette, title: &mut Text, status: &mut Tex
     } else if a.cfg.quota.online()
         && matches!(a.page, Page::Summary | Page::Diagnostics | Page::Demand)
         && room >= 12
+        && a.quota.fetching
     {
-        let label = if a.quota.fetching {
-            " Reading... "
-        } else {
-            " l Refresh  "
-        };
-        if !a.quota.fetching {
-            a.quota_target = Rect::new(
-                a.area.x + 1 + title.width() as u16,
-                a.area.y,
-                label.len() as u16,
-                1,
-            );
-        }
-        title.push_span(Span::styled(label, p.key));
+        title.push_span(Span::styled(" Reading... ", p.key));
     }
 }
 
@@ -350,19 +338,13 @@ pub(super) fn demand(a: &App, p: Palette, w: usize, now: i64) -> Vec<Text> {
     ));
     for (name, weekly) in [("7d", true), ("5h", false)] {
         lines.push(text(format!("{name} usage (%)"), p.secondary));
-        let chart = v.demand_chart(
-            cfg,
-            now,
-            weekly,
-            i64::from(cfg.demand_lookback_minutes) * 60,
-            i64::from(cfg.demand_horizon_minutes) * 60,
-        );
+        let (chart, cycle) = v.cycle_chart(cfg, now, weekly);
         #[cfg(windows)]
         let chart_row = lines.len();
         #[cfg(all(windows, test))]
         super::native_record_demand_scan();
         let (chart_lines, model) =
-            super::demand_chart::render_with_model(&chart, &a.cfg.general.timezone, w, p);
+            super::demand_chart::render_with_model(&chart, &a.cfg.general.timezone, w, p, cycle);
         lines.extend(chart_lines);
         #[cfg(windows)]
         if let Some(model) = model {
@@ -383,15 +365,22 @@ pub(super) fn demand(a: &App, p: Palette, w: usize, now: i64) -> Vec<Text> {
         };
         if let Some(reason) = reason {
             lines.push(text(reason, p.muted));
-        } else if let Some((_, end)) = chart.projection {
-            let reset = if weekly { v.weekly } else { v.short_term }.and_then(|v| v.resets_at);
-            let reason = if end.used >= 100.0 {
-                "End at 100%"
-            } else if reset == Some(end.at) {
-                "End at reset"
+        } else if let Some((start, end)) = chart.projection {
+            let mut reason = if end.used >= 100.0 {
+                String::from("End at 100%")
             } else {
-                "End at horizon"
+                String::from("End at reset")
             };
+            let minutes = cfg.demand_horizon_minutes;
+            let offset = i64::from(minutes) * 60;
+            let span = end.at - start.at;
+            if offset < span {
+                let used = start.used + (end.used - start.used) * offset as f64 / span as f64;
+                let detail = format!("  +{minutes}m {used:.1}%");
+                if reason.len() + detail.len() <= w {
+                    reason.push_str(&detail);
+                }
+            }
             lines.push(text(reason, p.muted));
         }
     }
@@ -669,21 +658,22 @@ pub(super) fn account_details(a: &App, p: Palette, w: usize, now: i64, lines: &m
             |n| super::amount::format(n.into(), &a.cfg.ui.units, a.cfg.ui.decimal_places),
         )
     };
+    let mut details = Vec::new();
     let mut line = |label: String, style| {
         if label.width() <= w {
-            lines.push(text(label, style));
+            details.push(text(label, style));
         } else {
             let mut part = String::new();
             for word in label.split_whitespace() {
                 if !part.is_empty() && part.width() + word.width() + 1 > w {
-                    lines.push(text(std::mem::take(&mut part), style));
+                    details.push(text(std::mem::take(&mut part), style));
                 }
                 if !part.is_empty() {
                     part.push(' ');
                 }
                 part.push_str(&clip(word, w));
             }
-            lines.push(text(part, style));
+            details.push(text(part, style));
         }
     };
     line(
@@ -707,6 +697,7 @@ pub(super) fn account_details(a: &App, p: Palette, w: usize, now: i64, lines: &m
     if let Some(issue) = view.message(cfg) {
         line(issue.into(), p.warning);
     }
+    lines.extend(super::pack(details, w));
 }
 
 pub(super) fn account_trend(a: &App, p: Palette, w: usize, h: usize) -> Vec<Text> {

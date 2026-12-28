@@ -28,21 +28,30 @@ pub fn summary(db: &Connection, cfg: &Config, now: Timestamp, filter: &Filter) -
     let today = Window::calendar(now, tz, Period::Today)?;
     let week = Window::calendar(now, tz, Period::Week)?;
     let month = Window::calendar(now, tz, Period::Month)?;
+    let mut summary = comparison(db, cfg, now, filter, [today, week, month])?;
+    summary.week_by_model =
+        aggregate::breakdown(db, week, filter, Group::Model, cfg.ui.max_models.max(2))?;
+    summary.week_by_provider = aggregate::breakdown(db, week, filter, Group::Provider, 2)?;
+    Ok(summary)
+}
+
+// The local dashboard shows separate rankings for its selected range.
+pub(crate) fn comparison(
+    db: &Connection,
+    cfg: &Config,
+    now: Timestamp,
+    filter: &Filter,
+    [today, week, month]: [Window; 3],
+) -> Result<Summary> {
     let collection = status(db)?;
     Ok(Summary {
         as_of_utc: now,
-        timezone: tz.clone(),
+        timezone: cfg.general.timezone.clone(),
         today: aggregate::totals(db, today, filter)?,
         week: aggregate::totals(db, week, filter)?,
         month: aggregate::totals(db, month, filter)?,
-        week_by_model: aggregate::breakdown(
-            db,
-            week,
-            filter,
-            Group::Model,
-            cfg.ui.max_models.max(2),
-        )?,
-        week_by_provider: aggregate::breakdown(db, week, filter, Group::Provider, 2)?,
+        week_by_model: Vec::new(),
+        week_by_provider: Vec::new(),
         stale: collection.stale(Timestamp::now(), cfg.general.refresh_interval_seconds),
         collection,
     })

@@ -69,9 +69,23 @@ def seed_adaptive(db, captured):
             # Three consecutive complete UTC slots at 12 pp/h.
             for i in range(19):
                 insert(then + i * 600, [(300, i * 2, then + 4 * 3600)])
+        # A complete day of weekly observations spans visible dots on a 7d axis.
+        for age in range(86400, 4200, -600):
+            insert(captured - age, [(10080, 25, captured + 86400)])
         for i in range(0, len(current), 2):
             at = current[i][0]
             insert(at, [row[1:] for row in current[i:i+2]])
+
+
+def check_month_and_return(ui):
+    # The first visit to a group uses its calendar range. Returning remembers 7d.
+    ui.key("\x1b[C", "Range Month")
+    overview = ui.key("\x1b[B", "Range 30 days")
+    assert "[1 Overview]" in overview, overview
+    ui.key("2", "[30d]")
+    ui.wait("Filter All")
+    ui.key("1", "Range 30 days")
+    ui.key("\x1b[D", "Range 7 days")
 
 
 PLOT_START = 7
@@ -82,10 +96,10 @@ def plot_x(at, started_at, ended_at, last_x):
     return int((at - started_at) * last_x / (ended_at - started_at) + 0.5)
 
 
-def check_plot_dots(dots, projection_x, marker, last_x):
+def check_plot_dots(dots, projection_x, marker, last_x, first_x=0):
     hidden = {2 * marker, 2 * marker + 1}
     observed = {x for x in dots if x <= projection_x}
-    expected_observed = set(range(projection_x + 1)) - hidden
+    expected_observed = set(range(first_x, projection_x + 1)) - hidden
     assert observed == expected_observed, (projection_x, marker, observed)
 
     projected = {x for x in dots if x >= projection_x and x not in hidden}
@@ -118,11 +132,11 @@ def check_initial_demand(screen, captured):
     ]
     display = "\n".join("".join(row) for row in cells)
     specs = (
-        ("7d usage (%)", captured - 3600, captured + 7200),
-        ("5h usage (%)", captured - 3600, captured + 7000),
+        ("7d usage (%)", captured - 6 * 86400, captured + 86400, captured - 86400, captured + 86400),
+        ("5h usage (%)", captured - 10800, captured + 7200, captured - 4200, captured + 7000),
     )
     last_x = (PLOT_END - PLOT_START) * 2 - 1
-    for title, started_at, ended_at in specs:
+    for title, started_at, ended_at, first, end in specs:
         start = next(i for i, row in enumerate(cells) if title in "".join(row))
         rows = cells[start + 1:start + 6]
         assert len(rows) == 5, (title, display)
@@ -150,7 +164,13 @@ def check_initial_demand(screen, captured):
 
         projection_x = plot_x(captured, started_at, ended_at, last_x)
         assert projection_x <= 2 * marker + 1, (title, projection_x, marker, display)
-        check_plot_dots(dots, projection_x, marker, last_x)
+        first_x = plot_x(first, started_at, ended_at, last_x)
+        end_x = plot_x(end, started_at, ended_at, last_x)
+        check_plot_dots(dots, projection_x, marker, end_x, first_x)
+        labels = "".join(cells[start + 6][PLOT_START:PLOT_END]).split()
+        assert len(labels) >= 5, (title, labels)
+        separator = "/" if title.startswith("7d") else ":"
+        assert all(len(label) == 5 and label[2] == separator for label in labels), labels
 
 
 def collect_pages(ui, initial, required, limit=10):
@@ -431,7 +451,7 @@ def check(exe, stub, root):
     configure(app, extra=(
         "weekly_cap_percent=25\nfive_hour_cap_percent=90\n"
         "adaptive_forecast=true\nplan_minutes=30\n"
-        "demand_lookback_minutes=60\ndemand_horizon_minutes=120\n"
+        "demand_lookback_minutes=60\ndemand_horizon_minutes=15\n"
     ))
     command(app, "quota", "--refresh")
     captured = int(time.time())
@@ -471,6 +491,8 @@ def check(exe, stub, root):
         check_initial_demand(ui.screen, captured)
         required = (
             "End at 100%",
+            "+15m 69.5%",
+            "+15m 25.0%",
             "Service threshold first 5h",
             "Voluntary cap reached",
             "Projected to reach 100%",
@@ -482,7 +504,23 @@ def check(exe, stub, root):
             ui.child.close(force=True)
     print("PASS live Demand TUI with fixture refresh and separate service / voluntary alerts")
 
-    # Use a fresh offline instance for legacy navigation and local log coverage.
+    # A saved rolling range must survive startup even though the default is Today.
+    saved = root / "saved-7d"
+    saved_env = fixture(saved)
+    saved_env.update(NO_COLOR="1", COLORTERM="")
+    (saved / "config").mkdir()
+    (saved / "config/config.toml").write_text('[ui]\nrange = "7d"\n', encoding="ascii")
+    ui = Console(exe, saved, saved_env, width=96, height=34)
+    try:
+        ui.wait("demo-large")
+        ui.key("1", "Range 7 days")
+        check_month_and_return(ui)
+        ui.close()
+    finally:
+        if ui.child.isalive():
+            ui.child.close(force=True)
+
+    # A fresh home has no saved range. Exercise both calendar and rolling groups.
     home = root / "tui-logs"
     env = fixture(home)
     log = Path(env["CODEX_HOME"]) / "sessions/demo.jsonl"
@@ -516,13 +554,10 @@ def check(exe, stub, root):
     ui = Console(exe, home, env, width=98, height=40)
     try:
         ui.wait("demo-large")
-        ui.key("1", "Range 7 days")
-        overview = ui.key("\x1b[C", "Range 30 days")
-        assert "[1 Overview]" in overview, overview
-        ui.key("2", "[30d]")
-        ui.wait("Filter All")
-        ui.key("1", "Range 30 days")
-        ui.key("\x1b[D", "Range 7 days")
+        ui.key("1", "Range Today")
+        ui.key("\x1b[C", "Range Week")
+        ui.key("\x1b[B", "Range 7 days")
+        check_month_and_return(ui)
         ui.key("6", "Local token activity")
 
         all_data = activity_expected(usage, zone, today)

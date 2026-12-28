@@ -1,5 +1,5 @@
 //! Modeless native opacity controls. The desktop owns and drops the panel.
-use super::preferences::Profile;
+use super::preferences::{BackgroundEffect, Profile};
 use std::{
     cell::RefCell,
     collections::VecDeque,
@@ -25,10 +25,14 @@ const WAKE: u32 = WM_APP + 71;
 const TBM_GETPOS: u32 = WM_USER;
 const SLIDERS: [i32; 3] = [101, 102, 103];
 const LABELS: [&str; 3] = ["Whole window", "Background", "Text"];
+const CLEAR: i32 = 104;
+const GLASS: i32 = 105;
+const STATUS: i32 = 116;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Event {
     Preview([u8; 3]),
+    Effect(BackgroundEffect),
     Commit,
     Close,
 }
@@ -85,6 +89,32 @@ fn layout(hwnd: HWND, dpi: u32) {
             );
         }
     }
+    unsafe {
+        MoveWindow(
+            GetDlgItem(hwnd, CLEAR),
+            scale(16, dpi),
+            scale(210, dpi),
+            scale(80, dpi),
+            scale(24, dpi),
+            1,
+        );
+        MoveWindow(
+            GetDlgItem(hwnd, GLASS),
+            scale(104, dpi),
+            scale(210, dpi),
+            scale(160, dpi),
+            scale(24, dpi),
+            1,
+        );
+        MoveWindow(
+            GetDlgItem(hwnd, STATUS),
+            scale(16, dpi),
+            scale(240, dpi),
+            scale(288, dpi),
+            scale(100, dpi),
+            1,
+        );
+    }
 }
 
 fn font(hwnd: HWND, dpi: u32) {
@@ -110,9 +140,16 @@ fn font(hwnd: HWND, dpi: u32) {
             return;
         }
         let old = SetWindowLongPtrW(hwnd, GWLP_USERDATA, new as isize);
-        for id in SLIDERS {
+        for id in SLIDERS.into_iter().chain([CLEAR, GLASS, STATUS]) {
             SendMessageW(
-                GetDlgItem(hwnd, id - 100 + 110),
+                GetDlgItem(
+                    hwnd,
+                    if SLIDERS.contains(&id) {
+                        id - 100 + 110
+                    } else {
+                        id
+                    },
+                ),
                 WM_SETFONT,
                 new as usize,
                 1,
@@ -201,6 +238,18 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             }
             0
         }
+        WM_COMMAND if (w >> 16) as u16 == BN_CLICKED as u16 => {
+            let effect = match w as u16 as i32 {
+                CLEAR => Some(BackgroundEffect::Clear),
+                GLASS => Some(BackgroundEffect::Glass),
+                _ => None,
+            };
+            if let Some(effect) = effect {
+                queue(hwnd, Event::Effect(effect));
+                queue(hwnd, Event::Commit);
+            }
+            0
+        }
         WM_CLOSE => {
             unsafe {
                 ShowWindow(hwnd, SW_HIDE);
@@ -279,7 +328,7 @@ impl Panel {
                 left: 0,
                 top: 0,
                 right: scale(320, dpi),
-                bottom: scale(216, dpi),
+                bottom: scale(356, dpi),
             };
             AdjustWindowRectExForDpi(&mut rect, style, 0, 0, dpi);
             let width = rect.right - rect.left;
@@ -359,6 +408,71 @@ impl Panel {
                 SendMessageW(track, TBM_SETPOS, 1, values[i] as isize);
                 label(hwnd, i, values[i]);
             }
+            let button = wide("BUTTON");
+            for (id, caption) in [(CLEAR, "Clear"), (GLASS, "Glass (experimental)")] {
+                let caption = wide(caption);
+                let control = CreateWindowExW(
+                    0,
+                    button.as_ptr(),
+                    caption.as_ptr(),
+                    WS_CHILD
+                        | WS_VISIBLE
+                        | WS_TABSTOP
+                        | BS_AUTORADIOBUTTON as u32
+                        | if id == CLEAR { WS_GROUP } else { 0 },
+                    0,
+                    0,
+                    1,
+                    1,
+                    hwnd,
+                    id as HMENU,
+                    instance,
+                    null_mut(),
+                );
+                anyhow::ensure!(
+                    !control.is_null(),
+                    "Cannot create background effect controls."
+                );
+            }
+            SendMessageW(
+                GetDlgItem(
+                    hwnd,
+                    if profile.effect == BackgroundEffect::Clear {
+                        CLEAR
+                    } else {
+                        GLASS
+                    },
+                ),
+                BM_SETCHECK,
+                BST_CHECKED as usize,
+                0,
+            );
+            // Repeated DWM failures can include several HRESULTs. Leave the
+            // complete text selectable and scrollable at any DPI.
+            let status_class = wide("EDIT");
+            let status = wide("Clear active");
+            anyhow::ensure!(
+                !CreateWindowExW(
+                    0,
+                    status_class.as_ptr(),
+                    status.as_ptr(),
+                    WS_CHILD
+                        | WS_VISIBLE
+                        | WS_TABSTOP
+                        | WS_VSCROLL
+                        | (ES_READONLY | ES_MULTILINE) as u32,
+                    0,
+                    0,
+                    1,
+                    1,
+                    hwnd,
+                    STATUS as HMENU,
+                    instance,
+                    null_mut(),
+                )
+                .is_null(),
+                "Cannot create background effect status."
+            );
             layout(hwnd, GetDpiForWindow(hwnd).max(96));
             font(hwnd, GetDpiForWindow(hwnd).max(96));
             ShowWindow(hwnd, SW_SHOW);
@@ -371,6 +485,13 @@ impl Panel {
         unsafe {
             ShowWindow(self.0, SW_SHOW);
             SetForegroundWindow(self.0);
+        }
+    }
+
+    pub(super) fn status(&self, status: &str) {
+        let status = wide(status);
+        unsafe {
+            SetDlgItemTextW(self.0, STATUS, status.as_ptr());
         }
     }
 

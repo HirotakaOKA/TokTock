@@ -1,6 +1,5 @@
 use super::settings::{self, Settings};
 use crate::{
-    aggregate::Period,
     config::{Config, Ui},
     dashboard::{Dashboard, Range, Selection},
     domain::Provider,
@@ -60,12 +59,13 @@ pub struct App {
     pub notice: Option<String>,
     pub saving: bool,
     pub scanning: bool,
-    pub(super) idle_emoji: String,
+    pub legend_below: bool,
+    pub inspecting: bool,
+    pub model_cursor: usize,
     pub pending_query: bool,
     pub watching: bool,
     pub update: Option<String>,
     pub quota: crate::quota::View,
-    pub quota_target: Rect,
     pub countdown_visible: bool,
     pub area: Rect,
     pub(super) focused: bool,
@@ -97,12 +97,13 @@ impl App {
             notice: None,
             saving: false,
             scanning: false,
-            idle_emoji: Self::choose_idle_emoji(&cfg.ui),
+            legend_below: false,
+            inspecting: false,
+            model_cursor: 0,
             pending_query: false,
             watching: false,
             update: None,
             quota: crate::quota::View::default(),
-            quota_target: Rect::default(),
             countdown_visible: false,
             area: Rect::default(),
             focused: true,
@@ -112,30 +113,8 @@ impl App {
         }
     }
 
-    fn choose_idle_emoji(ui: &Ui) -> String {
-        let defaults = Ui::IDLE_EMOJI;
-        let choice = fastrand::usize(..defaults.len() + ui.extra_idle_emoji.len());
-        if choice < defaults.len() {
-            defaults[choice].into()
-        } else {
-            ui.extra_idle_emoji[choice - defaults.len()].clone()
-        }
-    }
-
     pub(super) fn set_scanning(&mut self, scanning: bool) {
-        if self.scanning && !scanning {
-            self.idle_emoji = Self::choose_idle_emoji(&self.cfg.ui);
-        }
         self.scanning = scanning;
-    }
-
-    pub(super) fn scan_status_emoji(&self, ascii: bool) -> &str {
-        match (ascii, self.scanning) {
-            (true, false) => ":)",
-            (true, true) => ":o",
-            (false, true) => &self.cfg.ui.scan_emoji,
-            (false, false) => &self.idle_emoji,
-        }
     }
 
     fn visit(&mut self, page: Page) -> Effect {
@@ -150,6 +129,8 @@ impl App {
         }
         self.dates = None;
         self.page = page;
+        self.model_cursor = 0;
+        self.inspecting = false;
         self.trend_account = false;
         let activity = page == Page::Activity || page == Page::Settings && self.selection.activity;
         let changed = self.selection.activity != activity;
@@ -160,11 +141,22 @@ impl App {
         if changed { Effect::Query } else { Effect::Draw }
     }
     pub fn saved(&mut self, cfg: Config) -> Effect {
-        if cfg.ui.extra_idle_emoji != self.cfg.ui.extra_idle_emoji {
-            self.idle_emoji = Self::choose_idle_emoji(&cfg.ui);
+        let defaults = Selection::new(&cfg);
+        if cfg.ui.range != self.cfg.ui.range {
+            self.selection.apply_range(&defaults);
+        }
+        if cfg.ui.provider != self.cfg.ui.provider {
+            self.selection.provider = defaults.provider;
+            self.selection.model = None;
+            self.selection.activity_project = None;
+        }
+        if cfg.ui.share_by != self.cfg.ui.share_by {
+            self.selection.by = defaults.by;
+        }
+        if cfg.ui.granularity != self.cfg.ui.granularity {
+            self.selection.grain = defaults.grain;
         }
         self.cfg = cfg;
-        self.selection = Selection::new(&self.cfg);
         self.saving = false;
         self.last_action = Instant::now();
         if self.config_only {
@@ -176,8 +168,14 @@ impl App {
         Effect::Query
     }
     fn query(&mut self) -> Effect {
+        self.model_cursor = 0;
+        self.inspecting = false;
         self.scroll = 0;
         self.selected = usize::MAX;
+        self.notice = None;
+        Effect::Query
+    }
+    fn range_query(&mut self) -> Effect {
         self.notice = None;
         Effect::Query
     }
@@ -225,7 +223,7 @@ impl App {
                 Ok(range) => {
                     self.selection.range = range;
                     self.dates = None;
-                    return self.query();
+                    return self.range_query();
                 }
                 Err(e) => self.notice = Some(e.to_string()),
             },
@@ -234,6 +232,10 @@ impl App {
         Effect::Draw
     }
     fn move_vertical(&mut self, delta: isize) -> Effect {
+        if self.inspecting {
+            self.scroll = self.scroll.saturating_add_signed(delta);
+            return Effect::Draw;
+        }
         if self.page == Page::Trend {
             let max = if self.trend_account {
                 self.quota
@@ -248,6 +250,17 @@ impl App {
             };
             self.selected = self.selected.min(max).saturating_add_signed(delta).min(max);
         } else {
+            if self.page == Page::Models {
+                let last = self
+                    .data
+                    .as_ref()
+                    .map_or(0, |d| d.ranking.len().saturating_sub(1));
+                self.model_cursor = self
+                    .model_cursor
+                    .min(last)
+                    .saturating_add_signed(delta)
+                    .min(last);
+            }
             self.scroll = self.scroll.saturating_add_signed(delta);
         }
         Effect::Draw
@@ -258,11 +271,6 @@ impl App {
         }
         self.touch();
         match ev.kind {
-            MouseEventKind::Down(crossterm::event::MouseButton::Left)
-                if self.quota_target.contains(Position::new(ev.column, ev.row)) =>
-            {
-                Effect::RefreshLimits
-            }
             MouseEventKind::Moved | MouseEventKind::Down(_)
                 if self.page == Page::Compact
                     && (self.cfg.ui.hover_expand || matches!(ev.kind, MouseEventKind::Down(_))) =>
@@ -309,6 +317,14 @@ impl App {
         }
         use KeyCode::*;
         match ev.code {
+            Char('v' | 'V')
+                if self.page == Page::Summary
+                    && ev.kind == KeyEventKind::Press
+                    && KeyModifiers::SHIFT.contains(ev.modifiers) =>
+            {
+                self.legend_below = !self.legend_below;
+                Effect::Draw
+            }
             Char('q') => Effect::Quit,
             Esc => self.visit(Page::Compact),
             Enter | Char(' ') => {
@@ -353,7 +369,18 @@ impl App {
                     Effect::None
                 }
             }
+            Char('i') if matches!(self.page, Page::Trend | Page::Models) && !self.trend_account => {
+                self.inspecting = !self.inspecting;
+                self.scroll = if !self.inspecting && self.page == Page::Models {
+                    self.model_cursor
+                } else {
+                    0
+                };
+                Effect::Draw
+            }
             Char('a') if self.page == Page::Trend => {
+                self.inspecting = false;
+                self.scroll = 0;
                 self.trend_account = !self.trend_account;
                 self.selected = usize::MAX;
                 Effect::Draw
@@ -365,7 +392,9 @@ impl App {
             }
             Char('m') => {
                 self.selection.activity_project = None;
-                if let Some(d) = &self.data {
+                if let Some(d) = &self.data
+                    && d.selection.provider == self.selection.provider
+                {
                     self.selection.next_model(&d.models)
                 }
                 self.query()
@@ -403,7 +432,7 @@ impl App {
                 })
             }
             Left | Right | Char('[' | ']')
-                if matches!(self.page, Page::Demand | Page::Activity) =>
+                if matches!(self.page, Page::Demand | Page::Activity) || self.trend_account =>
             {
                 Effect::None
             }
@@ -413,27 +442,40 @@ impl App {
                 } else {
                     1
                 };
-                if self.page == Page::Models {
-                    self.selection.shift_period(delta)
-                } else {
-                    if !matches!(self.page, Page::Summary | Page::Trend) {
-                        self.visit(Page::Trend);
-                    }
-                    self.selection.range.shift(delta)
+                if !matches!(self.page, Page::Summary | Page::Trend | Page::Models) {
+                    self.visit(Page::Trend);
                 }
-                self.query()
+                self.selection.shift_range(delta);
+                self.range_query()
+            }
+            Up | Down if self.page == Page::Summary => {
+                if self.selection.toggle_range() {
+                    self.range_query()
+                } else {
+                    Effect::Draw
+                }
             }
             Up | Char('k') => self.move_vertical(-1),
             Down | Char('j') => self.move_vertical(1),
             PageUp => self.move_vertical(-8),
             PageDown => self.move_vertical(8),
+            Home if self.inspecting => {
+                self.scroll = 0;
+                Effect::Draw
+            }
+            End if self.inspecting => {
+                self.scroll = usize::MAX;
+                Effect::Draw
+            }
             Home => {
                 self.selected = 0;
+                self.model_cursor = 0;
                 self.scroll = 0;
                 Effect::Draw
             }
             End => {
                 self.selected = usize::MAX;
+                self.model_cursor = usize::MAX;
                 self.scroll = usize::MAX;
                 Effect::Draw
             }
@@ -451,12 +493,8 @@ impl App {
             None => provider.into(),
         }
     }
-    pub fn scope(&self) -> &'static str {
-        match self.selection.period {
-            Period::Week => "Week",
-            Period::Today => "Today",
-            Period::Month => "Month",
-        }
+    pub fn scope(&self) -> String {
+        self.selection.range.label()
     }
 }
 
@@ -560,27 +598,202 @@ mod tests {
     }
 
     #[test]
-    fn arrows_change_the_range_of_the_current_dashboard_tab() {
-        let mut a = App::new(Config::default(), false);
-        key(&mut a, KeyCode::Char('1'));
-        let start = a.selection.range.clone();
-        assert!(matches!(key(&mut a, KeyCode::Right), Effect::Query));
-        assert_eq!(a.page, Page::Summary);
-        let overview_range = a.selection.range.clone();
-        assert_ne!(overview_range, start);
-        key(&mut a, KeyCode::Char('2'));
-        assert!(matches!(key(&mut a, KeyCode::Left), Effect::Query));
-        assert_eq!(a.page, Page::Trend);
-        assert_eq!(a.selection.range, start);
-        key(&mut a, KeyCode::Char('3'));
-        let period = a.selection.period;
-        assert!(matches!(key(&mut a, KeyCode::Right), Effect::Query));
-        assert_eq!(a.page, Page::Models);
-        assert_ne!(a.selection.period, period);
-        assert_eq!(a.selection.range, start);
-        key(&mut a, KeyCode::Tab);
-        assert_eq!(a.page, Page::Demand);
-        key(&mut a, KeyCode::BackTab);
-        assert_eq!(a.page, Page::Models);
+    fn arrows_preserve_trend_selection_and_breakdown_scrolling() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = crate::config::Home::at(dir.path().to_owned()).unwrap();
+        let cfg = home.init().unwrap();
+        let db = crate::db::writer(&home.database(&cfg).unwrap()).unwrap();
+        let dashboard = Dashboard::read(
+            &db,
+            &cfg,
+            Selection::new(&cfg),
+            "2026-08-20T14:35:00Z".parse().unwrap(),
+        )
+        .unwrap();
+        let mut app = App::new(cfg, false);
+        app.data = Some(dashboard);
+        let range = app.selection.range.label().to_owned();
+
+        key(&mut app, KeyCode::Char('2'));
+        key(&mut app, KeyCode::Home);
+        assert!(matches!(key(&mut app, KeyCode::Down), Effect::Draw));
+        assert_eq!(app.selected, 1);
+        assert!(matches!(key(&mut app, KeyCode::Up), Effect::Draw));
+        assert_eq!(app.selected, 0);
+        assert_eq!(app.selection.range.label(), range.as_str());
+
+        key(&mut app, KeyCode::Char('3'));
+        app.scroll = 2;
+        assert!(matches!(key(&mut app, KeyCode::Up), Effect::Draw));
+        assert_eq!(app.scroll, 1);
+        assert!(matches!(key(&mut app, KeyCode::Down), Effect::Draw));
+        assert_eq!(app.scroll, 2);
+        assert_eq!(app.selection.range.label(), range.as_str());
+    }
+
+    #[test]
+    fn range_changes_keep_trend_selection_and_breakdown_scroll_positions() {
+        for page in [Page::Summary, Page::Trend, Page::Models] {
+            let mut app = App::new(Config::default(), false);
+            app.page = page;
+            app.selected = 4;
+            app.scroll = 9;
+
+            if page == Page::Summary {
+                assert!(matches!(key(&mut app, KeyCode::Up), Effect::Query));
+                assert_eq!(app.selection.range.label(), "24h");
+            }
+            assert!(matches!(key(&mut app, KeyCode::Right), Effect::Query));
+            assert_eq!(app.selection.range.label(), "Week");
+            assert_eq!((app.selected, app.scroll), (4, 9), "{page:?}");
+        }
+
+        let mut app = App::new(Config::default(), false);
+        let range = app.selection.range.label();
+        key(&mut app, KeyCode::Char('4'));
+        key(&mut app, KeyCode::Down);
+        key(&mut app, KeyCode::Enter);
+        app.key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        for value in "05:00".chars() {
+            key(&mut app, KeyCode::Char(value));
+        }
+        key(&mut app, KeyCode::Left);
+        key(&mut app, KeyCode::Right);
+        assert_eq!(app.selection.range.label(), range);
+        assert!(app.settings.as_ref().unwrap().editing());
+        key(&mut app, KeyCode::Enter);
+        let Effect::Save(cfg) = key(&mut app, KeyCode::Char('s')) else {
+            panic!("edited setting was not submitted")
+        };
+        assert_eq!(cfg.general.day_start.to_string(), "05:00");
+        assert_eq!(app.selection.range.label(), range);
+    }
+
+    #[test]
+    fn range_cycles_keep_pair_memory_from_every_start_position() {
+        let pairs = [
+            ["today", "24h"],
+            ["week", "7d"],
+            ["month", "30d"],
+            ["year", "12m"],
+        ];
+        let labels = [
+            ["Today", "24h"],
+            ["Week", "7 days"],
+            ["Month", "30 days"],
+            ["Year", "12 months"],
+        ];
+        let range_labels = [
+            ["Today", "24h"],
+            ["Week", "7d"],
+            ["Month", "30d"],
+            ["Year", "12m"],
+        ];
+
+        for (start_group, pair) in pairs.iter().enumerate() {
+            for (start_mode, start) in pair.iter().enumerate() {
+                for delta in [-1_isize, 1] {
+                    let mut cfg = Config::default();
+                    cfg.ui.range = (*start).into();
+                    let mut app = App::new(cfg, false);
+                    app.page = Page::Summary;
+                    let mut modes = [false; 4];
+                    modes[start_group] = start_mode == 1;
+
+                    for step in 1..=4 {
+                        let code = if delta < 0 {
+                            KeyCode::Left
+                        } else {
+                            KeyCode::Right
+                        };
+                        assert!(matches!(key(&mut app, code), Effect::Query));
+                        let group = (start_group as isize + delta * step).rem_euclid(4) as usize;
+                        assert_eq!(
+                            app.selection.range.label(),
+                            labels[group][modes[group] as usize],
+                            "start={start} delta={delta} step={step}"
+                        );
+
+                        if step < 4 {
+                            assert!(matches!(key(&mut app, KeyCode::Up), Effect::Query));
+                            modes[group] = !modes[group];
+                            assert!(modes[group]);
+                        }
+                        assert_eq!(
+                            app.selection.range_labels(),
+                            std::array::from_fn(|i| range_labels[i][modes[i] as usize]),
+                            "memory after start={start} delta={delta} step={step}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn range_keys_cover_pairs_memory_legacy_ranges_custom_and_grain() {
+        let label = |app: &App| app.selection.range.label();
+        let mut app = App::new(Config::default(), false);
+        key(&mut app, KeyCode::Char('1'));
+        assert_eq!(label(&app), "Today");
+
+        for (calendar, rolling) in [
+            ("Today", "24h"),
+            ("Week", "7 days"),
+            ("Month", "30 days"),
+            ("Year", "12 months"),
+        ] {
+            assert_eq!(label(&app), calendar);
+            assert!(matches!(key(&mut app, KeyCode::Up), Effect::Query));
+            assert_eq!(label(&app), rolling);
+            assert!(matches!(key(&mut app, KeyCode::Down), Effect::Query));
+            assert_eq!(label(&app), calendar);
+            assert!(matches!(key(&mut app, KeyCode::Up), Effect::Query));
+            assert_eq!(label(&app), rolling);
+            assert!(matches!(key(&mut app, KeyCode::Right), Effect::Query));
+        }
+        assert_eq!(label(&app), "24h");
+        key(&mut app, KeyCode::Left);
+        assert_eq!(label(&app), "12 months");
+
+        let mut cfg = Config::default();
+        cfg.ui.range = "7d".into();
+        assert_eq!(label(&App::new(cfg, false)), "7 days");
+
+        for (key_code, expected) in [(KeyCode::Left, "Week"), (KeyCode::Right, "Month")] {
+            let mut cfg = Config::default();
+            cfg.ui.range = "12w".into();
+            let mut legacy = App::new(cfg, false);
+            assert_eq!(label(&legacy), "12 weeks");
+            key(&mut legacy, KeyCode::Up);
+            key(&mut legacy, KeyCode::Down);
+            assert_eq!(label(&legacy), "12 weeks");
+            key(&mut legacy, key_code);
+            assert_eq!(label(&legacy), expected);
+        }
+
+        let custom = |app: &mut App| {
+            key(app, KeyCode::Char('c'));
+            for value in "2026-01-01..2026-01-02".chars() {
+                key(app, KeyCode::Char(value));
+            }
+            key(app, KeyCode::Enter);
+            assert_eq!(label(app), "Custom");
+        };
+        let mut app = App::new(Config::default(), false);
+        custom(&mut app);
+        key(&mut app, KeyCode::Up);
+        key(&mut app, KeyCode::Down);
+        assert_eq!(label(&app), "Custom");
+        key(&mut app, KeyCode::Left);
+        assert_eq!(label(&app), "Week");
+        custom(&mut app);
+        key(&mut app, KeyCode::Right);
+        assert_eq!(label(&app), "Month");
+
+        let grain = app.selection.grain;
+        assert!(matches!(key(&mut app, KeyCode::Char('g')), Effect::Query));
+        assert_eq!(app.page, Page::Trend);
+        assert_eq!(app.selection.grain, (grain + 1) % Ui::GRAINS.len());
     }
 }

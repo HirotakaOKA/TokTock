@@ -4,6 +4,17 @@ use crate::config::Quota;
 use serde::Serialize;
 
 pub(super) const MAX_HISTORY_SECONDS: i64 = 24 * 3600;
+pub(super) const PROFILE_ROWS: usize = 12_000;
+
+// A longer display window must not change the inputs of either forecast.
+fn forecast_history(history: &[Sample], cfg: Quota) -> &[Sample] {
+    let limit = if cfg.adaptive_forecast {
+        PROFILE_ROWS
+    } else {
+        3000
+    };
+    &history[..history.len().min(limit)]
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Sample {
@@ -82,6 +93,7 @@ pub(super) fn chart(
     weekly: bool,
     lookback: i64,
     horizon: i64,
+    cycle_start: Option<i64>,
 ) -> DemandChart {
     let (window, history) = if weekly {
         (view.weekly, &view.history[0])
@@ -121,7 +133,8 @@ pub(super) fn chart(
         Evidence::ResetUnknown
     };
     let max_gap = (cfg.refresh_interval_seconds as i64).saturating_mul(3);
-    let cutoff = captured.saturating_sub(lookback.min(MAX_HISTORY_SECONDS));
+    let cutoff =
+        cycle_start.unwrap_or_else(|| captured.saturating_sub(lookback.min(MAX_HISTORY_SECONDS)));
     let point = |at, used: u8| ChartPoint {
         at,
         used: f64::from(used),
@@ -139,6 +152,9 @@ pub(super) fn chart(
             newer_at = sample.first;
             continue;
         };
+        if cycle_start.is_some() && w.resets_at != window.resets_at {
+            break;
+        }
         let Some(value) = w.used_percent.filter(|v| *v <= 100) else {
             if !segment.is_empty() {
                 out.segments.push(std::mem::take(&mut segment));
@@ -205,7 +221,13 @@ pub(super) fn chart(
     ) {
         out.evidence = Evidence::InsufficientHistory;
         if lookback <= MAX_HISTORY_SECONDS {
-            let rate = paces(history, window, captured, max_gap, [lookback; 2])[0];
+            let rate = paces(
+                forecast_history(history, cfg),
+                window,
+                captured,
+                max_gap,
+                [lookback; 2],
+            )[0];
             if let (Some(rate), Some(reset)) = (rate, window.resets_at) {
                 out.evidence = Evidence::Ready;
                 let end = captured.saturating_add(horizon).min(reset);
@@ -253,7 +275,11 @@ fn paces(
     let cycle_start = reset.saturating_sub(duration * 60);
     let mut newer_at = captured;
     let mut newer_used = used;
+    let oldest = captured.saturating_sub(lookbacks[0].max(lookbacks[1]));
     for sample in history {
+        if sample.last < oldest {
+            break;
+        }
         let Some(w) = sample.window else { break };
         let Some(value) = w.used_percent else { break };
         if w.resets_at != Some(reset)
@@ -363,7 +389,13 @@ pub(super) fn evaluate(view: &View, cfg: Quota, now: i64, weekly: bool) -> Forec
     out.budget_pp = Some(budget);
     let safe = f64::from(budget) * 3600.0 / (reset - now) as f64;
     out.safe_pp_per_hour = Some(safe);
-    [out.short, out.medium] = paces(history, window, captured, max_age, lookbacks);
+    [out.short, out.medium] = paces(
+        forecast_history(history, cfg),
+        window,
+        captured,
+        max_age,
+        lookbacks,
+    );
     let Some(rate) = out.medium.or(out.short).map(|p| p.pp_per_hour) else {
         out.evidence = Evidence::InsufficientHistory;
         return out;

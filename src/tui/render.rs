@@ -9,7 +9,6 @@ use crate::{
 use jiff::{SignedDuration as Duration, Timestamp};
 use ratatui::{
     Frame,
-    buffer::CellWidth,
     layout::Rect,
     style::{Modifier, Style},
     symbols::border,
@@ -548,23 +547,20 @@ fn ratio(share: f64) -> String {
     }
 }
 fn mix_rows(d: &Dashboard) -> Vec<(String, f64)> {
-    let items = &d.weekly;
-    let mut list: Vec<_> = items
+    d.model_ranking
         .iter()
-        .take(2)
-        .map(|r| (short_name(d.selection.by, &r.name).to_owned(), r.share))
-        .collect();
-    if items.len() > 2 {
-        list.push(("Other".into(), items.iter().skip(2).map(|r| r.share).sum()))
-    }
-    list
+        .take(3)
+        .filter(|row| !row.is_other)
+        .map(|row| (short_name(Group::Model, &row.name).to_owned(), row.share))
+        .collect()
 }
 fn mix(d: &Dashboard, p: Palette, width: usize, height: usize) -> Vec<Text> {
     if height == 0 {
         return Vec::new();
     }
     let rows = mix_rows(d);
-    let label = format!("Week / {} ", group_name(d.selection.by));
+    let range_label = d.selection.range.label();
+    let label = format!("{range_label} / model ");
     if rows.is_empty() {
         return vec![text(
             if d.summary.collection.files == 0 {
@@ -576,16 +572,20 @@ fn mix(d: &Dashboard, p: Palette, width: usize, height: usize) -> Vec<Text> {
         )];
     }
     if width < 43 && height >= rows.len() {
-        let prefix = if width >= 19 { 6 } else { 0 };
-        let room = width.saturating_sub(prefix + 5);
+        let prefix = if width >= 19 { range_label.width() } else { 0 };
+        let room = width.saturating_sub(prefix + 7);
         let name = if room >= 15 { room.min(18) - 5 } else { room };
         return rows
             .iter()
             .enumerate()
             .map(|(i, (key, share))| {
-                let tone = p.series[i];
+                let tone = p.model(i);
                 let mut spans = vec![
-                    Span::styled(cell(if i == 0 { "Week" } else { "" }, prefix), p.muted),
+                    Span::styled(
+                        cell(if i == 0 { &range_label } else { "" }, prefix),
+                        p.muted,
+                    ),
+                    Span::styled(format!("{} ", p.model_marker()), tone),
                     Span::styled(cell(&model_label(key, name), name), tone),
                 ];
                 if room > name {
@@ -600,10 +600,11 @@ fn mix(d: &Dashboard, p: Palette, width: usize, height: usize) -> Vec<Text> {
             })
             .collect();
     }
-    let prefix = if width >= 56 {
+    let compact_prefix = format!("{range_label} ");
+    let prefix = if width >= 66 {
         label.as_str()
     } else if width >= 39 {
-        "Week "
+        compact_prefix.as_str()
     } else {
         ""
     };
@@ -612,6 +613,8 @@ fn mix(d: &Dashboard, p: Palette, width: usize, height: usize) -> Vec<Text> {
     let n = rows.len();
     let names: usize = rows.iter().map(|(s, _)| s.width()).sum();
     let fixed = prefix.width() + labels.iter().map(String::len).sum::<usize>() + 3 * n - 2;
+    let markers = width >= fixed + 9 * n;
+    let fixed = fixed + if markers { 2 * n } else { 0 };
     let mut room = width.saturating_sub(fixed);
     let strip = room.saturating_sub(names + 1).min(16);
     if strip >= 6 && rows[0].1 > 0. {
@@ -627,7 +630,7 @@ fn mix(d: &Dashboard, p: Palette, width: usize, height: usize) -> Vec<Text> {
         for (i, (_, s)) in rows.iter().enumerate() {
             share += s;
             let end = (share * strip as f64).round() as usize;
-            parts.push(Span::styled(symbols[i].repeat(end - start), p.series[i]));
+            parts.push(Span::styled(symbols[i].repeat(end - start), p.model(i)));
             start = end;
         }
         parts.push(Span::raw(" "));
@@ -645,10 +648,13 @@ fn mix(d: &Dashboard, p: Palette, width: usize, height: usize) -> Vec<Text> {
             parts.push(Span::raw(if width >= fixed { "  " } else { " " }));
         }
         if widths[i] > 0 {
-            parts.push(Span::styled(model_label(&name, widths[i]), p.series[i]));
+            if markers {
+                parts.push(Span::styled(format!("{} ", p.model_marker()), p.model(i)));
+            }
+            parts.push(Span::styled(model_label(&name, widths[i]), p.model(i)));
             parts.push(Span::raw(" "));
         }
-        parts.push(Span::styled(pct, p.series[i].add_modifier(Modifier::BOLD)));
+        parts.push(Span::styled(pct, p.model(i).add_modifier(Modifier::BOLD)));
     }
     vec![Line::from(parts)]
 }
@@ -789,73 +795,182 @@ fn cards(
 
 fn rank(
     row: &Row,
-    group: Group,
-    width: usize,
+    index: usize,
+    a: &App,
     p: Palette,
-    unit: &str,
-    places: u8,
-    tone: Style,
+    width: usize,
+    legend: bool,
+    value_width: usize,
 ) -> Text {
-    let name = short_name(group, &row.name);
-    let pct = ratio(row.share);
-    let value = amount(row.total, unit, places);
-    let val_width = if width >= 23 {
-        value.width().max(8).min(width - 12)
+    let group = if a.page == Page::Models {
+        a.selection.by
     } else {
-        0
+        Group::Model
     };
-    let name_width = if width >= 35 {
-        (width / 3).min(32).min(width - val_width - 6)
+    let tone = p.model(if row.is_other { 16 } else { index });
+    let name = if row.is_other {
+        "Other (rest)"
     } else {
-        width.saturating_sub(val_width + 6)
+        short_name(group, &row.name)
     };
-    let mut parts = vec![Span::styled(
-        cell(&model_label(name, name_width), name_width),
-        tone,
-    )];
-    let bar_width = width.saturating_sub(val_width + name_width + 8);
-    if bar_width > 0 {
-        parts.push(Span::raw(" "));
-        parts.extend(chart::meter(row.share, bar_width, p, tone));
+    let value = amount(row.total, &a.cfg.ui.units, a.cfg.ui.decimal_places);
+    let value_width = value_width.max(value.width());
+    let show_value = width >= value_width + if legend { 15 } else { 22 };
+    let val = if show_value {
+        format!(" {value:>value_width$}")
+    } else {
+        String::new()
+    };
+    let room = width.saturating_sub(7 + val.width());
+    let label = if legend || room < 10 {
+        room
+    } else {
+        (room * 2 / 3).min(32)
+    };
+    let mut spans = vec![
+        Span::styled(format!("{} ", p.model_marker()), tone),
+        Span::styled(
+            cell(&model_label(name, label), label),
+            if a.page == Page::Models && index == a.model_cursor {
+                p.selected
+            } else {
+                p.base
+            },
+        ),
+    ];
+    if room > label {
+        spans.push(Span::raw(" "));
+        spans.extend(chart::meter(row.share, room - label - 1, p, tone));
     }
-    if val_width > 0 {
-        parts.push(Span::styled(
-            format!(" {:>val_width$}", clip(&value, val_width)),
-            p.base,
-        ));
-    }
-    parts.push(Span::styled(
-        format!(" {:>4}", pct),
+    spans.push(Span::styled(val, p.base));
+    spans.push(Span::styled(
+        format!("{:>5}", ratio(row.share)),
         tone.add_modifier(Modifier::BOLD),
     ));
-    Line::from(parts)
+    Line::from(spans)
 }
-fn totals(t: Totals, p: Palette, w: usize) -> Vec<Text> {
-    let sections = [
+
+fn model_list(a: &App, d: &Dashboard, p: Palette, w: usize) -> Vec<Text> {
+    let rows = &d.model_ranking;
+    let n = rows.iter().take_while(|r| !r.is_other).count().min(16);
+    let label = format!("{} by model", a.scope());
+    let mut lines = vec![heading(&label, p, w)];
+    if let Some(other) = rows.iter().find(|r| r.is_other) {
+        let summary = format!(
+            "{} Other (rest) {} {}",
+            p.model_marker(),
+            amount(other.total, &a.cfg.ui.units, a.cfg.ui.decimal_places),
+            ratio(other.share)
+        );
+        if w >= label.width() + summary.width() + 3 {
+            lines[0] = heading(&label, p, w - summary.width() - 1);
+            lines[0].push_span(Span::styled(format!(" {summary}"), p.model(16)));
+        } else {
+            lines.push(text(summary, p.model(16)));
+        }
+    }
+    if n == 0 {
+        lines.push(text("No matching usage.", p.muted));
+    }
+    let two = w >= 60;
+    let col = if two { (w - 2) / 2 } else { w };
+    let widest = |column: &[Row]| {
+        column
+            .iter()
+            .map(|r| amount(r.total, &a.cfg.ui.units, a.cfg.ui.decimal_places).width())
+            .max()
+            .unwrap_or_default()
+    };
+    let split = if two { n.min(8) } else { n };
+    let left = widest(&rows[..split]);
+    let right = widest(&rows[split..n]);
+    for i in 0..split {
+        let mut line = rank(&rows[i], i, a, p, col, a.legend_below, left);
+        if two && i + 8 < n {
+            line.push_span(Span::raw(
+                " ".repeat((col + 2).saturating_sub(line.width())),
+            ));
+            line.spans
+                .extend(rank(&rows[i + 8], i + 8, a, p, col, a.legend_below, right).spans);
+        }
+        lines.push(line);
+    }
+    lines
+}
+
+fn share_strip(d: &Dashboard, p: Palette, w: usize) -> Text {
+    let mut line = Line::default();
+    let mut sum = 0.;
+    let mut start = 0;
+    for (i, row) in d.model_ranking.iter().enumerate() {
+        sum += row.share;
+        let end = (sum * w as f64).round() as usize;
+        let tone = p.model(if row.is_other { 16 } else { i });
+        line.push_span(Span::styled(
+            if p.ascii { "#" } else { "█" }.repeat(end - start),
+            tone,
+        ));
+        start = end;
+    }
+    line
+}
+
+// Keep each label with its value, wrapping only between fields.
+fn pack(fields: impl IntoIterator<Item = Text>, w: usize) -> Vec<Text> {
+    let mut lines = Vec::new();
+    let mut line = Line::default();
+    for field in fields {
+        if !line.spans.is_empty() {
+            if line.width() + field.width() + 3 > w {
+                lines.push(std::mem::take(&mut line));
+            } else {
+                line.push_span(Span::raw("   "));
+            }
+        }
+        let style = field.style;
+        line.spans
+            .extend(field.spans.into_iter().map(|s| s.patch_style(style)));
+    }
+    if !line.spans.is_empty() {
+        lines.push(line);
+    }
+    lines
+}
+
+fn stats(a: &App, t: Totals, p: Palette, w: usize) -> Vec<Text> {
+    let mut fields = Vec::new();
+    for (label, n) in [
         ("Uncached", t.input_uncached),
         ("Cache read", t.cache_read),
         ("Cache write", t.cache_write),
         ("Output", t.output),
         ("incl. reasoning", t.reasoning),
-    ];
-    let mut lines = Vec::new();
-    let mut parts = Vec::new();
-    let mut taken = 0;
-    for (key, v) in sections {
-        let len = key.width() + v.to_string().len() + 1;
-        if taken > 0 && taken + len + 2 > w {
-            lines.push(Line::from(std::mem::take(&mut parts)));
-            taken = 0
-        }
-        if taken > 0 {
-            parts.push(Span::raw("  "));
-            taken += 2
-        }
-        parts.push(Span::styled(format!("{key} "), p.muted));
-        parts.push(Span::styled(v.to_string(), p.base));
-        taken += len;
+    ] {
+        fields.push(pair(
+            label,
+            amount(n, &a.cfg.ui.units, a.cfg.ui.decimal_places),
+            p,
+        ));
     }
-    lines.push(Line::from(parts));
+    fields.push(pair("Events", t.events.to_string(), p));
+    fields.push(pair("Unknown model", t.unknown_model_events.to_string(), p));
+    if t.turn_model_events > 0 {
+        fields.push(pair(
+            "From turn metadata",
+            t.turn_model_events.to_string(),
+            p,
+        ));
+    }
+    let mut lines = pack(fields, w);
+    lines.extend(pack(
+        [
+            pair("Quality", format!("Confirmed {}", t.confirmed), p),
+            pair("Derived", t.derived.to_string(), p),
+            pair("Partial", t.partial.to_string(), p),
+            pair("Unknown", t.unknown.to_string(), p),
+        ],
+        w,
+    ));
     lines
 }
 fn heading(label: &str, p: Palette, w: usize) -> Text {
@@ -882,7 +997,10 @@ fn overview(
     let logo_rows = lines.len();
     lines.extend(cards(a, d, p, w, h, false).0);
     lines.push(text(
-        format!("Range {}  |  Left/Right", d.selection.range.label()),
+        format!(
+            "Range {}  |  Left/Right  Up/Down  V Layout",
+            d.selection.range.label()
+        ),
         p.muted,
     ));
     if a.cfg.quota.online() {
@@ -911,9 +1029,19 @@ fn overview(
             lines.push(text(period, p.muted));
         }
     }
-    let stats = breakdown(a, d, p, w);
-    let room = h.saturating_sub(lines.len() + stats.len() + 1);
-    lines.extend(stats);
+    let mut models = model_list(a, d, p, w);
+    let mut footer = stats(a, d.trend, p, w);
+    if a.cfg.quota.account_usage {
+        limits::account_details(a, p, w, now, &mut footer);
+    }
+    let room = h.saturating_sub(
+        lines.len() - logo_rows + models.len() + footer.len() + usize::from(a.legend_below),
+    );
+    if a.legend_below {
+        lines.push(share_strip(d, p, w));
+    } else {
+        lines.append(&mut models);
+    }
     let (month, ticks) = if let Some((month, ticks)) = chart::overview_scale(d, w, p) {
         (month, Some(ticks))
     } else if room >= 3 {
@@ -923,15 +1051,14 @@ fn overview(
     };
     let rows = room
         .saturating_sub(usize::from(month.is_some()) + usize::from(ticks.is_some()))
-        .clamp(1, 4);
+        .clamp(1, 8);
     lines.extend(month);
-    lines.extend(chart::history(&d.series, w, rows, p, None));
+    lines.extend(chart::history(&d.series, &d.model_series, w, rows, p, None));
     lines.extend(ticks);
-    lines.push(Line::default());
-    if a.cfg.quota.account_usage {
-        lines.push(Line::default());
-        limits::account_details(a, p, w, now, &mut lines);
+    if a.legend_below {
+        lines.extend(models);
     }
+    lines.extend(footer);
     (lines, logo_rows)
 }
 
@@ -946,81 +1073,85 @@ pub(super) fn overview_rows(a: &App, columns: u16) -> usize {
     let p = Palette::with_native_color(&a.cfg.ui, true);
     let mut clock = None;
     let lines = a.data.as_ref().map_or(2, |d| {
-        overview(a, d, p, w, 26, Timestamp::now().as_second(), &mut clock)
-            .0
-            .len()
+        let (lines, logo) = overview(a, d, p, w, 96, Timestamp::now().as_second(), &mut clock);
+        lines.len() - logo
     });
     // Border, tabs and the optional context line.
     lines + 4
 }
 
-fn breakdown(a: &App, d: &Dashboard, p: Palette, w: usize) -> Vec<Text> {
-    let t = d.mix;
-    let mut lines = if a.page == Page::Models {
-        navigation::ranges(a, p, w)
-    } else {
-        Vec::new()
-    };
+fn detail_lines(value: &str, w: usize, p: Palette) -> Vec<Text> {
+    let mut lines = Vec::new();
+    let mut buf = String::new();
+    let mut used = 0;
+    for ch in value.chars() {
+        let size = ch.width().unwrap_or(0);
+        if used + size > w && used > 0 {
+            lines.push(text(std::mem::take(&mut buf), p.base));
+            used = 0;
+        }
+        buf.push(ch);
+        used += size;
+    }
+    lines.push(text(buf, p.base));
+    lines
+}
+
+fn breakdown(a: &App, d: &Dashboard, p: Palette, w: usize, h: usize) -> Vec<Text> {
+    let t = d.trend;
+    let (group, ranking) = (d.selection.by, &d.ranking);
+    let mut lines = navigation::ranges(a, p, w);
+    if a.inspecting
+        && let Some(r) = ranking.get(a.model_cursor)
+    {
+        let mut info = vec![text(
+            format!(
+                "Item  {} tokens  {}  i Back",
+                amount(r.total, &a.cfg.ui.units, a.cfg.ui.decimal_places),
+                ratio(r.share)
+            ),
+            p.key,
+        )];
+        info.extend(detail_lines(
+            if r.is_other { "Other (rest)" } else { &r.name },
+            w,
+            p,
+        ));
+        return info;
+    }
     lines.push(heading(
         &format!(
             "{} by {}   {} tokens",
             a.scope(),
-            group_name(d.selection.by),
+            group_name(group),
             amount(t.total, &a.cfg.ui.units, a.cfg.ui.decimal_places)
         ),
         p,
         w,
     ));
-    if d.ranking.is_empty() {
+    // Keep the selected row visible even when the headings alone fill the pane.
+    if lines.len() >= h {
+        lines.drain(..lines.len() - h.saturating_sub(1));
+    }
+    if ranking.is_empty() {
         lines.push(text("No matching usage.", p.muted));
     } else {
-        for (i, r) in d.ranking.iter().enumerate() {
-            lines.push(rank(
-                r,
-                d.selection.by,
-                w,
-                p,
-                &a.cfg.ui.units,
-                a.cfg.ui.decimal_places,
-                p.series[i % p.series.len()],
-            ))
+        for (i, r) in ranking.iter().enumerate() {
+            lines.push(rank(r, i, a, p, w, false, 0));
         }
     }
-    lines.push(Line::default());
-    lines.extend(totals(t, p, w));
-    lines.push(pair(
-        "Events",
-        format!("{}   Unknown model {}", t.events, t.unknown_model_events),
-        p,
-    ));
-    if t.turn_model_events > 0 {
-        lines.push(pair(
-            "Model",
-            format!("From turn metadata {}", t.turn_model_events),
-            p,
-        ));
-    }
-    lines.push(pair(
-        "Quality",
-        format!(
-            "Confirmed {}   Derived {}   Partial {}   Unknown {}",
-            t.confirmed, t.derived, t.partial, t.unknown
-        ),
-        p,
-    ));
+    lines.extend(stats(a, t, p, w));
     if a.page == Page::Models {
         lines.push(key_hints(
             &[
                 ("Left/Right", "Period"),
                 ("b", "Group by"),
+                ("i", "Item"),
                 ("m", "Model filter"),
             ],
             p,
         ));
-        if let Some(r) = d
-            .ranking
-            .get(a.scroll.min(d.ranking.len().saturating_sub(1)))
-        {
+        if let Some(r) = ranking.get(a.model_cursor.min(ranking.len().saturating_sub(1))) {
             lines.push(pair(
                 "Item",
                 format!(
@@ -1037,14 +1168,16 @@ fn breakdown(a: &App, d: &Dashboard, p: Palette, w: usize) -> Vec<Text> {
 
 fn period_label(d: &Dashboard, overview: bool) -> String {
     let tz = &d.summary.timezone;
-    let preset = match d.selection.range {
-        crate::dashboard::Range::Preset(i) if overview => crate::config::Ui::RANGES[i],
+    let calendar = match d.selection.range {
+        crate::dashboard::Range::Preset(i) => crate::config::Ui::RANGES[i],
         _ => "",
     };
+    let preset = if overview { calendar } else { "" };
     let format = match preset {
         "today" => "%Y/%m/%d %a",
         "24h" => "%m/%d %a %H:%M",
         "month" | "12m" => "%Y/%m",
+        "year" => "%Y",
         "30d" => "%Y/%m/%d",
         _ if d.grain == Granularity::Hour => "%m/%d %H:%M",
         _ => "%Y/%m/%d",
@@ -1055,8 +1188,24 @@ fn period_label(d: &Dashboard, overview: bool) -> String {
         Granularity::Week => "Weekly",
         Granularity::Month => "Monthly",
     };
-    let start = tz.local(d.window.start).strftime(format).to_string();
-    if matches!(preset, "today" | "month") {
+    let start = tz.local(d.window.start);
+    let nonstandard_calendar_origin = match calendar {
+        "today" => start.strftime("%H:%M").to_string() != "00:00",
+        "week" => start.strftime("%u %H:%M").to_string() != "1 00:00",
+        "month" => start.strftime("%d %H:%M").to_string() != "01 00:00",
+        "year" => start.strftime("%m/%d %H:%M").to_string() != "01/01 00:00",
+        _ => false,
+    };
+    if nonstandard_calendar_origin {
+        let detailed_format = "%Y/%m/%d %H:%M";
+        return format!(
+            "{} - {}  {unit}",
+            start.strftime(detailed_format),
+            tz.local(d.window.end).strftime(detailed_format)
+        );
+    }
+    let start = start.strftime(format).to_string();
+    if matches!(preset, "today" | "month" | "year") {
         return format!("{start}  {unit}");
     }
     let end_offset = if preset == "24h" {
@@ -1377,10 +1526,10 @@ fn trend(a: &App, d: &Dashboard, p: Palette, w: usize, h: usize) -> Vec<Text> {
     }
     let k = a.selected.min(series.len() - 1);
     if h >= 5 {
-        let rows = h.saturating_sub(series.len() + 6).clamp(1, 5);
-        lines.extend(chart::history(series, w, rows, p, Some(k)));
+        let rows = h.saturating_sub(11).clamp(1, 8);
+        lines.extend(chart::history(series, &d.model_series, w, rows, p, Some(k)));
         if rows > 1 {
-            lines.extend(chart::scale(d, w, p));
+            lines.extend(chart::trend_scale(d, w, p, k));
             lines.push(Line::default());
         }
     }
@@ -1416,8 +1565,33 @@ fn trend(a: &App, d: &Dashboard, p: Palette, w: usize, h: usize) -> Vec<Text> {
         ),
         p.selected,
     );
-    if h < 3 {
-        return lines.into_iter().take(h).collect();
+    if a.inspecting {
+        let mut detail = vec![selected_line];
+        if let Some(values) = d.model_series.get(k) {
+            for (index, (r, value)) in d.model_ranking.iter().zip(values).enumerate() {
+                let name = if r.is_other { "Other (rest)" } else { &r.name };
+                let mut rows = detail_lines(
+                    &format!(
+                        "{} {}  {}",
+                        p.model_marker(),
+                        amount(*value, &a.cfg.ui.units, a.cfg.ui.decimal_places),
+                        name
+                    ),
+                    w,
+                    p,
+                );
+                for line in &mut rows {
+                    line.spans[0].style = p.model(index);
+                }
+                detail.extend(rows);
+            }
+        }
+        return detail;
+    }
+    if h <= lines.len() {
+        lines.truncate(h.saturating_sub(1));
+        lines.push(selected_line);
+        return lines;
     }
     lines.push(selected_line);
     if h > 7 {
@@ -1662,7 +1836,7 @@ fn diagnostics(a: &App, d: &Dashboard, p: Palette, w: usize) -> Vec<Text> {
         msg.into()
     } else {
         format!(
-            "Every {}s   Keep {} days   l Refresh",
+            "Every {}s   Keep {} days",
             a.cfg.quota.refresh_interval_seconds, a.cfg.quota.history_days
         )
     };
@@ -1687,17 +1861,16 @@ fn help(p: Palette, w: usize) -> Vec<Text> {
         ("m", "Filter by model"),
         ("b", "Group by model, provider, agent or project"),
         ("0", "Clear filters"),
-        (
-            "Left/Right",
-            "Change Trend range (opens Trend) or Breakdown period",
-        ),
+        ("Left/Right", "Change range in Overview, Trend or Breakdown"),
         (
             "Up/Down",
-            "Select a time interval or scroll with arrows or k/j",
+            "Switch Overview range; select Trend time or Breakdown row",
         ),
         ("g", "Change the trend interval"),
         ("c", "Enter start and end dates"),
         ("r / R", "Scan changes / verify all files"),
+        ("V", "Overview: switch model bars / legend"),
+        ("i", "Trend / Breakdown: toggle details, arrows scroll"),
         ("l", "Refresh enabled Codex account readings"),
         ("7d / 5h", "Codex usage, independent of Week totals"),
         ("Settings", "Tab Move  Enter Edit"),
@@ -1731,7 +1904,7 @@ fn compact_status(a: &App, p: Palette, w: usize) -> Text {
             } else if stale {
                 " ! Stale "
             } else {
-                " ! d Issues "
+                " ! Check logs "
             };
             parts.push(Span::styled(warning, p.warning))
         }
@@ -1768,25 +1941,13 @@ fn key_hints(keys: &[(&'static str, &'static str)], p: Palette) -> Text {
     Line::from(spans)
 }
 
-const STATUS_PREFIX_WIDTH: usize = 3;
-
-fn context(filter: &str, timezone: &str, emoji: &str, p: Palette, width: usize) -> Text {
-    let show_emoji = width >= timezone.width() + STATUS_PREFIX_WIDTH;
-    let timezone = clip(timezone, width);
-    let status_width = timezone.width() + usize::from(show_emoji) * STATUS_PREFIX_WIDTH;
-    let filter = model_label(filter, width.saturating_sub(status_width + 3));
-    let gap = width - status_width - filter.width();
-    let mut spans = vec![Span::styled(
-        format!("{filter}{}", " ".repeat(gap)),
+fn context(filter: &str, timezone: &str, p: Palette, width: usize) -> Text {
+    let zone = clip(timezone, width);
+    let label = model_label(filter, width.saturating_sub(zone.width() + 3));
+    text(
+        format!("{}{}", cell(&label, width - zone.width()), zone),
         p.muted,
-    )];
-    if show_emoji {
-        let padding = STATUS_PREFIX_WIDTH - usize::from(emoji.cell_width());
-        spans.push(Span::styled(emoji.to_owned(), p.muted));
-        spans.push(Span::styled(" ".repeat(padding), p.muted));
-    }
-    spans.push(Span::styled(timezone, p.muted));
-    Line::from(spans)
+    )
 }
 
 fn hint(a: &App, p: Palette, w: usize) -> Text {
@@ -1910,15 +2071,9 @@ pub(super) fn draw_phase(
         Palette::new(&a.cfg.ui)
     };
     let compact = a.page == Page::Compact;
-    let rect = if a.desktop_colors && !compact {
+    let rect = if (a.desktop_colors && !compact) || a.page == Page::Summary {
         Rect {
             width: frame.area().width.min(160),
-            height: frame.area().height.min(96),
-            ..frame.area()
-        }
-    } else if a.page == Page::Summary {
-        Rect {
-            width: frame.area().width.min(96),
             height: frame.area().height.min(96),
             ..frame.area()
         }
@@ -1926,7 +2081,6 @@ pub(super) fn draw_phase(
         frame_size(frame.area(), compact)
     };
     a.area = rect;
-    a.quota_target = Rect::default();
     a.countdown_visible = false;
     let now = Timestamp::now().as_second();
     if rect.width < 12 || rect.height < 3 {
@@ -1979,27 +2133,22 @@ pub(super) fn draw_phase(
     if !compact && area.height >= 3 {
         let mut menu = navigation::tabs(a.page, p, width);
         if area.height >= 7 && a.settings.is_none() && a.dates.is_none() && a.page != Page::Help {
-            let timezone = a.cfg.general.timezone.to_string();
-            let emoji = if a.desktop_colors {
-                if a.scanning { "*" } else { "" }
+            let timezone = if a.desktop_colors {
+                String::new()
             } else {
-                a.scan_status_emoji(p.ascii)
+                a.cfg.general.timezone.to_string()
             };
             let filter = a.filter_name();
             let remaining = width.saturating_sub(menu.width() + 3);
-            let status_width = timezone.width() + STATUS_PREFIX_WIDTH;
+            let status_width = timezone.width();
             if remaining >= filter.width() + 3 + status_width {
                 menu.push_span(Span::raw("   "));
                 menu.spans
-                    .extend(context(&filter, &timezone, emoji, p, remaining).spans);
+                    .extend(context(&filter, &timezone, p, remaining).spans);
                 put_line(frame, &mut area, menu);
             } else {
                 put_line(frame, &mut area, menu);
-                put_line(
-                    frame,
-                    &mut area,
-                    context(&filter, &timezone, emoji, p, width),
-                );
+                put_line(frame, &mut area, context(&filter, &timezone, p, width));
             }
         } else {
             put_line(frame, &mut area, menu);
@@ -2021,6 +2170,12 @@ pub(super) fn draw_phase(
     }
     let height = area.height as usize;
     let mut clock_rows = None;
+    if a.page == Page::Models
+        && let Some(d) = &a.data
+        && d.selection == a.selection
+    {
+        a.model_cursor = a.model_cursor.min(d.ranking.len().saturating_sub(1));
+    }
     let (mut lines, logo_rows) = match (&a.data, a.page) {
         (_, Page::Trend) if a.trend_account => (limits::account_trend(a, p, width, height), 0),
         (_, Page::Demand) => {
@@ -2065,15 +2220,24 @@ pub(super) fn draw_phase(
             0,
         ),
         (Some(d), Page::Compact) => cards(a, d, p, width, height, true),
-        (Some(d), Page::Summary) => overview(a, d, p, width, height.min(26), now, &mut clock_rows),
+        (Some(d), Page::Summary) => overview(a, d, p, width, height, now, &mut clock_rows),
         (Some(d), Page::Activity) => (activity(a, d, p, width), 0),
-        (Some(d), Page::Trend) => (trend(a, d, p, width, height), 0),
-        (Some(d), Page::Models) => (breakdown(a, d, p, width), 0),
+        (Some(d), Page::Trend) => (
+            trend(
+                a,
+                d,
+                p,
+                width,
+                height.saturating_sub(usize::from(height >= 8 && !a.inspecting)),
+            ),
+            0,
+        ),
+        (Some(d), Page::Models) => (breakdown(a, d, p, width, height), 0),
         (Some(d), Page::Diagnostics) => (diagnostics(a, d, p, width), 0),
         (_, Page::Settings) => (Vec::new(), 0),
     };
-    if a.page == Page::Trend && !a.trend_account {
-        lines.insert(0, text("a App Server daily usage", p.key));
+    if a.page == Page::Trend && !a.trend_account && height >= 8 && !a.inspecting {
+        lines.insert(0, text("a App Server daily usage   i Model details", p.key));
     }
     // A slow first import, changed filter or damaged token index must not hide
     // the independently verified account reading.
@@ -2083,46 +2247,53 @@ pub(super) fn draw_phase(
             limits::account_details(a, p, width, now, &mut lines);
         }
     }
-    let intro = if a.page == Page::Summary && logo_rows > 0 {
-        phase.filter(|phase| *phase != intro::Phase::Hold)
-    } else {
-        None
-    };
-    let mut mark_target = None;
-    if let Some(phase) = intro {
-        lines.drain(..logo_rows);
-        let room = area.width as usize;
-        // Keep the small mark clear of both the first body lines and their time labels.
-        let fits = room >= wordmark::WIDTH + 4
-            && area.height >= 4
-            && lines
-                .iter()
-                .take(2)
-                .all(|line| line.to_string().trim_end().width() + 7 <= room);
-        let gap = match phase {
-            intro::Phase::Transition(t) => ((1.0 - t) * logo_rows as f32).ceil() as usize,
-            _ => 0,
-        };
-        lines.splice(0..0, std::iter::repeat_n(Line::default(), gap));
-        if let Some(rows) = &mut clock_rows {
-            rows.start = rows.start.saturating_sub(logo_rows) + gap;
-            rows.end = rows.end.saturating_sub(logo_rows) + gap;
-        }
-        if fits && a.scroll == 0 {
-            let source = Rect::new(
-                area.x + area.width.saturating_sub(wordmark::WIDTH as u16) / 2,
-                area.y,
-                wordmark::WIDTH as u16,
-                wordmark::HEIGHT as u16,
-            );
-            let destination = Rect::new(area.right() - 5, area.y, 4, 2);
-            mark_target = Some((source, destination, phase));
+    let showing_logo = a.page == Page::Summary && logo_rows > 0;
+    if showing_logo {
+        match phase {
+            Some(intro::Phase::Done) => {
+                lines.drain(..logo_rows);
+                if let Some(rows) = &mut clock_rows {
+                    rows.start = rows.start.saturating_sub(logo_rows);
+                    rows.end = rows.end.saturating_sub(logo_rows);
+                }
+            }
+            Some(intro::Phase::Transition(t)) => {
+                for line in &mut lines[..logo_rows] {
+                    for span in &mut line.spans {
+                        let fade = |color| {
+                            super::palette::tint(
+                                p.base,
+                                None,
+                                Style {
+                                    fg: color,
+                                    ..Style::default()
+                                },
+                                1. - t,
+                            )
+                            .and_then(|s| s.fg)
+                        };
+                        span.style.fg = fade(span.style.fg);
+                        span.style.bg = fade(span.style.bg);
+                        if span.style.fg.is_none() {
+                            span.content = " ".into();
+                        }
+                    }
+                }
+            }
+            _ => {}
         }
     }
-    a.scroll = if compact || a.page == Page::Trend {
+    let pending =
+        a.page == Page::Models && a.data.as_ref().is_none_or(|d| d.selection != a.selection);
+    let visible_scroll = if pending {
         0
     } else {
-        a.scroll.min(lines.len().saturating_sub(height))
+        a.scroll = if compact || (a.page == Page::Trend && !a.inspecting) {
+            0
+        } else {
+            a.scroll.min(lines.len().saturating_sub(height))
+        };
+        a.scroll
     };
     a.countdown_visible = clock_rows.is_some_and(|rows| {
         !rows.is_empty() && rows.end > a.scroll && rows.start < a.scroll + height
@@ -2130,19 +2301,15 @@ pub(super) fn draw_phase(
         .iter()
         .flatten()
         .any(|w| w.resets_at.is_some_and(|s| s > now));
-    frame.render_widget(Paragraph::new(lines).scroll((a.scroll as u16, 0)), area);
+    frame.render_widget(
+        Paragraph::new(lines).scroll((visible_scroll as u16, 0)),
+        area,
+    );
     #[cfg(windows)]
-    native_finish_layout(area, a.scroll);
-    if let Some((source, destination, phase)) = mark_target {
-        let t = match phase {
-            intro::Phase::Transition(t) => t,
-            _ => 1.0,
-        };
-        wordmark::intro(frame.buffer_mut(), source, destination, p, t);
-    }
+    native_finish_layout(area, visible_scroll);
     let ui = &a.cfg.ui;
     let options = ui.logo_animation;
-    if intro.is_some()
+    if (showing_logo && phase.is_some_and(|phase| phase != intro::Phase::Hold))
         || logo_rows == 0
         || a.scroll != 0
         || a.dates.is_some()
@@ -2165,6 +2332,146 @@ mod tests {
     use ratatui::{buffer::Buffer, widgets::Widget};
 
     #[test]
+    fn overview_columns_follow_rank_in_both_layouts() {
+        let mut a = App::new(crate::config::Config::default(), false);
+        a.page = Page::Summary;
+        let p = Palette::resolved(&a.cfg.ui, false, "truecolor", false);
+        let dir = tempfile::tempdir().unwrap();
+        let home = crate::config::Home::at(dir.path().to_owned()).unwrap();
+        let db = crate::db::writer(&home.database(&a.cfg).unwrap()).unwrap();
+        let mut d = Dashboard::read(
+            &db,
+            &a.cfg,
+            a.selection.clone(),
+            "2026-10-04T12:00:00Z".parse().unwrap(),
+        )
+        .unwrap();
+        for n in [0, 1, 8, 9, 16, 17] {
+            d.model_ranking = (0..n)
+                .map(|i| Row {
+                    name: format!("name{i:02}"),
+                    share: 1. / n as f64,
+                    total: 100,
+                    is_other: i == 16,
+                })
+                .collect();
+            for legend in [false, true] {
+                a.legend_below = legend;
+                let lines = model_list(&a, &d, p, 92);
+                for i in 0..n.min(16) {
+                    let row = &lines[1 + i % 8];
+                    assert!(
+                        row.to_string().contains(&format!("▪ name{i:02}")),
+                        "{row:?}"
+                    );
+                    let marker = row
+                        .spans
+                        .iter()
+                        .filter(|s| s.content == "▪ ")
+                        .nth(i / 8)
+                        .unwrap();
+                    assert_eq!(marker.style, p.model(i));
+                    assert!(row.width() <= 92);
+                }
+                if n == 17 {
+                    assert!(lines[0].to_string().contains("Other (rest)"));
+                    assert_eq!(lines[0].spans.last().unwrap().style, p.model(16));
+                }
+                let narrow = model_list(&a, &d, p, 38);
+                for i in 0..n.min(16) {
+                    assert!(narrow[1 + i].to_string().contains(&format!("name{i:02}")));
+                }
+            }
+        }
+        a.legend_below = false;
+        d.model_ranking.truncate(16);
+        for (i, row) in d.model_ranking.iter_mut().take(16).enumerate() {
+            row.total = 10_i64.pow(15 - i as u32);
+        }
+        for unit in Ui::UNITS {
+            a.cfg.ui.units = unit.to_string();
+            for width in [38, 60, 76, 92, 120] {
+                let lines = model_list(&a, &d, p, width);
+                let positions = |line: &Text| {
+                    let value = line.to_string();
+                    value
+                        .match_indices('▆')
+                        .map(|(i, _)| value[..i].width())
+                        .collect::<Vec<_>>()
+                };
+                let bars = positions(&lines[1]);
+                assert_eq!(bars.len(), if width < 60 { 1 } else { 2 });
+                for line in &lines[1..] {
+                    assert_eq!(positions(line), bars, "{unit} {width}: {line}");
+                    assert!(line.width() <= width);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn narrow_overview_mix_names_the_selected_range() {
+        use crate::{
+            config::Home,
+            dashboard::{Range, Selection},
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path().to_owned()).unwrap();
+        let cfg = home.init().unwrap();
+        let db = crate::db::writer(&home.database(&cfg).unwrap()).unwrap();
+        let selection = Selection::new(&cfg);
+        let mut dashboard = Dashboard::read(
+            &db,
+            &cfg,
+            selection,
+            "2026-12-26T12:00:00Z".parse().unwrap(),
+        )
+        .unwrap();
+        dashboard.model_ranking = [
+            ("model-a", 40, 0.4),
+            ("model-b", 30, 0.3),
+            ("model-c", 15, 0.15),
+        ]
+        .into_iter()
+        .map(|(name, total, share)| Row {
+            name: name.into(),
+            total,
+            share,
+            is_other: false,
+        })
+        .collect();
+        let p = Palette::new(&cfg.ui);
+
+        for (preset, expected) in [
+            ("today", "Today"),
+            ("24h", "24h"),
+            ("week", "Week"),
+            ("7d", "7 days"),
+            ("month", "Month"),
+            ("30d", "30 days"),
+            ("year", "Year"),
+            ("12m", "12 months"),
+        ] {
+            dashboard.selection.range =
+                Range::Preset(Ui::RANGES.iter().position(|&key| key == preset).unwrap());
+            for (width, height) in [(40, 3), (50, 1)] {
+                let output = mix(&dashboard, p, width, height)
+                    .iter()
+                    .map(|line| {
+                        line.spans
+                            .iter()
+                            .map(|span| span.content.as_ref())
+                            .collect::<String>()
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                assert!(output.contains(expected), "{preset} {width}: {output}");
+            }
+        }
+    }
+
+    #[test]
     fn overview_period_labels_use_local_calendar_boundaries() {
         use crate::{
             config::Home,
@@ -2182,6 +2489,7 @@ mod tests {
             ("24h", "12/31 Thu 07:00 - 01/01 Fri 06:00  Hourly"),
             ("month", "2027/01  Daily"),
             ("30d", "2026/12/03 - 2027/01/01  Daily"),
+            ("year", "2027  Monthly"),
             ("12m", "2026/02 - 2027/01  Monthly"),
         ] {
             let mut selection = Selection::new(&cfg);
@@ -2196,6 +2504,31 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn trend_displays_fiscal_year_bounds_with_hours() {
+        let mut cfg = crate::config::Config::default();
+        cfg.general.timezone = "Asia/Tokyo".parse().unwrap();
+        cfg.general.year_start = "04-01 04:00".parse().unwrap();
+        cfg.ui.range = "year".into();
+        let mut a = App::new(cfg, false);
+        a.page = Page::Trend;
+        let dir = tempfile::tempdir().unwrap();
+        let home = crate::config::Home::at(dir.path().to_owned()).unwrap();
+        let db = crate::db::writer(&home.database(&a.cfg).unwrap()).unwrap();
+        let d = Dashboard::read(
+            &db,
+            &a.cfg,
+            a.selection.clone(),
+            "2026-10-04T12:00:00Z".parse().unwrap(),
+        )
+        .unwrap();
+        let lines = trend(&a, &d, Palette::new(&a.cfg.ui), 92, 32);
+        assert!(lines.iter().any(|line| {
+            line.to_string()
+                .contains("2026/04/01 04:00 - 2027/04/01 04:00")
+        }));
     }
 
     #[test]
@@ -2218,7 +2551,12 @@ mod tests {
         let rollover = "2026-12-31T21:30:00Z";
         for (preset, now, first, last, month) in [
             ("today", rollover, "00:00", "23:00", None),
+            ("24h", rollover, "07:00", "06:00", None),
+            ("week", rollover, "Mon", "Sun", None),
+            ("7d", rollover, "Sat", "Fri", None),
             ("30d", rollover, "03", "01", Some("2026/12–2027/01")),
+            ("month", rollover, "01", "31", Some("2027/01")),
+            ("year", rollover, "2027/01", "2027/12", None),
             ("12m", rollover, "2026/02", "2027/01", None),
             ("30d", "2027-01-30T06:00:00Z", "01", "30", Some("2027/01")),
             ("month", "2027-01-30T06:00:00Z", "01", "31", Some("2027/01")),
@@ -2279,6 +2617,144 @@ mod tests {
     }
 
     #[test]
+    fn range_pairs_use_fixed_windows_origins_and_granularities() {
+        use crate::{
+            config::Home,
+            dashboard::{Range, Selection},
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path().to_owned()).unwrap();
+        let mut cfg = home.init().unwrap();
+        cfg.general.timezone = "UTC".parse().unwrap();
+        cfg.general.day_start = "06:00".parse().unwrap();
+        cfg.general.week_start = "Tue 07:00".parse().unwrap();
+        cfg.general.month_start = "15 08:00".parse().unwrap();
+        cfg.general.year_start = "04-10 09:00".parse().unwrap();
+        let db = crate::db::writer(&home.database(&cfg).unwrap()).unwrap();
+        let now: Timestamp = "2026-08-20T14:35:00Z".parse().unwrap();
+        for (preset, start, end, grain, buckets) in [
+            (
+                "today",
+                "2026-08-20T06:00:00Z",
+                "2026-08-21T06:00:00Z",
+                Granularity::Hour,
+                24,
+            ),
+            (
+                "24h",
+                "2026-08-19T15:00:00Z",
+                "2026-08-20T15:00:00Z",
+                Granularity::Hour,
+                24,
+            ),
+            (
+                "week",
+                "2026-08-18T07:00:00Z",
+                "2026-08-25T07:00:00Z",
+                Granularity::Day,
+                7,
+            ),
+            (
+                "7d",
+                "2026-08-14T00:00:00Z",
+                "2026-08-21T00:00:00Z",
+                Granularity::Day,
+                7,
+            ),
+            (
+                "month",
+                "2026-08-15T08:00:00Z",
+                "2026-09-15T08:00:00Z",
+                Granularity::Day,
+                31,
+            ),
+            (
+                "30d",
+                "2026-07-22T00:00:00Z",
+                "2026-08-21T00:00:00Z",
+                Granularity::Day,
+                30,
+            ),
+            (
+                "year",
+                "2026-04-10T09:00:00Z",
+                "2027-04-10T09:00:00Z",
+                Granularity::Month,
+                12,
+            ),
+            (
+                "12m",
+                "2025-09-01T00:00:00Z",
+                "2026-09-01T00:00:00Z",
+                Granularity::Month,
+                12,
+            ),
+        ] {
+            let mut selection = Selection::new(&cfg);
+            selection.range =
+                Range::Preset(Ui::RANGES.iter().position(|&key| key == preset).unwrap());
+            let dashboard = Dashboard::read(&db, &cfg, selection, now).unwrap();
+            assert_eq!(
+                dashboard.window.start,
+                start.parse::<Timestamp>().unwrap(),
+                "{preset}"
+            );
+            assert_eq!(
+                dashboard.window.end,
+                end.parse::<Timestamp>().unwrap(),
+                "{preset}"
+            );
+            assert!(
+                dashboard.window.start <= now && now < dashboard.window.end,
+                "{preset}"
+            );
+            assert_eq!(dashboard.grain, grain, "{preset}");
+            assert_eq!(dashboard.series.len(), buckets, "{preset}");
+            assert_eq!(
+                dashboard.series.first().unwrap().start,
+                dashboard.window.start
+            );
+            assert_eq!(dashboard.series.last().unwrap().end, dashboard.window.end);
+            let expected_label = match preset {
+                "today" => Some("2026/08/20 06:00 - 2026/08/21 06:00  Hourly"),
+                "week" => Some("2026/08/18 07:00 - 2026/08/25 07:00  Daily"),
+                "month" => Some("2026/08/15 08:00 - 2026/09/15 08:00  Daily"),
+                "year" => Some("2026/04/10 09:00 - 2027/04/10 09:00  Monthly"),
+                _ => None,
+            };
+            if let Some(expected) = expected_label {
+                assert_eq!(period_label(&dashboard, true), expected, "{preset}");
+            }
+        }
+    }
+
+    #[test]
+    fn overview_axis_suppresses_repeated_dst_labels() {
+        use crate::{config::Home, dashboard::Selection};
+
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path().to_owned()).unwrap();
+        let mut cfg = home.init().unwrap();
+        cfg.general.timezone = "America/New_York".parse().unwrap();
+        let db = crate::db::writer(&home.database(&cfg).unwrap()).unwrap();
+        let dashboard = Dashboard::read(
+            &db,
+            &cfg,
+            Selection::new(&cfg),
+            "2024-11-03T18:00:00Z".parse().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(dashboard.series.len(), 25);
+        let (_, ticks) = chart::overview_scale(&dashboard, 240, Palette::new(&cfg.ui)).unwrap();
+        let axis = ticks.spans.iter().fold(String::new(), |mut text, span| {
+            text.push_str(span.content.as_ref());
+            text
+        });
+        assert_eq!(axis.matches("01:00").count(), 1);
+    }
+
+    #[test]
     fn selecting_a_trend_bar_keeps_its_height_and_background() {
         let buckets = [0, 1, 8].map(|total| Bucket {
             start: Timestamp::UNIX_EPOCH,
@@ -2297,8 +2773,15 @@ mod tests {
                 let draw = |selected| {
                     let area = Rect::new(0, 0, 3, height);
                     let mut screen = Buffer::empty(area);
-                    Paragraph::new(chart::history(&buckets, 3, height as usize, p, selected))
-                        .render(area, &mut screen);
+                    Paragraph::new(chart::history(
+                        &buckets,
+                        &[],
+                        3,
+                        height as usize,
+                        p,
+                        selected,
+                    ))
+                    .render(area, &mut screen);
                     screen
                 };
                 let plain = draw(None);
@@ -2546,6 +3029,13 @@ mod tests {
         let output = crate::tui::plain(&body);
         assert!(output.contains("7d usage (%)") && output.contains("5h usage (%)"));
         assert_eq!(frame.overlays.len(), 2);
+        for (overlay, duration) in frame.overlays.iter().zip([604800, 18000]) {
+            let NativeOverlay::Demand { model, .. } = overlay else {
+                panic!("missing demand overlay")
+            };
+            assert_eq!(model.ended_at - model.started_at, duration);
+            assert!(model.grid.len() >= if duration == 604800 { 14 } else { 5 });
+        }
         assert!(
             frame
                 .overlays

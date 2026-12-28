@@ -172,28 +172,36 @@ def exercise(exe, root, record):
     app = Console(exe, root, env, recording=record)
     start = app.wait("demo-large")
     print(start)
-    assert all(s in start for s in ("Today", "Week", "Month", "Other", "Enter"))
+    assert all(s in start for s in ("Today", "Week", "Month", "demo-small", "Enter"))
     assert "Overview" not in app.key("\033[<35;5;10M")
     print(app.key("\033[<35;5;2M", "Overview"))
     app.key(" ", "Pinned")
+    app.key("]", "Range Week")
+    app.key("\033[B", "Range 7 days")
     print(app.key("2", "Daily"))
 
     def trend_bars():
-        for row in app.screen.buffer.values():
-            cells = [row[x] for x in range(app.screen.columns) if row[x].data in tuple("▁▂▃▄▅▆▇█")]
-            if len(cells) >= 7 and any(c.data != "█" for c in cells):
-                assert len({c.bg for c in cells}) == 1 and not any(c.reverse for c in cells)
-                return [c.data for c in cells], [c.fg for c in cells]
-        raise AssertionError("seven daily bars not found")
+        bars, underline = [], []
+        for y, row in app.screen.buffer.items():
+            cells = [(x, row[x]) for x in range(app.screen.columns) if row[x].data in "▄█·"]
+            if any(c.underscore for _, c in cells) and len(cells) >= 7:
+                assert all(not c.reverse for _, c in cells)
+                underline = [x for x, c in cells if c.underscore]
+            if len(cells) >= 7:
+                bars.extend((y, x, c.data, c.fg, c.bg) for x, c in cells)
+        assert underline and len({x for _, x, _, _, _ in bars}) >= 7
+        return bars, underline
 
-    bars, colors = trend_bars()
+    bars, selected = trend_bars()
     app.key("\033[A", "Daily")
     previous, selection = trend_bars()
-    assert bars == previous and colors != selection
+    assert bars == previous and selected != selection
     app.key("\033[B", "Daily")
-    assert trend_bars() == (bars, colors)
+    assert trend_bars() == (bars, selected)
     app.key("[", "Hourly")
     app.key("]", "7 days")
+    app.key("1", "Range 7 days")
+    app.key("\033[A", "Range Week")
     app.key("3", "Week by model")
     app.key("b", "Week by provider")
     app.key("b", "Week by agent")
@@ -213,7 +221,7 @@ def exercise(exe, root, record):
     app.wait("Time zone")
     app.key("\r\x15Oops\r", "Unknown time zone")
     app.key("\x15UTC\r", "UTC")
-    app.key("\t" * 8 + "\r\x151\r")
+    app.key("\t" * 14 + "\r\x151\r")
     app.child.send("s")
     app.child.expect(pexpect.EOF)
     app.child.close()

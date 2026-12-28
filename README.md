@@ -6,7 +6,7 @@
 *TokTock 0.2.1 Overview in a Linux terminal with synthetic local logs and a mock Codex App Server.*
 <!-- github-preview:end -->
 
-TokTock shows how many tokens Codex CLI and Claude Code used on this PC. The compact dashboard shows **Today**, **Week**, and **Month** together, with this week's model shares below. Press `Enter` to see the trend and cache breakdown.
+TokTock shows how many tokens Codex CLI and Claude Code used on this PC. The compact dashboard shows **Today**, **Week**, and **Month** together, with the selected range's top three models below. Press `Enter` to see the trend and cache breakdown.
 
 **TokTock is portable on Windows x64.** Press `5` for Codex demand forecasts and `6` for local token activity. Codex limits use your existing Codex CLI. No Codex executable or credentials come with the ZIP.
 
@@ -31,7 +31,7 @@ Use `.\toktock.exe desktop` for the standalone Windows window. The desktop share
 
 ## Read the dashboard
 
-Try 76 columns by 5 rows for the compact view. The bar segments follow the same order as the model names. Read the percentages for shares too small to fill a cell. On the first **Overview** visit, the opening wordmark shrinks into a small T when there is room. A face beside the time zone switches to 🧐 during terminal scans. Desktop uses `*` for scans.
+Try 76 columns by 5 rows for the compact view. The bar segments follow the same order as the model names. Read the percentages for shares too small to fill a cell. In **Overview**, use Left and Right for day, week, month or year. Up and Down switch between calendar and rolling periods. Press `V` to move model names below the stacked chart. The opening wordmark fades in place.
 
 | Task | Keys |
 |---|---|
@@ -42,7 +42,7 @@ Try 76 columns by 5 rows for the compact view. The bar segments follow the same 
 | Investigate a scan warning | Press `d` for **Diagnostics** when you see `!` next to the scan time. Check for missing logs or a late scan. Press `r` to scan again. |
 | Get help or quit | Press `?` for **Help**, `Esc` to go back, or `q` to quit. |
 
-To stop logo motion, press `4`, turn on **Reduce motion** with `Space` and press `s`. The logo stays still in ASCII, monochrome and 16-color modes, or when `NO_COLOR` is set. See [logo settings](docs/documentation.md#adjust-the-logo-colors-and-layout) for startup and looping options.
+To stop logo motion, press `4`, turn on **Reduce motion** with `Space` and press `s`. ASCII, monochrome, 16-color modes and `NO_COLOR` skip the opening animation. See [logo settings](docs/documentation.md#adjust-the-logo-colors-and-layout) for startup and looping options.
 
 For a light terminal, select the light theme in **Settings**. If the borders look uneven, choose ASCII borders. To print one snapshot, run `.\toktock.exe tui --once`.
 

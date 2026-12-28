@@ -63,29 +63,16 @@ pub(super) fn tabs(page: Page, p: Palette, w: usize) -> Text {
 }
 
 pub(super) fn ranges(a: &App, p: Palette, w: usize) -> Vec<Text> {
-    let (labels, selected): (Vec<&str>, Option<usize>) = if a.page == Page::Models {
-        use crate::aggregate::Period;
-        (
-            vec!["Today", "Week", "Month"],
-            Some(match a.selection.period {
-                Period::Today => 0,
-                Period::Week => 1,
-                Period::Month => 2,
-            }),
-        )
+    let mut labels = a.selection.range_labels().to_vec();
+    let selected = if let Some(group) = a.selection.range_group() {
+        group
     } else {
-        let selected = match a.selection.range {
-            crate::dashboard::Range::Preset(i) => Some(i),
-            crate::dashboard::Range::Dates(..) => None,
-        };
-        (
-            vec![
-                "24h", "7d", "30d", "12w", "12m", "Today", "Week", "Month", "Custom",
-            ],
-            selected,
-        )
+        labels.push(match a.selection.range {
+            crate::dashboard::Range::Preset(_) => "12w",
+            crate::dashboard::Range::Dates(..) => "Custom",
+        });
+        labels.len() - 1
     };
-    let selected = selected.unwrap_or(labels.len() - 1);
     let mut lines = Vec::new();
     let mut line = Line::default();
     let mut labels: Vec<_> = labels.into_iter().enumerate().collect();

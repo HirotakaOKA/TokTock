@@ -1,6 +1,8 @@
 use crate::clock::Zone;
 use crate::{
-    aggregate::{self, Bucket, Filter, Granularity, Group, Period, Row, Totals, Window},
+    aggregate::{
+        self, Bucket, CalendarStart, Filter, Granularity, Group, Period, Row, Totals, Window,
+    },
     config::{Config, Ui},
     domain::Provider,
     report::{self, Summary},
@@ -28,8 +30,7 @@ impl Range {
         };
         let (a, b) = (date(a)?, date(b)?);
         let range = Self::Dates(a, b);
-        range
-            .window(Timestamp::now(), tz)
+        Window::dates(a, b.tomorrow().context("invalid end")?, tz)
             .context("Check both dates. The range cannot exceed 3660 days.")?;
         Ok(range)
     }
@@ -41,28 +42,35 @@ impl Range {
         };
         *self = Self::Preset((current + direction).rem_euclid(n) as usize);
     }
-    pub fn label(&self) -> String {
+    fn name(&self) -> Option<&'static str> {
         match self {
-            Self::Preset(i) => [
-                "24h",
-                "7 days",
-                "30 days",
-                "12 weeks",
-                "12 months",
-                "Today",
-                "Week",
-                "Month",
-            ][*i]
-                .to_string(),
-            Self::Dates(_, _) => "Custom".to_string(),
+            Self::Preset(i) => Ui::RANGES.get(*i).copied(),
+            Self::Dates(_, _) => None,
         }
     }
-    fn window(&self, now: Timestamp, tz: &Zone) -> Result<Window> {
+    pub fn label(&self) -> String {
+        self.name()
+            .map_or("Custom", |name| match name {
+                "24h" => "24h",
+                "7d" => "7 days",
+                "30d" => "30 days",
+                "12w" => "12 weeks",
+                "12m" => "12 months",
+                "today" => "Today",
+                "week" => "Week",
+                "month" => "Month",
+                "year" => "Year",
+                _ => "Custom",
+            })
+            .to_owned()
+    }
+    fn window(&self, now: Timestamp, cfg: &Config) -> Result<Window> {
+        let tz = &cfg.general.timezone;
         let today = tz.local(now).date();
         let calendar = |p| Window::calendar(now, tz, p);
         match self {
             Self::Dates(a, b) => Window::dates(*a, b.tomorrow().context("invalid end")?, tz),
-            Self::Preset(i) => match Ui::RANGES[*i] {
+            Self::Preset(_) => match self.name().context("invalid range")? {
                 "24h" => {
                     let floor = now - tz.elapsed_hour(now);
                     Window::new(
@@ -71,7 +79,7 @@ impl Range {
                     )
                 }
                 "7d" | "30d" => {
-                    let days = if Ui::RANGES[*i] == "7d" { 6 } else { 29 };
+                    let days = if self.name() == Some("7d") { 6 } else { 29 };
                     Window::dates(today.checked_sub(days.days())?, today.tomorrow()?, tz)
                 }
                 "12w" => {
@@ -90,9 +98,10 @@ impl Range {
                         tz,
                     )
                 }
-                "today" => calendar(Period::Today),
-                "week" => calendar(Period::Week),
-                "month" => calendar(Period::Month),
+                "today" => configured_window(cfg, now, tz, Period::Today),
+                "week" => configured_window(cfg, now, tz, Period::Week),
+                "month" => configured_window(cfg, now, tz, Period::Month),
+                "year" => configured_window(cfg, now, tz, Period::Year),
                 _ => unreachable!(),
             },
         }
@@ -106,14 +115,60 @@ pub struct Selection {
     pub range: Range,
     pub grain: usize,
     pub by: Group,
-    pub period: Period,
+    range_memory: [bool; 4],
     pub activity: bool,
     pub activity_project: Option<String>,
 }
 
 impl Selection {
+    const RANGE_PAIRS: [[&'static str; 2]; 4] = [
+        ["today", "24h"],
+        ["week", "7d"],
+        ["month", "30d"],
+        ["year", "12m"],
+    ];
+    const RANGE_LABELS: [[&'static str; 2]; 4] = [
+        ["Today", "24h"],
+        ["Week", "7d"],
+        ["Month", "30d"],
+        ["Year", "12m"],
+    ];
+
+    fn pair(name: &str) -> Option<(usize, bool)> {
+        Self::RANGE_PAIRS
+            .iter()
+            .enumerate()
+            .find_map(|(group, pair)| {
+                pair.iter()
+                    .position(|candidate| *candidate == name)
+                    .map(|mode| (group, mode == 1))
+            })
+    }
+    fn preset(name: &str) -> Range {
+        Range::Preset(
+            Ui::RANGES
+                .iter()
+                .position(|candidate| *candidate == name)
+                .expect("range preset"),
+        )
+    }
     pub fn new(cfg: &Config) -> Self {
         let ui = &cfg.ui;
+        let range = Range::Preset(
+            Ui::RANGES
+                .iter()
+                .position(|v| *v == ui.range)
+                .unwrap_or_else(|| {
+                    Ui::RANGES
+                        .iter()
+                        .position(|v| *v == "today")
+                        .expect("today range")
+                }),
+        );
+        let mut range_memory = [false; 4];
+        if let Some((group, rolling)) = range.name().and_then(Self::pair) {
+            range_memory[group] = rolling;
+        }
         Self {
             provider: match ui.provider.as_str() {
                 "codex" => Some(Provider::Codex),
@@ -121,7 +176,7 @@ impl Selection {
                 _ => None,
             },
             model: None,
-            range: Range::Preset(Ui::RANGES.iter().position(|v| *v == ui.range).unwrap_or(1)),
+            range,
             grain: Ui::GRAINS
                 .iter()
                 .position(|v| *v == ui.granularity)
@@ -132,10 +187,49 @@ impl Selection {
                 "project" => Group::Project,
                 _ => Group::Model,
             },
-            period: Period::Week,
+            range_memory,
             activity: false,
             activity_project: None,
         }
+    }
+    pub(crate) fn apply_range(&mut self, defaults: &Self) {
+        self.range = defaults.range.clone();
+        if let Some((group, rolling)) = self.range.name().and_then(Self::pair) {
+            self.range_memory[group] = rolling;
+        }
+    }
+    pub fn range_labels(&self) -> [&'static str; 4] {
+        let mut modes = self.range_memory;
+        if let Some((group, rolling)) = self.range.name().and_then(Self::pair) {
+            modes[group] = rolling;
+        }
+        std::array::from_fn(|group| Self::RANGE_LABELS[group][modes[group] as usize])
+    }
+    pub fn range_group(&self) -> Option<usize> {
+        self.range
+            .name()
+            .and_then(Self::pair)
+            .map(|(group, _)| group)
+    }
+    fn select_pair(&mut self, group: usize, rolling: bool) {
+        self.range_memory[group] = rolling;
+        self.range = Self::preset(Self::RANGE_PAIRS[group][rolling as usize]);
+    }
+    pub fn shift_range(&mut self, delta: isize) {
+        if let Some((group, rolling)) = self.range.name().and_then(Self::pair) {
+            self.range_memory[group] = rolling;
+            let target = (group as isize + delta).rem_euclid(4) as usize;
+            self.select_pair(target, self.range_memory[target]);
+        } else {
+            self.select_pair(if delta < 0 { 1 } else { 2 }, false);
+        }
+    }
+    pub fn toggle_range(&mut self) -> bool {
+        let Some((group, rolling)) = self.range.name().and_then(Self::pair) else {
+            return false;
+        };
+        self.select_pair(group, !rolling);
+        true
     }
     pub fn alternate_group(&mut self) {
         self.by = match self.by {
@@ -161,11 +255,81 @@ impl Selection {
             .map_or(0, |n| n + 1);
         self.model = models.get(next).cloned();
     }
-    pub fn shift_period(&mut self, delta: isize) {
-        let periods = [Period::Today, Period::Week, Period::Month];
-        let i = periods.iter().position(|v| *v == self.period).unwrap() as isize;
-        self.period = periods[(i + delta).rem_euclid(3) as usize];
-    }
+}
+
+fn configured_start(cfg: &Config, period: Period) -> Result<CalendarStart> {
+    let start_hour = |value: &str| -> Result<u8> {
+        let clock = value.rsplit_once(' ').map_or(value, |(_, clock)| clock);
+        clock
+            .strip_suffix(":00")
+            .context("validated calendar start")?
+            .parse()
+            .context("validated calendar start")
+    };
+    Ok(match period {
+        Period::Today => {
+            let value = cfg.general.day_start.to_string();
+            CalendarStart::Day {
+                hour: start_hour(&value)?,
+            }
+        }
+        Period::Week => {
+            let value = cfg.general.week_start.to_string();
+            let (weekday, _) = value.split_once(' ').context("validated calendar start")?;
+            let weekday = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+                .iter()
+                .position(|candidate| *candidate == weekday)
+                .context("validated calendar start")? as u8;
+            CalendarStart::Week {
+                weekday,
+                hour: start_hour(&value)?,
+            }
+        }
+        Period::Month => {
+            let value = cfg.general.month_start.to_string();
+            let (day, _) = value.split_once(' ').context("validated calendar start")?;
+            CalendarStart::Month {
+                day: day.parse().context("validated calendar start")?,
+                hour: start_hour(&value)?,
+            }
+        }
+        Period::Year => {
+            let value = cfg.general.year_start.to_string();
+            let (date, _) = value.split_once(' ').context("validated calendar start")?;
+            let (month, day) = date.split_once('-').context("validated calendar start")?;
+            CalendarStart::Year {
+                month: month.parse().context("validated calendar start")?,
+                day: day.parse().context("validated calendar start")?,
+                hour: start_hour(&value)?,
+            }
+        }
+    })
+}
+
+fn configured_window(cfg: &Config, now: Timestamp, tz: &Zone, period: Period) -> Result<Window> {
+    Window::calendar_start(now, tz, configured_start(cfg, period)?)
+}
+
+fn configured_series_start(
+    cfg: &Config,
+    period: Period,
+    grain: Granularity,
+) -> Result<Option<CalendarStart>> {
+    let start = configured_start(cfg, period)?;
+    Ok(match (start, grain) {
+        (_, Granularity::Hour) => None,
+        (CalendarStart::Day { hour }, Granularity::Day)
+        | (CalendarStart::Week { hour, .. }, Granularity::Day)
+        | (CalendarStart::Month { hour, .. }, Granularity::Day) => {
+            Some(CalendarStart::Day { hour })
+        }
+        (start @ CalendarStart::Week { .. }, Granularity::Week)
+        | (start @ CalendarStart::Month { .. }, Granularity::Month) => Some(start),
+        (CalendarStart::Year { day, hour, .. }, Granularity::Month) => {
+            Some(CalendarStart::Month { day, hour })
+        }
+        _ => None,
+    })
 }
 
 #[derive(Debug)]
@@ -176,12 +340,31 @@ pub struct Dashboard {
     pub grain: Granularity,
     pub series: Vec<Bucket>,
     pub trend: Totals,
-    pub mix: Totals,
-    pub weekly: Vec<Row>,
     pub ranking: Vec<Row>,
+    pub model_ranking: Vec<Row>,
+    pub model_series: Vec<Vec<i64>>,
     pub models: Vec<String>,
     pub activity_days: Vec<Bucket>,
     pub activity_projects: Vec<String>,
+}
+
+// Non-negative totals were checked against the period sum before truncation.
+fn limited_ranking(rows: &[Row], limit: usize, denominator: i64) -> Vec<Row> {
+    let mut result: Vec<_> = rows.iter().take(limit).cloned().collect();
+    if rows.len() > limit {
+        let total: i64 = rows[limit..].iter().map(|row| row.total).sum();
+        result.push(Row {
+            name: "Other".into(),
+            total,
+            share: if denominator == 0 {
+                0.0
+            } else {
+                total as f64 / denominator as f64
+            },
+            is_other: true,
+        });
+    }
+    result
 }
 
 impl Dashboard {
@@ -197,49 +380,73 @@ impl Dashboard {
             model: selection.model.clone(),
             ..Filter::default()
         };
-        let summary = report::summary(db, cfg, now, &filter)?;
-        let window = selection.range.window(now, tz)?;
+        let today_window = configured_window(cfg, now, tz, Period::Today)?;
+        let week_window = configured_window(cfg, now, tz, Period::Week)?;
+        let month_window = configured_window(cfg, now, tz, Period::Month)?;
+        let summary = report::comparison(
+            db,
+            cfg,
+            now,
+            &filter,
+            [today_window, week_window, month_window],
+        )?;
+        let window = selection.range.window(now, cfg)?;
         let span = window.end.duration_since(window.start);
-        let grain = match Ui::GRAINS[selection.grain] {
-            "hour" if span <= Duration::from_hours(24 * 60) => Granularity::Hour,
-            "day" if span <= Duration::from_hours(24 * 1400) => Granularity::Day,
-            "week" => Granularity::Week,
-            "month" => Granularity::Month,
+        let automatic_grain = match selection.range.name() {
+            Some("today") | Some("24h") => Granularity::Hour,
+            Some("week") | Some("7d") | Some("month") | Some("30d") => Granularity::Day,
+            Some("year") | Some("12m") => Granularity::Month,
+            Some("12w") => Granularity::Week,
             _ if span <= Duration::from_hours(26) => Granularity::Hour,
             _ if span <= Duration::from_hours(24 * 62) => Granularity::Day,
             _ if span <= Duration::from_hours(24 * 120) => Granularity::Week,
             _ => Granularity::Month,
         };
-        let series = aggregate::timeseries(db, window, tz, &filter, grain)?;
+        let grain = match Ui::GRAINS[selection.grain] {
+            "hour" if span <= Duration::from_hours(24 * 60) => Granularity::Hour,
+            "day" if span <= Duration::from_hours(24 * 1400) => Granularity::Day,
+            "week" => Granularity::Week,
+            "month" => Granularity::Month,
+            _ => automatic_grain,
+        };
+        let calendar_period = match selection.range.name() {
+            Some("today") => Some(Period::Today),
+            Some("week") => Some(Period::Week),
+            Some("month") => Some(Period::Month),
+            Some("year") => Some(Period::Year),
+            _ => None,
+        };
+        let origin = calendar_period
+            .map(|period| configured_series_start(cfg, period, grain))
+            .transpose()?
+            .flatten();
+        let series = if selection.range.name() == Some("24h") && grain == Granularity::Hour {
+            aggregate::timeseries_24h(db, window, tz, &filter)?
+        } else if let Some(origin) = origin {
+            aggregate::timeseries_aligned(db, window, tz, &filter, grain, origin)?
+        } else {
+            aggregate::timeseries(db, window, tz, &filter, grain)?
+        };
         let trend = aggregate::totals(db, window, &filter)?;
-        let mix = match selection.period {
-            Period::Today => summary.today,
-            Period::Week => summary.week,
-            Period::Month => summary.month,
-        };
-        let groups = |period, limit| {
-            aggregate::breakdown(
-                db,
-                Window::calendar(now, tz, period)?,
-                &filter,
-                selection.by,
-                limit,
-            )
-        };
         let limit = match selection.by {
             Group::Provider => 2,
             Group::Agent => 3,
             Group::Model | Group::Project => cfg.ui.max_models,
         };
-        let weekly = match selection.by {
-            Group::Model => summary.week_by_model.clone(),
-            Group::Provider => summary.week_by_provider.clone(),
-            Group::Agent | Group::Project => groups(Period::Week, limit.max(2))?,
-        };
-        let ranking = if selection.period == Period::Week && limit >= 2 {
-            weekly.clone()
+        let model_data = aggregate::model_timeseries(db, window, &filter, &series, limit.max(16))?;
+        let model_total = model_data.rows.iter().try_fold(0_i64, |sum, row| {
+            sum.checked_add(row.total).context("token sum overflow")
+        })?;
+        ensure!(
+            model_total == trend.total,
+            "model ranking does not match token total"
+        );
+        let model_ranking = limited_ranking(&model_data.rows, 16, trend.total);
+        let model_series = model_data.buckets;
+        let ranking = if selection.by == Group::Model {
+            limited_ranking(&model_data.rows, limit, trend.total)
         } else {
-            groups(selection.period, limit)?
+            aggregate::breakdown(db, window, &filter, selection.by, limit)?
         };
         let models = db
             .prepare_cached(
@@ -279,9 +486,9 @@ impl Dashboard {
             grain,
             series,
             trend,
-            mix,
-            weekly,
             ranking,
+            model_ranking,
+            model_series,
             models,
         })
     }

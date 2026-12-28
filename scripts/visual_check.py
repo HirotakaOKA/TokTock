@@ -63,7 +63,7 @@ def scenario(exe, root, theme, depth, border, no_color):
             assert not re.search(r"[\u2000-\u2bff\U0001F000-\U0001FAFF]", text), text
 
     try:
-        start = app.wait("Other")
+        start = app.wait("max")
         initial = "####  ####" if border == "ascii" else "████"
         assert initial in start and "max" in start and "mini" in start, start
         summary = json.loads(
@@ -73,7 +73,7 @@ def scenario(exe, root, theme, depth, border, no_color):
         assert summary["today"]["total"] == 19739
         rows = summary["week_by_model"]
         assert [row["name"] for row in rows[:2]] == [prefix + "max", prefix + "mini"]
-        shares = Counter(f"{row['share']:.0%}" for row in rows)
+        shares = Counter(f"{amount / 19739:.0%}" for amount in (13104, 4000, 2635))
         for w, h in [(76, 5), (47, 5), (46, 8), (30, 8), (24, 8), (19, 8), (76, 5)]:
             app.resize(w, h)
             view = app.wait("Today")
@@ -92,18 +92,24 @@ def scenario(exe, root, theme, depth, border, no_color):
                 assert Counter(re.findall(r"\d+%", view)) == shares, view
             check_cells(view)
         app.resize(84, 24)
-        app.wait("Other")
+        app.wait("max")
         view = app.key("\r", "Overview")
-        assert all(token in view for token in [*values, "Week by model", "Trend"]), view
+        assert all(token in view for token in [*values, "Today by model", "Trend"]), view
         wordmark = "#######" if border == "ascii" else "███████"
-        assert wordmark in view and "Quality" in view, view
+        animated = not mono and border != "ascii" and depth in ("truecolor", "256")
+        assert (wordmark in view) == animated, view
+        if animated:
+            app.observe(4)
+        view = app.wait("Quality")
+        assert wordmark not in view.splitlines()[3], view
         check_cells(view)
         for w, h in [(69, 24), (70, 22), (70, 23), (96, 26), (84, 24)]:
             app.resize(w, h)
             view = app.wait("Overview")
-            assert (wordmark in view.splitlines()[3]) == (w >= 70 and h >= 23), (w, h, view)
-            assert all(token in view for token in [*values, "Week by model", "Trend"]), view
+            assert wordmark not in view.splitlines()[3], (w, h, view)
+            assert all(token in view for token in [*values, "Today by model", "Trend"]), view
             check_cells(view)
+        app.key("]", "Range Week")
         view = app.key("2", "Daily")
         assert ">" in view and "(3 events)" in view
         check_cells(view)

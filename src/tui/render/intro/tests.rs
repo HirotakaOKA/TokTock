@@ -2,7 +2,7 @@ use super::{HOLD, Phase, TRANSITION};
 use std::time::Duration;
 
 #[test]
-fn overview_intro_holds_then_moves_once_and_reaches_its_final_layout() {
+fn overview_intro_holds_then_fades_once_and_reaches_its_final_layout() {
     assert!(matches!(Phase::at(Duration::ZERO), Phase::Hold));
     assert!(matches!(
         Phase::at(HOLD - Duration::from_millis(1)),

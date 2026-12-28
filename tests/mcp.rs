@@ -238,6 +238,49 @@ fn range() -> Value {
 }
 
 #[test]
+fn local_dashboard_settings_do_not_change_cli_or_mcp_reports() {
+    let root = fixture();
+    let read = || {
+        let cli_report = cli(root.path(), &["summary", "--at", "2026-05-01T01:00:00Z"]);
+        let mcp_report = Client::start(root.path()).call(SUMMARY, range(), false);
+        assert_eq!(cli_report["week"]["total"], 2727);
+        assert_eq!(mcp_report["totals"]["total"], 2727);
+        (cli_report, mcp_report)
+    };
+    let (before_cli, before_mcp) = read();
+    let home = toktock::config::Home::at(root.path().to_owned()).unwrap();
+    let cfg = home.init().unwrap();
+    let mut changed = cfg.clone();
+    changed.ui.range = "year".into();
+    changed.ui.provider = "codex".into();
+    changed.general.day_start = "16:00".parse().unwrap();
+    changed.general.week_start = "Fri 16:00".parse().unwrap();
+    changed.general.month_start = "01 16:00".parse().unwrap();
+    home.save(&changed, &cfg).unwrap();
+    let (after_cli, after_mcp) = read();
+    for key in [
+        "today",
+        "week",
+        "month",
+        "week_by_model",
+        "week_by_provider",
+    ] {
+        assert!(!before_cli[key].is_null(), "{key}");
+        assert_eq!(before_cli[key], after_cli[key]);
+    }
+    for key in [
+        "period_start_utc",
+        "period_end_utc",
+        "totals",
+        "by_model",
+        "by_provider",
+    ] {
+        assert!(!before_mcp[key].is_null(), "{key}");
+        assert_eq!(before_mcp[key], after_mcp[key]);
+    }
+}
+
+#[test]
 fn returns_shared_totals_shares_bucket_gaps_and_session_boundaries() {
     let root = fixture();
     let mut client = Client::start(root.path());

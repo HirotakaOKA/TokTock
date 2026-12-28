@@ -1,5 +1,10 @@
 [general]
 timezone = "Asia/Tokyo"
+# Period starts use local time and must fall on the hour.
+day_start = "00:00"
+week_start = "Mon 00:00"
+month_start = "01 00:00"
+year_start = "01-01 00:00"
 refresh_interval_seconds = 15
 
 [collectors.codex]
@@ -23,14 +28,12 @@ show_metrics = ["today", "week", "month", "model_share"]
 max_models = 5
 share_by = "model"
 provider = "all"
-range = "7d"
+range = "today"
 granularity = "auto"
 units = "si"  # si, scientific, exact, k, m; auto is an alias for si
 decimal_places = 2  # 0 to 6 for si and scientific
 border = "rounded"
 color = "auto"
-extra_idle_emoji = []  # Additional faces, for example ["🤓", "☺"]
-scan_emoji = "🧐"
 
 # Optional. Delete this section and its subtables before returning to 0.2.0.
 # The older animate_logo switch above still takes precedence when false.
@@ -83,4 +86,5 @@ adaptive_forecast = false
 plan_minutes = 0
 # Demand chart periods in minutes (15 to 1440).
 demand_lookback_minutes = 360
+# Intermediate estimate only. The line continues to 100% or reset.
 demand_horizon_minutes = 360

@@ -38,6 +38,7 @@ pub(in crate::tui) struct PlotPoint {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::tui) struct PlotModel {
+    pub grid: Vec<(f64, bool)>,
     pub started_at: i64,
     pub ended_at: i64,
     pub observed: Vec<Vec<PlotPoint>>,
@@ -48,7 +49,12 @@ pub(in crate::tui) struct PlotModel {
 }
 
 impl PlotModel {
-    pub(super) fn from_chart(chart: &DemandChart) -> Option<Self> {
+    #[cfg(test)]
+    fn from_chart(chart: &DemandChart) -> Option<Self> {
+        Self::with_cycle(chart, None)
+    }
+
+    fn with_cycle(chart: &DemandChart, cycle: Option<(i64, i64)>) -> Option<Self> {
         let mut started_at = None;
         let mut latest = None;
         let mut raw = Vec::with_capacity(chart.segments.len());
@@ -67,6 +73,7 @@ impl PlotModel {
         let ended_at = chart
             .projection
             .map_or(chart.now, |(_, end)| end.at.max(chart.now));
+        let (started_at, ended_at) = cycle.unwrap_or((started_at, ended_at));
         let span = ended_at.saturating_sub(started_at) as f64;
         let x = |at: i64| {
             if span <= 0.0 {
@@ -93,6 +100,7 @@ impl PlotModel {
             }
         }
         Some(Self {
+            grid: Vec::new(),
             started_at,
             ended_at,
             observed,
@@ -104,6 +112,45 @@ impl PlotModel {
             latest,
         })
     }
+}
+
+// Both renderers use elapsed seconds for geometry and local time for ticks.
+fn axis(model: &mut PlotModel, zone: &Zone, cols: usize) -> (Vec<char>, String) {
+    let span = model.ended_at - model.started_at;
+    let weekly = span == 7 * 86400;
+    let mut marks = vec![' '; cols];
+    let mut labels = vec![' '; cols];
+    let mut free = 0;
+    let mut tick = Timestamp::from_second(model.started_at).expect("validated cycle");
+    while tick.as_second() <= model.ended_at {
+        let time = zone.local(tick);
+        if zone.elapsed_hour(tick).is_zero() && (!weekly || matches!(time.hour(), 0 | 12)) {
+            let major = !weekly || time.hour() == 0;
+            let x = (tick.as_second() - model.started_at) as f64 / span as f64;
+            model.grid.push((x, major));
+            let col = dot_coordinates(PlotPoint { x, y: 0.0 }, cols).0 / 2;
+            if major {
+                marks[col] = '┊';
+                let label = time
+                    .strftime(if weekly { "%m/%d" } else { "%H:%M" })
+                    .to_string();
+                let start = col.saturating_sub(2).min(cols - 5);
+                if start >= free {
+                    for (i, ch) in label.chars().enumerate() {
+                        labels[start + i] = ch;
+                    }
+                    free = start + 6;
+                }
+            } else if marks[col] == ' ' {
+                marks[col] = '┆';
+            }
+        }
+        let Ok(next) = zone.next_hour(tick) else {
+            break;
+        };
+        tick = next;
+    }
+    (marks, labels.into_iter().collect())
 }
 
 fn dot_coordinates(point: PlotPoint, cols: usize) -> (usize, usize) {
@@ -148,7 +195,7 @@ fn braille(bits: u8) -> char {
 
 #[cfg(test)]
 pub(super) fn render(chart: &DemandChart, zone: &Zone, width: usize, p: Palette) -> Vec<Text> {
-    render_with_model(chart, zone, width, p).0
+    render_with_model(chart, zone, width, p, None).0
 }
 
 pub(super) fn render_with_model(
@@ -156,8 +203,9 @@ pub(super) fn render_with_model(
     zone: &Zone,
     width: usize,
     p: Palette,
+    cycle: Option<(i64, i64)>,
 ) -> (Vec<Text>, Option<PlotModel>) {
-    let Some(model) = PlotModel::from_chart(chart) else {
+    let Some(mut model) = PlotModel::with_cycle(chart, cycle) else {
         return (wrapped("No quota observations", width, p), None);
     };
     if width < 20 || model.ended_at <= model.started_at {
@@ -178,6 +226,7 @@ pub(super) fn render_with_model(
     }
 
     let cols = width - 5;
+    let ticks = cycle.map(|_| axis(&mut model, zone, cols));
     let mut observed = vec![vec![0; cols]; HEIGHT];
     let mut projected = vec![vec![0; cols]; HEIGHT];
     if let Some((from, to)) = model.projection {
@@ -213,13 +262,18 @@ pub(super) fn render_with_model(
             } else if projected[y][x] != 0 {
                 (braille(projected[y][x]), p.muted)
             } else {
-                (' ', p.muted)
+                ticks
+                    .as_ref()
+                    .map_or((' ', p.muted), |(marks, _)| (marks[x], p.border))
             };
             result.spans.push(Span::styled(ch.to_string(), style));
         }
         lines.push(result);
     }
 
+    if let Some((_, labels)) = ticks {
+        lines.push(text(format!("     {labels}"), p.muted));
+    }
     lines.extend(wrapped(
         &model.latest.map_or_else(
             || format!("Now {}", clock(chart.now, zone)),
@@ -299,6 +353,40 @@ mod tests {
 
     fn column_has_dot(lines: &[Text], dot_x: usize) -> bool {
         (0..HEIGHT * 4).any(|dot_y| rendered_dot(lines, dot_x, dot_y))
+    }
+
+    #[test]
+    fn compact_axis_uses_local_ticks_and_fixed_cycle_bounds() {
+        let p = Palette::new(&Ui::default());
+        let zone = "Asia/Kathmandu".parse().unwrap();
+        let (lines, model) = render_with_model(&sample_chart(), &zone, 80, p, Some((0, 604800)));
+        let model = model.unwrap();
+        assert_eq!(model.grid.len(), 14);
+        assert_eq!(model.grid[0], (23400.0 / 604800.0, false)); // UTC+05:30 in 1970
+        assert_eq!(model.now, 1380.0 / 604800.0);
+        let labels = lines[HEIGHT].to_string();
+        assert_eq!(labels.split_whitespace().count(), 7);
+        assert!(!labels.contains(':'));
+        assert!(lines[0].to_string().contains('┆'));
+        assert!(lines[HEIGHT + 1].to_string().starts_with("Reading"));
+        let utc = "UTC".parse().unwrap();
+        let (lines, model) = render_with_model(&sample_chart(), &utc, 80, p, Some((-600, 17400)));
+        assert_eq!(model.unwrap().grid.len(), 5);
+        assert_eq!(
+            lines[HEIGHT]
+                .to_string()
+                .split_whitespace()
+                .collect::<Vec<_>>(),
+            ["00:00", "01:00", "02:00", "03:00", "04:00"]
+        );
+        let start = "2026-03-08T05:00:00Z"
+            .parse::<Timestamp>()
+            .unwrap()
+            .as_second();
+        let zone = "America/New_York".parse().unwrap();
+        let mut m = PlotModel::with_cycle(&sample_chart(), Some((start, start + 18000))).unwrap();
+        let (_, label) = axis(&mut m, &zone, 75);
+        assert!(label.contains("01:00") && label.contains("03:00") && !label.contains("02:00"));
     }
 
     #[test]

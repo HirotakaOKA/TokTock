@@ -27,6 +27,7 @@ fn tokyo_after_midnight_starts_a_new_day_week_and_month() {
         (Period::Today, "2024-01-01T15:00:00Z"),
         (Period::Week, "2024-01-07T15:00:00Z"),
         (Period::Month, "2024-01-31T15:00:00Z"),
+        (Period::Year, "2024-12-31T15:00:00Z"),
     ] {
         let range = Window::calendar(now, &zone("Asia/Tokyo"), period).unwrap();
         assert_eq!((range.start, range.end), (now, utc(end)));
@@ -88,6 +89,85 @@ fn winter_boundaries_include_the_2026_canadian_zone_changes() {
             Window::calendar(now - Duration::from_millis(1), &zone(name), Period::Month).unwrap();
         assert_eq!(previous.end, now, "{name}");
     }
+}
+
+#[test]
+fn configured_calendar_starts_restore_month_ends_and_leap_days() {
+    let tz = zone("UTC");
+    let month = CalendarStart::Month { day: 31, hour: 0 };
+    let february = Window::calendar_start(utc("2023-02-15T12:00:00Z"), &tz, month).unwrap();
+    assert_eq!(
+        (february.start, february.end),
+        (utc("2023-01-31T00:00:00Z"), utc("2023-02-28T00:00:00Z"))
+    );
+    let march = Window::calendar_start(utc("2023-03-15T12:00:00Z"), &tz, month).unwrap();
+    assert_eq!(
+        (march.start, march.end),
+        (utc("2023-02-28T00:00:00Z"), utc("2023-03-31T00:00:00Z"))
+    );
+
+    let year = CalendarStart::Year {
+        month: 2,
+        day: 29,
+        hour: 0,
+    };
+    let common = Window::calendar_start(utc("2023-03-01T12:00:00Z"), &tz, year).unwrap();
+    assert_eq!(
+        (common.start, common.end),
+        (utc("2023-02-28T00:00:00Z"), utc("2024-02-29T00:00:00Z"))
+    );
+    let leap = Window::calendar_start(utc("2024-03-01T12:00:00Z"), &tz, year).unwrap();
+    assert_eq!(
+        (leap.start, leap.end),
+        (utc("2024-02-29T00:00:00Z"), utc("2025-02-28T00:00:00Z"))
+    );
+}
+
+#[test]
+fn configured_day_starts_handle_gaps_repeats_and_fractional_offsets() {
+    for (name, now, hour, start, end) in [
+        (
+            "America/New_York",
+            "2024-03-10T12:00:00Z",
+            2,
+            "2024-03-10T07:00:00Z",
+            "2024-03-11T06:00:00Z",
+        ),
+        (
+            "America/New_York",
+            "2024-11-03T12:00:00Z",
+            1,
+            "2024-11-03T05:00:00Z",
+            "2024-11-04T06:00:00Z",
+        ),
+        (
+            "Asia/Kathmandu",
+            "2026-01-02T00:00:00Z",
+            4,
+            "2026-01-01T22:15:00Z",
+            "2026-01-02T22:15:00Z",
+        ),
+    ] {
+        let range =
+            Window::calendar_start(utc(now), &zone(name), CalendarStart::Day { hour }).unwrap();
+        assert_eq!((range.start, range.end), (utc(start), utc(end)), "{name}");
+    }
+}
+
+#[test]
+fn configured_boundaries_count_each_event_once() {
+    let db = usage();
+    add(&db, Some("2026-02-01T03:59:59.999Z"), "before", 13);
+    add(&db, Some("2026-02-01T04:00:00Z"), "first", 7);
+    add(&db, Some("2026-02-02T04:00:00Z"), "second", 11);
+    let tz = zone("UTC");
+    let start = CalendarStart::Day { hour: 4 };
+    let first = Window::calendar_start(utc("2026-02-01T12:00:00Z"), &tz, start).unwrap();
+    let second = Window::calendar_start(utc("2026-02-02T12:00:00Z"), &tz, start).unwrap();
+    let first_total = totals(&db, first, &Filter::default()).unwrap();
+    let second_total = totals(&db, second, &Filter::default()).unwrap();
+    assert_eq!((first_total.total, first_total.events), (7, 1));
+    assert_eq!((second_total.total, second_total.events), (11, 1));
 }
 
 #[test]

@@ -127,6 +127,11 @@ pub struct View {
 }
 
 impl View {
+    #[cfg(test)]
+    pub(crate) fn network_error() -> Self {
+        Self::missing(Issue::Network)
+    }
+
     fn missing(issue: Issue) -> Self {
         Self {
             issue: Some(issue),
@@ -173,7 +178,37 @@ impl View {
         lookback: i64,
         horizon: i64,
     ) -> DemandChart {
-        forecast::chart(self, settings, now, weekly, lookback, horizon)
+        forecast::chart(self, settings, now, weekly, lookback, horizon, None)
+    }
+
+    pub(crate) fn cycle_chart(
+        &self,
+        cfg: Quota,
+        now: i64,
+        weekly: bool,
+    ) -> (DemandChart, Option<(i64, i64)>) {
+        let window = if weekly { self.weekly } else { self.short_term };
+        let duration = if weekly { 7 * 86400 } else { 5 * 3600 };
+        let cycle = window.and_then(|w| {
+            let end = w.resets_at?;
+            let start = end.checked_sub(duration)?;
+            (w.window_duration_mins == Some(duration / 60)
+                && start <= self.captured_at?
+                && now < end
+                && jiff::Timestamp::from_second(start).is_ok()
+                && jiff::Timestamp::from_second(end).is_ok())
+            .then_some((start, end))
+        });
+        let chart = forecast::chart(
+            self,
+            cfg,
+            now,
+            weekly,
+            i64::from(cfg.demand_lookback_minutes) * 60,
+            duration, // The full cycle always covers the remaining time to reset.
+            cycle.map(|c| c.0),
+        );
+        (chart, cycle)
     }
 
     pub fn adaptive(&self, settings: Quota, now: i64, weekly: bool) -> Option<Adaptive> {

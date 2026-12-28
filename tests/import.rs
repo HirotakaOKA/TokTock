@@ -626,7 +626,7 @@ fn replaced_file_can_reuse_only_an_identical_committed_prefix() {
 #[test]
 fn dashboard_groups_known_agents_and_projects_without_exposing_paths() {
     use toktock::{
-        aggregate::{Group, Period},
+        aggregate::Group,
         dashboard::{Dashboard, Selection},
     };
     let (_d, h, mut cfg) = setup();
@@ -671,7 +671,7 @@ fn dashboard_groups_known_agents_and_projects_without_exposing_paths() {
     let dashboard =
         |s| Dashboard::read(&read, &cfg, s, "2026-02-01T12:00:00Z".parse().unwrap()).unwrap();
     let agents = dashboard(selection.clone());
-    assert_eq!(agents.mix.total, 46);
+    assert_eq!(agents.trend.total, 46);
     assert_eq!(
         agents
             .ranking
@@ -681,15 +681,14 @@ fn dashboard_groups_known_agents_and_projects_without_exposing_paths() {
         [("root", 22), ("unknown", 13), ("child", 11)]
     );
     selection.alternate_group();
-    selection.period = Period::Today;
     assert_eq!(selection.by, Group::Project);
     let projects = dashboard(selection.clone());
     assert_eq!(
         projects.ranking.iter().map(|r| r.total).collect::<Vec<_>>(),
         [21, 13, 12]
     );
-    assert_eq!(projects.weekly[1].name, "unknown");
-    assert!(projects.weekly.iter().all(|r| r.name == "unknown"
+    assert_eq!(projects.ranking[1].name, "unknown");
+    assert!(projects.ranking.iter().all(|r| r.name == "unknown"
         || (r.name.len() == 32 && r.name.bytes().all(|b| b.is_ascii_hexdigit()))));
     assert!(
         !serde_json::to_string(&projects.ranking)
@@ -698,4 +697,353 @@ fn dashboard_groups_known_agents_and_projects_without_exposing_paths() {
     );
     selection.alternate_group();
     assert_eq!(selection.by, Group::Model);
+}
+
+#[test]
+fn dashboard_default_today_uses_the_configured_day_start() {
+    use toktock::dashboard::{Dashboard, Selection};
+
+    let (_dir, home, mut cfg) = setup();
+    cfg.general.timezone = "UTC".parse().unwrap();
+    scan(&home, &cfg, false).unwrap();
+    let db = db::reader(&home.database(&cfg).unwrap()).unwrap();
+    let now = "2026-02-01T02:00:00Z".parse().unwrap();
+    let standard = Dashboard::read(&db, &cfg, Selection::new(&cfg), now).unwrap();
+    assert_eq!(standard.selection.range.label(), "Today");
+    assert_eq!(
+        standard.window.start,
+        "2026-02-01T00:00:00Z".parse().unwrap()
+    );
+    assert_eq!(standard.window.end, "2026-02-02T00:00:00Z".parse().unwrap());
+
+    let mut custom = cfg.clone();
+    custom.general.day_start = "06:00".parse().unwrap();
+    let changed = Dashboard::read(&db, &custom, Selection::new(&custom), now).unwrap();
+    assert_eq!(
+        changed.window.start,
+        "2026-01-31T06:00:00Z".parse().unwrap()
+    );
+    assert_eq!(changed.window.end, "2026-02-01T06:00:00Z".parse().unwrap());
+    assert_ne!(standard.window, changed.window);
+}
+
+#[test]
+fn dashboard_custom_starts_only_change_local_comparison_cards() {
+    use toktock::{
+        aggregate::{Filter, Group},
+        dashboard::{Dashboard, Selection},
+        report,
+    };
+    let (_dir, home, mut cfg) = setup();
+    cfg.ui.range = "7d".into();
+    fs::write(
+        home.root().join("codex/comparison.jsonl"),
+        meta() + &modern("comparison", 10, 10),
+    )
+    .unwrap();
+    scan(&home, &cfg, false).unwrap();
+    let db = db::reader(&home.database(&cfg).unwrap()).unwrap();
+    let now = "2026-02-01T12:00:00Z".parse().unwrap();
+    let standard = Dashboard::read(&db, &cfg, Selection::new(&cfg), now).unwrap();
+    let public = report::summary(&db, &cfg, now, &Filter::default()).unwrap();
+    assert_eq!(
+        (
+            standard.summary.today.total,
+            standard.summary.week.total,
+            standard.summary.month.total,
+        ),
+        (10, 10, 10)
+    );
+
+    let mut custom = cfg.clone();
+    custom.general.day_start = "21:00".parse().unwrap();
+    custom.general.week_start = "Sun 21:00".parse().unwrap();
+    custom.general.month_start = "01 21:00".parse().unwrap();
+    let changed = Dashboard::read(&db, &custom, Selection::new(&custom), now).unwrap();
+    let public_with_custom = report::summary(&db, &custom, now, &Filter::default()).unwrap();
+    assert!(changed.summary.week_by_model.is_empty());
+    assert!(changed.summary.week_by_provider.is_empty());
+    for report in [&public, &public_with_custom] {
+        assert_eq!(report.week_by_model[0].name, "gpt-test");
+        assert_eq!(report.week_by_model[0].total, 10);
+        assert_eq!(report.week_by_provider[0].name, "codex");
+        assert_eq!(report.week_by_provider[0].total, 10);
+    }
+    assert_eq!(
+        (
+            changed.summary.today.total,
+            changed.summary.week.total,
+            changed.summary.month.total,
+        ),
+        (0, 0, 0)
+    );
+    assert_eq!(standard.window, changed.window);
+    assert_eq!(standard.series, changed.series);
+    assert_eq!(
+        (public.today, public.week, public.month),
+        (
+            public_with_custom.today,
+            public_with_custom.week,
+            public_with_custom.month,
+        )
+    );
+
+    for by in [Group::Provider, Group::Model, Group::Agent, Group::Project] {
+        let mut selection = Selection::new(&cfg);
+        selection.by = by;
+        let standard = Dashboard::read(&db, &cfg, selection.clone(), now).unwrap();
+        let changed = Dashboard::read(&db, &custom, selection, now).unwrap();
+        assert_eq!(standard.trend, changed.trend, "total changed for {by:?}");
+        assert_eq!(
+            serde_json::to_value(&standard.ranking).unwrap(),
+            serde_json::to_value(&changed.ranking).unwrap(),
+            "ranking changed for {by:?}"
+        );
+        assert_eq!(
+            serde_json::to_value(&standard.model_ranking).unwrap(),
+            serde_json::to_value(&changed.model_ranking).unwrap(),
+            "model ranking changed for {by:?}"
+        );
+        assert_eq!(
+            standard.model_series, changed.model_series,
+            "series changed for {by:?}"
+        );
+    }
+}
+
+#[test]
+fn dashboard_rolling_range_ranks_and_totals_the_selected_window() {
+    use toktock::{
+        dashboard::{Dashboard, Selection},
+        domain::Provider,
+    };
+
+    let (_dir, home, mut cfg) = setup();
+    cfg.general.timezone = "UTC".parse().unwrap();
+    cfg.ui.range = "24h".into();
+    for (id, timestamp, model, total) in [
+        ("previous", "2026-01-31T18:00:00Z", "model-b", 80),
+        ("current", "2026-02-01T11:00:00Z", "model-a", 20),
+    ] {
+        let mut event: serde_json::Value = serde_json::from_str(&modern(id, total, total)).unwrap();
+        event["timestamp"] = json!(timestamp);
+        event["payload"]["model"] = json!(model);
+        fs::write(
+            home.root().join(format!("codex/{id}.jsonl")),
+            format!("{event}\n"),
+        )
+        .unwrap();
+    }
+    scan(&home, &cfg, false).unwrap();
+    let db = db::reader(&home.database(&cfg).unwrap()).unwrap();
+    let now = "2026-02-01T12:00:00Z".parse().unwrap();
+    let mut selection = Selection::new(&cfg);
+    selection.provider = Some(Provider::Codex);
+    let dashboard = Dashboard::read(&db, &cfg, selection.clone(), now).unwrap();
+
+    assert_eq!(dashboard.trend.total, 100);
+    assert_eq!(
+        dashboard
+            .ranking
+            .iter()
+            .map(|row| (row.name.as_str(), row.total, row.share))
+            .collect::<Vec<_>>(),
+        [("model-b", 80, 0.8), ("model-a", 20, 0.2)]
+    );
+    assert_eq!(
+        dashboard
+            .model_series
+            .iter()
+            .map(|bucket| bucket.iter().sum::<i64>())
+            .collect::<Vec<_>>(),
+        dashboard
+            .series
+            .iter()
+            .map(|bucket| bucket.total)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        dashboard
+            .model_series
+            .iter()
+            .map(|bucket| bucket[0])
+            .sum::<i64>(),
+        80
+    );
+    assert_eq!(
+        dashboard
+            .model_series
+            .iter()
+            .map(|bucket| bucket[1])
+            .sum::<i64>(),
+        20
+    );
+
+    selection.model = Some("model-b".into());
+    let filtered = Dashboard::read(&db, &cfg, selection, now).unwrap();
+    assert_eq!(filtered.trend.total, 80);
+    assert_eq!(filtered.ranking.len(), 1);
+    assert_eq!(
+        (filtered.ranking[0].name.as_str(), filtered.ranking[0].share),
+        ("model-b", 1.0)
+    );
+    assert_eq!(
+        filtered
+            .model_series
+            .iter()
+            .map(|bucket| bucket[0])
+            .sum::<i64>(),
+        80
+    );
+}
+
+#[test]
+fn dashboard_model_layers_match_each_filtered_hour_and_ranking() {
+    use toktock::{
+        dashboard::{Dashboard, Selection},
+        domain::Provider,
+    };
+
+    let (_dir, home, mut cfg) = setup();
+    cfg.general.timezone = "UTC".parse().unwrap();
+    cfg.ui.range = "24h".into();
+    for (id, timestamp, model, total) in [
+        ("early-a", "2026-01-31T18:00:00Z", "model-a", 80),
+        ("early-b", "2026-01-31T18:00:00Z", "model-b", 20),
+        ("late-a", "2026-02-01T11:00:00Z", "model-a", 10),
+        ("late-b", "2026-02-01T11:00:00Z", "model-b", 90),
+    ] {
+        let mut event: serde_json::Value = serde_json::from_str(&modern(id, total, total)).unwrap();
+        event["timestamp"] = json!(timestamp);
+        event["payload"]["model"] = json!(model);
+        fs::write(
+            home.root().join(format!("codex/{id}.jsonl")),
+            format!("{event}\n"),
+        )
+        .unwrap();
+    }
+    scan(&home, &cfg, false).unwrap();
+    let db = db::reader(&home.database(&cfg).unwrap()).unwrap();
+    let now = "2026-02-01T12:00:00Z".parse().unwrap();
+    let mut selection = Selection::new(&cfg);
+    selection.provider = Some(Provider::Codex);
+    let dashboard = Dashboard::read(&db, &cfg, selection.clone(), now).unwrap();
+
+    assert_eq!(dashboard.trend.total, 200);
+    assert_eq!(dashboard.trend.events, 4);
+    assert_eq!(
+        dashboard
+            .ranking
+            .iter()
+            .map(|row| (row.name.as_str(), row.total, row.share))
+            .collect::<Vec<_>>(),
+        [("model-b", 110, 0.55), ("model-a", 90, 0.45)]
+    );
+    let mut expected_models = vec![vec![0, 0]; 24];
+    expected_models[5] = vec![20, 80];
+    expected_models[22] = vec![90, 10];
+    assert_eq!(dashboard.model_series, expected_models);
+    let mut expected_totals = vec![0; 24];
+    expected_totals[5] = 100;
+    expected_totals[22] = 100;
+    assert_eq!(
+        dashboard
+            .series
+            .iter()
+            .map(|bucket| bucket.total)
+            .collect::<Vec<_>>(),
+        expected_totals
+    );
+    assert_eq!(
+        dashboard
+            .model_series
+            .iter()
+            .map(|bucket| bucket.iter().sum::<i64>())
+            .collect::<Vec<_>>(),
+        dashboard
+            .series
+            .iter()
+            .map(|bucket| bucket.total)
+            .collect::<Vec<_>>()
+    );
+
+    selection.model = Some("model-a".into());
+    let filtered = Dashboard::read(&db, &cfg, selection.clone(), now).unwrap();
+    assert_eq!(filtered.trend.total, 90);
+    assert_eq!(filtered.trend.events, 2);
+    assert_eq!(
+        filtered
+            .ranking
+            .iter()
+            .map(|row| (row.name.as_str(), row.total, row.share))
+            .collect::<Vec<_>>(),
+        [("model-a", 90, 1.0)]
+    );
+    assert_eq!(filtered.model_series[5][0], 80);
+    assert_eq!(filtered.model_series[22][0], 10);
+    assert_eq!(filtered.series[5].total, 80);
+    assert_eq!(filtered.series[22].total, 10);
+
+    selection.provider = Some(Provider::ClaudeCode);
+    let unmatched = Dashboard::read(&db, &cfg, selection, now).unwrap();
+    assert_eq!((unmatched.trend.total, unmatched.trend.events), (0, 0));
+    assert!(unmatched.ranking.is_empty());
+    assert!(
+        unmatched
+            .model_series
+            .iter()
+            .all(|bucket| bucket.is_empty())
+    );
+}
+
+#[test]
+fn lord_howe_rolling_day_does_not_gain_a_twenty_fifth_hour_bucket() {
+    use jiff::SignedDuration;
+    use toktock::dashboard::{Dashboard, Selection};
+
+    let (_dir, home, mut cfg) = setup();
+    cfg.general.timezone = "Australia/Lord_Howe".parse().unwrap();
+    cfg.ui.range = "24h".into();
+    for (id, timestamp, total) in [
+        ("start", "2026-10-03T04:00:00Z", 2),
+        ("current", "2026-10-04T03:35:00Z", 3),
+        ("end", "2026-10-04T04:00:00Z", 5),
+    ] {
+        let mut event: serde_json::Value = serde_json::from_str(&modern(id, total, total)).unwrap();
+        event["timestamp"] = json!(timestamp);
+        event["payload"]["model"] = json!("lord-howe-model");
+        fs::write(
+            home.root().join(format!("codex/{id}.jsonl")),
+            format!("{event}\n"),
+        )
+        .unwrap();
+    }
+    scan(&home, &cfg, false).unwrap();
+    let db = db::reader(&home.database(&cfg).unwrap()).unwrap();
+    let dashboard = Dashboard::read(
+        &db,
+        &cfg,
+        Selection::new(&cfg),
+        "2026-10-04T03:35:00Z".parse().unwrap(),
+    )
+    .unwrap();
+
+    assert_eq!(
+        dashboard.window.end.duration_since(dashboard.window.start),
+        SignedDuration::from_hours(24)
+    );
+    assert_eq!(dashboard.series.len(), 24);
+    assert_eq!((dashboard.trend.total, dashboard.trend.events), (5, 2));
+    assert_eq!(
+        (dashboard.series[0].total, dashboard.series[23].total),
+        (2, 3)
+    );
+    assert_eq!(
+        dashboard
+            .series
+            .iter()
+            .map(|bucket| bucket.total)
+            .sum::<i64>(),
+        5
+    );
 }

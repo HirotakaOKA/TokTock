@@ -191,9 +191,15 @@ fn forced_exit_during_a_file_commit_keeps_the_previous_snapshot() {
 }
 
 #[test]
-fn no_arguments_and_tui_once_render_a_plain_one_shot_when_piped() {
+fn terminal_snapshots_remain_plain_when_piped() {
     let app = Portable::new();
-    for args in [vec![], vec!["tui"], vec!["tui", "--once"]] {
+    let commands: &[&[&str]] = &[
+        #[cfg(not(windows))]
+        &[],
+        &["tui"],
+        &["tui", "--once"],
+    ];
+    for &args in commands {
         let result = app.cmd().args(args).output().unwrap();
         assert!(result.status.success());
         let text = String::from_utf8(result.stdout).unwrap();

@@ -22,6 +22,31 @@ pub enum Page {
 }
 
 impl Page {
+    pub(super) const TABS: [(Self, char, &'static str); 8] = [
+        (Self::Summary, '1', "Overview"),
+        (Self::Models, '3', "Breakdown"),
+        (Self::Trend, '2', "Trend"),
+        (Self::Demand, '5', "Demand"),
+        (Self::Activity, '6', "Activity"),
+        (Self::Settings, '4', "Settings"),
+        (Self::Diagnostics, 'd', "Diagnostics"),
+        (Self::Help, '?', "Help"),
+    ];
+
+    fn step_tab(self, forward: bool) -> Self {
+        let Some(index) = Self::TABS.iter().position(|&(page, _, _)| page == self) else {
+            return Self::Summary;
+        };
+        let len = Self::TABS.len();
+        let step = if forward { 1 } else { len - 1 };
+        let mut index = (index + step) % len;
+        // Settings is a modal editor, where Tab moves between fields.
+        if Self::TABS[index].0 == Self::Settings {
+            index = (index + step) % len;
+        }
+        Self::TABS[index].0
+    }
+
     fn from_config(ui: &Ui) -> Self {
         match ui.start_view.as_str() {
             "summary" => Self::Summary,
@@ -68,6 +93,7 @@ pub struct App {
     pub quota: crate::quota::View,
     pub countdown_visible: bool,
     pub area: Rect,
+    pub(super) tab_hits: Vec<(Rect, Page)>,
     pub(super) focused: bool,
     last_action: Instant,
     previous: Page,
@@ -106,6 +132,7 @@ impl App {
             quota: crate::quota::View::default(),
             countdown_visible: false,
             area: Rect::default(),
+            tab_hits: Vec::new(),
             focused: true,
             last_action: Instant::now(),
             config_only,
@@ -270,6 +297,23 @@ impl App {
             return Effect::None;
         }
         self.touch();
+        if matches!(
+            ev.kind,
+            MouseEventKind::Down(crossterm::event::MouseButton::Left)
+        ) && self.settings.is_none()
+            && self.dates.is_none()
+            && !self.saving
+            && let Some(&(_, page)) = self
+                .tab_hits
+                .iter()
+                .find(|(area, _)| area.contains(Position::new(ev.column, ev.row)))
+        {
+            return if page == self.page {
+                Effect::None
+            } else {
+                self.visit(page)
+            };
+        }
         match ev.kind {
             MouseEventKind::Moved | MouseEventKind::Down(_)
                 if self.page == Page::Compact
@@ -421,16 +465,10 @@ impl App {
                 self.selection.activity = self.page == Page::Activity;
                 self.query()
             }
-            Tab | BackTab => {
-                let next = matches!(ev.code, Tab);
-                self.visit(match (self.page, next) {
-                    (Page::Summary, true) | (Page::Models, false) => Page::Trend,
-                    (Page::Trend, true) | (Page::Demand, false) => Page::Models,
-                    (Page::Models, true) | (Page::Diagnostics, false) => Page::Demand,
-                    (Page::Demand, true) | (Page::Summary, false) => Page::Diagnostics,
-                    _ => Page::Summary,
-                })
-            }
+            Tab | BackTab => self.visit(
+                self.page
+                    .step_tab(ev.code == Tab && !ev.modifiers.contains(KeyModifiers::SHIFT)),
+            ),
             Left | Right | Char('[' | ']')
                 if matches!(self.page, Page::Demand | Page::Activity) || self.trend_account =>
             {
@@ -501,6 +539,31 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tabs_follow_visible_order_in_both_directions() {
+        let mut app = App::new(Config::default(), false);
+        key(&mut app, KeyCode::Char('1'));
+        for page in [
+            Page::Models,
+            Page::Trend,
+            Page::Demand,
+            Page::Activity,
+            Page::Diagnostics,
+            Page::Help,
+            Page::Summary,
+        ] {
+            key(&mut app, KeyCode::Tab);
+            assert_eq!(app.page, page);
+        }
+        key(&mut app, KeyCode::BackTab);
+        assert_eq!(app.page, Page::Help);
+        key(&mut app, KeyCode::Char('4'));
+        key(&mut app, KeyCode::Tab);
+        assert!(app.settings.is_some());
+        key(&mut app, KeyCode::Esc);
+        assert_eq!(app.page, Page::Help);
+    }
+
     fn key(app: &mut App, c: KeyCode) -> Effect {
         app.key(KeyEvent::new(c, KeyModifiers::NONE))
     }

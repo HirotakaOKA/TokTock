@@ -1,91 +1,65 @@
 # TokTock
 
 <!-- github-preview:start -->
-![TokTock Overview with daily, weekly and monthly token totals, Codex limits, a daily trend and model shares](docs/images/toktock-overview.png)
+![TokTock の Overview。期間別のトークン数、利用推移、モデル別内訳を表示](docs/images/toktock-overview.png)
 
-*TokTock 0.2.1 Overview in a Linux terminal with synthetic local logs and a mock Codex App Server.*
+*合成ログを読み込んだ Overview。画面は Linux のターミナル版です。*
 <!-- github-preview:end -->
 
-TokTock shows how many tokens Codex CLI and Claude Code used on this PC. The compact dashboard shows **Today**, **Week**, and **Month** together, with the selected range's top three models below. Press `Enter` to see the trend and cache breakdown.
+TokTock は、Codex CLI と Claude Code のローカルログからトークン使用量を集計します。今日・今週・今月の合計、モデル別の内訳、利用の推移を確認できます。Codex の公式利用枠とアカウント使用量は、設定から個別に有効にできます。
 
-**TokTock is portable on Windows x64.** Press `5` for Codex demand forecasts and `6` for local token activity. Codex limits use your existing Codex CLI. No Codex executable or credentials come with the ZIP.
+## Windows で始める
 
-If you use an earlier version, follow the [offline upgrade steps](docs/UPDATES.md#upgrade-from-an-offline-zip) to keep your settings and database.
+Windows x64 向けポータブル版です。管理者権限や別途ランタイムのインストールは不要です。
 
-## Start on Windows
+1. [GitHub Releases](https://github.com/HirotakaOKA/TokTock/releases) から、配布版の `TokTock-Windows-x64.zip` と同名の `.sha256` を取得します。
+2. ダウンロード先で `Get-FileHash .\TokTock-Windows-x64.zip -Algorithm SHA256` を実行し、配布側のチェックサムと一致することを確認します。
+3. ZIP を自分で書き込めるローカルフォルダーに展開し、`toktock.exe` を開きます。
 
-You can run TokTock without administrator rights or a separate runtime. When a release is available, download the portable ZIP and its checksum from [GitHub Releases](https://github.com/HirotakaOKA/TokTock/releases).
-
-1. In PowerShell, run `Get-FileHash .\TokTock-Windows-x64.zip -Algorithm SHA256` in the download folder.
-2. Compare the hash with the first value in the accompanying `.sha256` file from your trusted source. **If the values differ, leave the ZIP closed.**
-3. Extract the ZIP into a local folder that only you can write to. Avoid `Program Files` and shared folders.
-4. Open PowerShell in the extracted `TokTock-Windows-x64` folder and run the command below.
+Windows では、引数なしで独立ウィンドウが開きます。PowerShell からも同じように起動できます。既存のショートカットに指定した `desktop` 引数も使えます。
 
 ```powershell
-.\toktock.exe
+.\toktock.exe             # 独立ウィンドウ
+.\toktock.exe tui         # ターミナル版
+.\toktock.exe tui --once  # 一度だけ集計し、テキスト出力
 ```
 
-On first launch, TokTock creates `config` and `data` beside the executable. It scans existing logs under `.codex\sessions` and `.claude\projects` in your user profile. The first scan can take time. Later scans process changes. While open, the dashboard watches for file changes and checks every 15 seconds by default.
+初回起動時に exe の隣に `config` と `data` を作り、ユーザープロファイル内の `.codex\sessions` と `.claude\projects` を走査します。以降は変更分を取り込みます。以前の版から移行する場合は、[設定と DB を引き継ぐ手順](docs/UPDATES.md#upgrade-from-an-offline-zip)を参照してください。
 
-Use `.\toktock.exe desktop` for the standalone Windows window. The desktop shares the existing dashboard and settings and adds compact and overlay modes. See [desktop controls](docs/documentation.md#open-a-standalone-window-on-windows).
+## 画面と操作
 
-## Read the dashboard
+| タブ | キー | 見られるもの・できること |
+| --- | --- | --- |
+| **Overview** | `1` | 今日・今週・今月の合計、選択期間の利用推移とモデル別の内訳 |
+| **Breakdown** | `3` | モデル・プロバイダー・エージェント・プロジェクト別の内訳 |
+| **Trend** | `2` | 時系列の利用量と、取得を有効にした場合の Codex アカウント使用量 |
+| **Demand** | `5` | Codex 利用枠の消費ペース、残量と予測 |
+| **Activity** | `6` | ローカルログの日別ヒートマップ |
+| **Settings** | `4` | ログの参照先、タイムゾーン、色、モーション、オンライン取得 |
+| **Diagnostics** | `d` | 収集状況、読み取りエラー、利用枠の取得状態 |
+| **Help** | `?` | ショートカット一覧 |
 
-Try 76 columns by 5 rows for the compact view. The bar segments follow the same order as the model names. Read the percentages for shares too small to fill a cell. In **Overview**, use Left and Right for day, week, month or year. Up and Down switch between calendar and rolling periods. Press `V` to move model names below the stacked chart. The opening wordmark fades in place.
+タブはクリックでも開けます。`Tab`／`Shift+Tab` は表示画面の切り替え、Settings を開くと項目間の移動に使います。**Overview・Trend・Breakdown** のローカル集計では左右キーで期間を変更できます。Settings は `s` で保存し、`Esc` で戻ります。
 
-| Task | Keys |
-|---|---|
-| Open **Overview** | Press `Enter` or `1`. You can also move the pointer inside the compact frame if your terminal reports mouse movement. |
-| Keep details open | Overview stays expanded by default. To enable idle collapse, turn on **Auto compact** in Settings. Press `Space` to pin or unpin. |
-| Inspect usage | Press `2` for **Trend** or `3` for **Breakdown**. Press `b` to group by model, provider, agent, or project. |
-| Change log folders or time zone | Press `4` for **Settings** and `s` to save. The default zone is `Asia/Tokyo`. Weeks start on Monday and months on the first. |
-| Investigate a scan warning | Press `d` for **Diagnostics** when you see `!` next to the scan time. Check for missing logs or a late scan. Press `r` to scan again. |
-| Get help or quit | Press `?` for **Help**, `Esc` to go back, or `q` to quit. |
+独立ウィンドウには **Standard**（`F7`）、**Compact**（`F8`）、**Overlay**（`F9`）があります。表示位置、サイズ、フォント、透過を調整できます。[独立ウィンドウの操作](docs/documentation.md#open-a-standalone-window-on-windows)
 
-To stop logo motion, press `4`, turn on **Reduce motion** with `Space` and press `s`. ASCII, monochrome, 16-color modes and `NO_COLOR` skip the opening animation. See [logo settings](docs/documentation.md#adjust-the-logo-colors-and-layout) for startup and looping options.
+## Codex の利用枠とアカウント使用量
 
-For a light terminal, select the light theme in **Settings**. If the borders look uneven, choose ASCII borders. To print one snapshot, run `.\toktock.exe tui --once`.
+公式の Codex CLI または Windows の Codex アプリで、ChatGPT アカウントにログインします。Settings の **Codex limits** で週間・5時間枠、**Codex account usage** でアカウント使用量を有効にできます。どちらも初期状態はオフです。手動で更新するには `l`（小文字の L）を押します。枠が取得できなかった場合は `UNKNOWN`、確認済みの古い値には `STALE` が表示されます。[利用枠の設定と診断](docs/documentation.md#check-codex-limits)
 
-## Check your Codex limit
+## 集計とデータの扱い
 
-1. Use `codex login status` to check your ChatGPT sign-in. Use the built-in OpenAI provider. Keep your Codex CLI installation on `PATH`.
-2. Press `4`, select **Codex limits**, press `Space` to turn it on and `s` to save. **This allows online checks.** Leave it off for offline use.
-3. Read **Codex 7d** in the top border. At 68% used, the bar fills 17 of 25 cells. **Week** still counts tokens since Monday. Only Codex sets the reset time.
-4. Press `Enter` to see the last reading, local reset times, countdowns and the five-hour limit when available. Press `l` (lowercase L) to refresh. Closing details keeps checks running every five minutes by default.
+- ローカルログの集計はオフラインで動きます。トークン数は利用枠や請求額と別の値です。
+- SQLite に使用量、日時、モデル名などを保存します。会話本文やツール出力は保存しません。設定には入力したパスが含まれることがあるため、フォルダーとバックアップは非公開の場所に保管してください。
+- `.\toktock.exe mcp` で読み取り専用 MCP サーバーを起動できます。接続先のクライアントが集計結果を外部に送る場合があります。[MCP の仕様](docs/MCP_CONTRACT.md)
+- 自動ダウンロードは初期状態でオフです。更新を有効にすると、GitHub CLI を使って配布版を確認し、照合済み ZIP を手動インストール用に保存します。[更新手順](docs/UPDATES.md)
 
-`--` means there is no verified percentage. A `STALE` reading needs a fresh check. See [how to check your limits](docs/documentation.md#check-codex-limits) for sign-in requirements, failure states and settings.
+## 配布と検証
 
-## Understand the numbers and protect your data
+公開版の ZIP と SHA-256 は [GitHub Releases](https://github.com/HirotakaOKA/TokTock/releases) に掲載します。Windows CI では展開後の起動、CLI、MCP、合成ログでの収集を検証します。[ビルドと受入テスト](docs/ACCEPTANCE.md) · [公開手順](docs/UPDATES.md#publish-a-windows-release)
 
-- Totals reflect local records. They do not determine your bill or your limits. The Codex meter uses the official account response. Responses without a time appear in **Diagnostics** and stay out of calendar totals.
-- When a Codex response omits the model, TokTock checks the turn settings. Press `3` to see how often it did so. Usage with an unknown model still counts.
-- TokTock stores usage, times, and model names in an unencrypted SQLite database. Settings can include paths you entered. It keeps conversation text and tool output out of the database. Keep the application folder private.
-- Normal collection works offline. The optional [read-only MCP server](docs/MCP_CONTRACT.md) shares results with registered clients. A client can forward them to an external model.
-- [Automatic update downloads](docs/UPDATES.md) are off by default. They use GitHub CLI to read releases in `HirotakaOKA/TokTock`. TokTock stages a verified ZIP for you to install manually.
+## 関連資料
 
-## Test results for 0.2.1
-
-We used 100 synthetic sessions and 1,000 responses in Codex Cloud. The dashboard played the default opening pulse in truecolor, scanned every 15 seconds and kept online checks off.
-
-| Measurement | Linux x64 | Windows x64 under Wine 10 |
-|---|---:|---:|
-| Median startup, 11 launches | 36.26 ms | 522.40 ms |
-| Median screen change, 44 key presses | 0.81 ms | 10.33 ms |
-| Average CPU, 120 seconds idle | 0.083% of one core | 0.025% of one core |
-| Peak memory sample | 9.05 MiB RSS | 23.71 MiB working set |
-
-Under Wine the first switch to **Overview** took 273 ms. It was the only switch above 100 ms. Both resting logos matched the previous version. With regular scans delayed and the pulses over, neither view sent any terminal output in a 25-second Linux sample. See the [test record](docs/ACCEPTANCE.md) and [performance notes](docs/PERFORMANCE.md).
-
-The 0.2.0 tests verified the official Codex CLI handshake while signed out. We have not verified the numbers against a signed-in account, your logs, native Windows or Windows Terminal.
-
-## Release builds
-
-Each stable release supplies `TokTock-Windows-x64.zip` with `toktock.exe` and a matching `TokTock-Windows-x64.zip.sha256`. The assets come from the successful Windows build for the version tag on protected `main`. See the [release procedure](docs/UPDATES.md#publish-a-windows-release).
-
-## More guides
-
-- The [user guide](docs/documentation.md) covers keys, display options, log folders, filters, commands, backups, and recovery.
-- The [log format notes](docs/LOG_FORMAT_RESEARCH.md) explain Codex counters, Claude Code duplicates, and cache usage.
-- The [display guide](docs/DESIGN_SYSTEM.md) covers colors and motion. The [architecture notes](docs/ARCHITECTURE.md) describe storage and aggregation.
-- The [build and test instructions](docs/ACCEPTANCE.md) cover checks you can run from source.
-- In the source checkout, see `.dagu/README.md` for Dagu tasks, independent reviews, and Windows checks.
+- [利用ガイド](docs/documentation.md) — キー操作、表示設定、バックアップ
+- [ログ形式](docs/LOG_FORMAT_RESEARCH.md) — Codex のカウンター、Claude Code の重複、キャッシュ
+- [表示の設計](docs/DESIGN_SYSTEM.md) · [データと集計の設計](docs/ARCHITECTURE.md) · [性能測定](docs/PERFORMANCE.md)

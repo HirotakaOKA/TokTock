@@ -82,7 +82,7 @@ def exercise_child(exe, mode):
         handle = open_input("CONIN$", 0xC0000000, 3, None, 3, 0, None)
         check(handle != w.HANDLE(-1).value)
         try:
-            with subprocess.Popen([exe], stdin=reader, stdout=writer, stderr=writer) as child:
+            with subprocess.Popen([exe, "tui"], stdin=reader, stdout=writer, stderr=writer) as child:
                 try:
                     if mode == "--relay":
                         return relay_wine_output(child, open_input)

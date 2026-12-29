@@ -1856,7 +1856,7 @@ fn help(p: Palette, w: usize) -> Vec<Text> {
         ("6", "Activity heatmap"),
         ("o", "Cycle project in Activity"),
         ("d", "Diagnostics and updates"),
-        ("Tab", "Next view"),
+        ("Tab", "Next tab / Shift+Tab previous"),
         ("p", "Switch provider"),
         ("m", "Filter by model"),
         ("b", "Group by model, provider, agent or project"),
@@ -2081,6 +2081,7 @@ pub(super) fn draw_phase(
         frame_size(frame.area(), compact)
     };
     a.area = rect;
+    a.tab_hits.clear();
     a.countdown_visible = false;
     let now = Timestamp::now().as_second();
     if rect.width < 12 || rect.height < 3 {
@@ -2131,7 +2132,7 @@ pub(super) fn draw_phase(
     }
     let width = area.width as usize;
     if !compact && area.height >= 3 {
-        let mut menu = navigation::tabs(a.page, p, width);
+        let mut menu = navigation::tabs(a, p, area);
         if area.height >= 7 && a.settings.is_none() && a.dates.is_none() && a.page != Page::Help {
             let timezone = if a.desktop_colors {
                 String::new()
@@ -2330,6 +2331,40 @@ mod tests {
     #[cfg(windows)]
     use ratatui::{Terminal, backend::TestBackend};
     use ratatui::{buffer::Buffer, widgets::Widget};
+
+    #[test]
+    fn visible_tabs_follow_navigation_order_and_accept_clicks() {
+        use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+        use ratatui::{Terminal, backend::TestBackend};
+
+        for width in [120, 72, 24] {
+            let mut app = App::new(crate::config::Config::default(), false);
+            app.page = Page::Activity;
+            let mut terminal = Terminal::new(TestBackend::new(width, 18)).unwrap();
+            terminal
+                .draw(|frame| {
+                    draw(frame, &mut app);
+                })
+                .unwrap();
+            if width == 24 {
+                assert_eq!(app.tab_hits.len(), 1);
+                assert_eq!(app.tab_hits[0].1, Page::Activity);
+                continue;
+            }
+            assert_eq!(
+                app.tab_hits.iter().map(|hit| hit.1).collect::<Vec<_>>(),
+                Page::TABS.map(|tab| tab.0),
+            );
+            let target = app.tab_hits[1].0;
+            app.mouse(MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: target.x,
+                row: target.y,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            });
+            assert_eq!(app.page, Page::Models);
+        }
+    }
 
     #[test]
     fn overview_columns_follow_rank_in_both_layouts() {

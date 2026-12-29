@@ -12,7 +12,7 @@ import tempfile
 import time
 
 from build import ARCHIVE, ROOT, sha
-from conpty import Interactive, api, check, close, wait
+from conpty import terminal_command, Interactive, api, check, close, wait
 from console_events import console_helper
 from smoke import Portable, require
 
@@ -70,7 +70,7 @@ def trial(app, count, seconds, interval, bridge, settle_ms):
     startup = []
     switches = []
     by_key = {}
-    command = console_helper(app) if bridge else app
+    command = console_helper(app) if bridge else terminal_command(app)
     for attempt in range(count):
         with ExitStack() as cleanup:
             ui = Interactive(command, cleanup)
@@ -122,7 +122,7 @@ def first_import(archive, bridge):
         projects = root / "cc/projects"
         projects.mkdir(parents=True)
         size = populate(projects, 1000, 320)
-        command = console_helper(app) if bridge else app
+        command = console_helper(app) if bridge else terminal_command(app)
 
         @contextmanager
         def open_ui():

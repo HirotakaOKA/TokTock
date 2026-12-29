@@ -19,7 +19,7 @@ use toktock::{
 #[command(
     name = "toktock",
     version,
-    about = "Track Codex CLI and Claude Code token usage in your terminal"
+    about = "Track Codex CLI and Claude Code token usage"
 )]
 struct Cli {
     #[arg(
@@ -34,13 +34,13 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Action {
-    #[command(about = "Open the token usage dashboard (default)")]
+    #[command(about = "Open the terminal dashboard")]
     Tui {
         #[arg(long, help = "Print a single dashboard snapshot as plain text")]
         once: bool,
     },
     #[cfg(windows)]
-    #[command(about = "Open a standalone desktop window")]
+    #[command(about = "Open the standalone desktop window (Windows default)")]
     Desktop,
     #[command(about = "Edit settings in this terminal")]
     Config,
@@ -97,7 +97,11 @@ enum Action {
 fn run() -> Result<()> {
     let cli = Cli::parse();
     let home = Home::detect(cli.home)?;
-    match cli.command.unwrap_or(Action::Tui { once: false }) {
+    #[cfg(windows)]
+    let default = Action::Desktop;
+    #[cfg(not(windows))]
+    let default = Action::Tui { once: false };
+    match cli.command.unwrap_or(default) {
         Action::Tui { once } => tui::run(home, false, once)?,
         #[cfg(windows)]
         Action::Desktop => tui::desktop(home)?,

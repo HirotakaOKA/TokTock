@@ -44,11 +44,11 @@ def application(package, folder):
 @contextmanager
 def terminal(app, bridge):
     if os.name == "nt":
-        from conpty import Interactive
+        from conpty import Interactive, terminal_command
         from console_events import console_helper
 
         with ExitStack() as cleanup:
-            ui = Interactive(console_helper(app, "--relay") if bridge else app, cleanup)
+            ui = Interactive(console_helper(app, "--relay") if bridge else terminal_command(app), cleanup)
             recorded = app.cwd / "synthetic.vt"
             consumed = 0
 

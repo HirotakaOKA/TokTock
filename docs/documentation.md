@@ -10,6 +10,8 @@ Press `q` to exit. If you are typing in a field, press `Esc` first.
 
 ## Read usage
 
+The tabs are **Overview**, **Breakdown**, **Trend**, **Demand**, **Activity**, **Settings**, **Diagnostics**, and **Help**. Click a tab or use its printed shortcut. `Tab` and `Shift+Tab` move through the dashboard tabs. In the Settings editor, they move between fields. Open Settings with `4` or by clicking its tab. Left and Right still change the range on Overview, local Trend, and Breakdown.
+
 The compact view shows token totals for three overlapping periods. The default time zone is `Asia/Tokyo`. **Today** starts at midnight, **Week** at midnight on Monday, and **Month** at midnight on the first. Settings can give each period its own start. Each period ends just before the next one starts. Adding the three totals would count some usage more than once.
 
 The time in the upper right is the latest scan time. If you see `!` beside it, press `d` to check **Diagnostics**.
@@ -239,8 +241,9 @@ Run these commands from the extracted application folder.
 
 | Command | Result |
 |---|---|
-| `.\toktock.exe` or `.\toktock.exe tui` | Open the dashboard and collect changes while it runs. |
-| `.\toktock.exe tui --once` | Scan once and print a text snapshot. The dashboard also does this when standard input or output is redirected. |
+| `.\toktock.exe` or `.\toktock.exe desktop` | Open the standalone Windows dashboard. |
+| `.\toktock.exe tui` | Open the terminal dashboard and collect changes while it runs. |
+| `.\toktock.exe tui --once` | Scan once and print a text snapshot. The `tui` command also does this when standard input or output is redirected. |
 | `.\toktock.exe config` | Open **Settings** and exit on save or cancel. This requires an interactive terminal. |
 | `.\toktock.exe scan --json` | Scan changes and print JSON status. Add `--verify` to reread all records. |
 | `.\toktock.exe doctor --json` | Check settings, detected folder counts, database integrity, and the last scan. A missing database stays uninitialized. |
@@ -316,7 +319,7 @@ Earlier development builds used Rust 1.100.1. Run `cargo test --locked` in the s
 
 ## Open a standalone window on Windows
 
-From the extracted folder, run `.\toktock.exe desktop`. You can also create a Windows shortcut whose target is `"C:\path\to\toktock.exe" desktop`. The desktop command detaches from its launch console. Use `.\toktock.exe tui` for the terminal version, and `.\toktock.exe mcp` for the existing stdio server. All three use the same portable settings and data.
+From the extracted folder, open `toktock.exe` to launch the Windows desktop dashboard. A shortcut can omit arguments or keep the explicit `desktop` argument. The desktop command detaches from its launch console. Use `.\toktock.exe tui` for the terminal version, and `.\toktock.exe mcp` for the existing stdio server. All three use the same portable settings and data.
 
 - **F6** or the title bar **Menu** opens window options. Drag the title bar to move and drag an edge to resize. Lock position and size to keep the window in place.
 - **F7** selects Standard. It uses the existing dashboard, views, keyboard controls, and logo motion. **F8** selects Compact. Its options control which quota countdown, pace, prediction, and alert lines appear beside the separate weekly and five-hour readings. Enable Codex limits in Standard Settings to see readings.

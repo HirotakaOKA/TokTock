@@ -7,6 +7,7 @@ import queue
 import subprocess
 import threading
 import time
+from types import SimpleNamespace
 
 import pyte
 
@@ -206,12 +207,22 @@ class Interactive:
             raise RuntimeError(f"interactive exit code {rc.value}")
 
 
+def terminal_command(app):
+    return SimpleNamespace(exe=app.exe, cmd=[*app.cmd, "tui"], cwd=app.cwd, env=app.env)
+
+
 def exercise(app, check_resize=True):
     from console_events import console_helper
 
     with ExitStack() as cleanup:
         ui = Interactive(console_helper(app), cleanup)
         ui.expect("Month")
+        ui.send("1")
+        ui.expect("[1Overview]")
+        ui.send("\t")
+        ui.expect("[3Breakdown]")
+        ui.send("\t")
+        ui.expect("[2Trend]")
         ui.send("2")
         ui.expect("[Today]")
         ui.expect("Hourly")

@@ -230,12 +230,12 @@ def auto_download(home, folder, package, open_ui, run):
 
 
 def check_ui(app, tools, bridge=False):
-    from conpty import Interactive
+    from conpty import Interactive, terminal_command
     from console_events import console_helper
 
     folder, _, data = setup_release(app, tools)
     initial = sha(app.exe.read_bytes())
-    runner = console_helper(app) if bridge else app
+    runner = console_helper(app) if bridge else terminal_command(app)
 
     @contextmanager
     def open_ui():

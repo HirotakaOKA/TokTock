@@ -80,9 +80,9 @@ def change(window, message, parameter=0, data=0):
 
 
 @contextmanager
-def desktop(app):
+def desktop(app, *args):
     start = time.perf_counter()
-    with subprocess.Popen([str(app.exe), "desktop"], cwd=app.cwd, env=app.env,
+    with subprocess.Popen([str(app.exe), *args], cwd=app.cwd, env=app.env,
                           creationflags=subprocess.CREATE_NO_WINDOW) as process:
         def match():
             require(process.poll() is None, "native app exited before opening a window")
@@ -219,7 +219,7 @@ def verify(app):
     last_x = f'x = {profiles[2]["x"]}'
     offset = profiles_path.rindex(last_x)
     preference.write_text(profiles_path[:offset]+profiles_path[offset:].replace(last_x,"x = -200000",1), encoding="utf-8")
-    with desktop(app) as (window, _, _):
+    with desktop(app, "desktop") as (window, _, _):
         require(window_rect(window)[0] > -200000, "off-screen restore failed")
         require(style(window,-20) & 8, "overlay mode was not restored")
         change(window, 0x100, 0x76)  # F7

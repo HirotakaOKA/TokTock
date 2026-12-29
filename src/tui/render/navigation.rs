@@ -1,65 +1,73 @@
 use super::*;
 
-pub(super) fn tabs(page: Page, p: Palette, w: usize) -> Text {
-    let options = [
-        (Page::Summary, "1", "Overview"),
-        (Page::Trend, "2", "Trend"),
-        (Page::Models, "3", "Breakdown"),
-        (Page::Demand, "5", "Demand"),
-        (Page::Settings, "4", "Settings"),
-        (Page::Diagnostics, "d", "Diagnostics"),
-        (Page::Activity, "6", "Activity"),
-        (Page::Help, "?", "Help"),
-    ];
-    let Some(active) = options.iter().position(|(item, _, _)| *item == page) else {
+pub(super) fn tabs(a: &mut App, p: Palette, area: Rect) -> Text {
+    let w = usize::from(area.width);
+    if !Page::TABS.iter().any(|&(page, _, _)| page == a.page) {
         return Line::default();
-    };
-    let full = options[..5]
+    }
+
+    let full = Page::TABS
         .iter()
-        .map(|(_, key, label)| key.len() + label.len() + 3)
+        .map(|(_, _, name)| name.len() + 4)
         .sum::<usize>();
-    let mut parts = Vec::new();
-    if full <= w && active < 5 {
-        for (item, key, label) in options {
-            let selected = item == page;
-            let size = key.len() + label.len() + 3;
-            if !selected && parts.iter().map(|s: &Span| s.width()).sum::<usize>() + size > w {
-                continue;
-            }
-            parts.push(Span::styled(
-                if selected {
-                    format!("[{key} {label}]")
-                } else {
-                    format!(" {key} {label} ")
-                },
+    let abbreviate = full > w;
+    let label = |page, name| {
+        if abbreviate && page == Page::Diagnostics {
+            "Diag"
+        } else {
+            name
+        }
+    };
+    let labeled = Page::TABS
+        .iter()
+        .map(|&(page, _, name)| label(page, name).len() + 4)
+        .sum::<usize>();
+    let (_, selected_key, selected_name) = Page::TABS
+        .iter()
+        .find(|&&(page, _, _)| page == a.page)
+        .unwrap();
+    let selected_width = label(a.page, selected_name).len();
+    if labeled > w && w < Page::TABS.len() * 4 + selected_width {
+        let active = clip(
+            &format!("[{selected_key} {}]", label(a.page, selected_name)),
+            w,
+        );
+        a.tab_hits
+            .push((Rect::new(area.x, area.y, active.len() as u16, 1), a.page));
+        return Line::styled(active, p.selected);
+    }
+    // Leave space for every shortcut before adding labels. Positions stay in tab order.
+    let mut room = w.saturating_sub(Page::TABS.len() * 4);
+    if labeled > w {
+        room -= selected_width;
+    }
+    let mut line = Line::default();
+    for (page, key, name) in Page::TABS {
+        let selected = page == a.page;
+        let name = label(page, name);
+        let show = labeled <= w || selected || name.len() <= room;
+        if show && !selected && labeled > w {
+            room -= name.len();
+        }
+        let text = match (selected, show) {
+            (true, _) => format!("[{key} {name}]"),
+            (false, true) => format!(" {key} {name} "),
+            (false, false) => format!(" {key}  "),
+        };
+        let offset = line.width();
+        let width = text.len().min(w.saturating_sub(offset));
+        if width > 0 {
+            a.tab_hits.push((
+                Rect::new(area.x + offset as u16, area.y, width as u16, 1),
+                page,
+            ));
+            line.push_span(Span::styled(
+                clip(&text, width),
                 if selected { p.selected } else { p.secondary },
             ));
         }
-    } else {
-        let (_, key, label) = options[active];
-        let selected = format!("[{key} {label}]");
-        let selected = if selected.len() <= w {
-            selected
-        } else {
-            clip(label, w)
-        };
-        let mut room = w.saturating_sub(selected.len());
-        parts.push(Span::styled(selected, p.selected));
-        for (i, (_, key, label)) in options.iter().enumerate().take(5) {
-            if i == active {
-                continue;
-            }
-            let item = format!(" {key} {label}");
-            if item.len() <= room {
-                room -= item.len();
-                parts.push(Span::styled(item, p.secondary));
-            } else if room >= 2 {
-                parts.push(Span::styled(format!(" {key}"), p.key));
-                room -= 2;
-            }
-        }
     }
-    Line::from(parts)
+    line
 }
 
 pub(super) fn ranges(a: &App, p: Palette, w: usize) -> Vec<Text> {

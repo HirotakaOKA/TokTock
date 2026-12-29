@@ -1,0 +1,119 @@
+{
+  "repository": {
+    "name": "documenso",
+    "revision": "4285c88f126291cc87445f2f8ec6212d47927f6a",
+    "generatedAt": "2026-08-27T00:00:00Z",
+    "sourceRoot": "benchmarks/documenso",
+    "coverage": {
+      "mode": "representative-subset",
+      "mappedWorkflowCount": 5,
+      "entryPoints": {"ui":137,"api":208,"worker":32,"event":0,"scheduled":0,"cli":0,"migration":164},
+      "testFileCount": 136,
+      "exclusions": ["Five representative workflows selected from a large Remix, tRPC, worker, and migration surface.","Enterprise CSC/QES signing and generated OpenAPI dispatch were not traced in this pass."]
+    }
+  },
+  "workflows": [
+    {"id":"sign-envelope-field","label":"Sign envelope field","summary":"Recipient input through tRPC to transactional signature persistence","entryNodeIds":["signing-provider"],"stages":[
+      {"id":"sign-input","label":"Enter value","system":"client","operationNodeIds":["signing-provider"],"branchNodeIds":[]},
+      {"id":"sign-request","label":"Submit","system":"client","operationNodeIds":["sign-mutation"],"branchNodeIds":[]},
+      {"id":"sign-resolve","label":"Resolve recipient","system":"server","operationNodeIds":["sign-route","recipient-query"],"branchNodeIds":[]},
+      {"id":"sign-authorize","label":"Check signing state","system":"server","operationNodeIds":["field-query","signing-guards"],"branchNodeIds":["public-procedure-gap"]},
+      {"id":"sign-persist","label":"Persist signature","system":"database","operationNodeIds":["sign-transaction","signature-table","field-table"],"branchNodeIds":[]},
+      {"id":"sign-test","label":"Verify","system":"tooling","operationNodeIds":["signing-test"],"branchNodeIds":[]}
+    ]},
+    {"id":"create-envelope","label":"Create envelope","summary":"Authenticated upload metadata to envelope transaction and webhook events","entryNodeIds":["upload-button"],"stages":[
+      {"id":"create-upload","label":"Upload","system":"client","operationNodeIds":["upload-button"],"branchNodeIds":[]},
+      {"id":"create-request","label":"Create request","system":"server","operationNodeIds":["create-envelope-route"],"branchNodeIds":[]},
+      {"id":"create-auth","label":"Authorize team","system":"server","operationNodeIds":["authenticated-procedure","team-query"],"branchNodeIds":[]},
+      {"id":"create-validate","label":"Validate envelope","system":"server","operationNodeIds":["create-envelope-core","signature-level-guard"],"branchNodeIds":[]},
+      {"id":"create-persist","label":"Persist graph","system":"database","operationNodeIds":["envelope-transaction","envelope-table"],"branchNodeIds":[]},
+      {"id":"create-events","label":"Emit events","system":"worker","operationNodeIds":["trigger-webhook"],"branchNodeIds":[]}
+    ]},
+    {"id":"deliver-webhook","label":"Deliver webhook","summary":"Domain event to queued HTTP delivery and persisted call result","entryNodeIds":["trigger-webhook"],"stages":[
+      {"id":"webhook-trigger","label":"Resolve hooks","system":"server","operationNodeIds":["trigger-webhook","webhook-query"],"branchNodeIds":[]},
+      {"id":"webhook-queue","label":"Queue jobs","system":"worker","operationNodeIds":["jobs-trigger"],"branchNodeIds":[]},
+      {"id":"webhook-consume","label":"Consume job","system":"worker","operationNodeIds":["execute-webhook-job"],"branchNodeIds":[]},
+      {"id":"webhook-send","label":"Send HTTP","system":"external","operationNodeIds":["execute-webhook-call","remote-webhook"],"branchNodeIds":[]},
+      {"id":"webhook-record","label":"Record result","system":"database","operationNodeIds":["webhook-call-table"],"branchNodeIds":[]},
+      {"id":"webhook-test","label":"Verify","system":"tooling","operationNodeIds":["webhook-test"],"branchNodeIds":[]}
+    ]},
+    {"id":"stripe-webhook","label":"Process Stripe webhook","summary":"Signed Stripe event to subscription synchronization","entryNodeIds":["stripe-action"],"stages":[
+      {"id":"stripe-receive","label":"Receive","system":"server","operationNodeIds":["stripe-action","stripe-handler"],"branchNodeIds":[]},
+      {"id":"stripe-verify","label":"Verify signature","system":"external","operationNodeIds":["stripe-construct-event"],"branchNodeIds":[]},
+      {"id":"stripe-select","label":"Select event","system":"server","operationNodeIds":["stripe-event-switch"],"branchNodeIds":[]},
+      {"id":"stripe-sync","label":"Sync subscription","system":"server","operationNodeIds":["sync-subscription"],"branchNodeIds":[]},
+      {"id":"stripe-read","label":"Read Stripe","system":"external","operationNodeIds":["stripe-api"],"branchNodeIds":[]},
+      {"id":"stripe-write","label":"Persist plan","system":"database","operationNodeIds":["subscription-table"],"branchNodeIds":["stripe-test-gap"]}
+    ]},
+    {"id":"send-signing-reminders","label":"Send signing reminders","summary":"Scheduled sweep to per-recipient email and audit/webhook effects","entryNodeIds":["reminder-sweep"],"stages":[
+      {"id":"reminder-scan","label":"Scan recipients","system":"worker","operationNodeIds":["reminder-sweep","reminder-query"],"branchNodeIds":[]},
+      {"id":"reminder-queue","label":"Queue recipient","system":"worker","operationNodeIds":["reminder-trigger"],"branchNodeIds":[]},
+      {"id":"reminder-lock","label":"Claim reminder","system":"database","operationNodeIds":["reminder-handler","recipient-update"],"branchNodeIds":[]},
+      {"id":"reminder-load","label":"Load context","system":"database","operationNodeIds":["reminder-context-query"],"branchNodeIds":[]},
+      {"id":"reminder-email","label":"Send email","system":"external","operationNodeIds":["signing-email","email-transport"],"branchNodeIds":[]},
+      {"id":"reminder-effects","label":"Record effects","system":"database","operationNodeIds":["audit-log-table","trigger-webhook"],"branchNodeIds":[]}
+    ]}
+  ],
+  "nodes": [
+    {"id":"signing-provider","label":"EnvelopeSigningProvider.signField()","kind":"function","system":"client","source":{"path":"apps/remix/app/components/general/document-signing/envelope-signing-provider.tsx","line":321},"detail":"Builds a field payload and delegates to the envelope field mutation.","workflowIds":["sign-envelope-field"]},
+    {"id":"sign-mutation","label":"trpc.envelope.field.sign.useMutation()","kind":"hook","system":"client","source":{"path":"apps/remix/app/components/general/document-signing/envelope-signing-provider.tsx","line":141},"detail":"Client mutation boundary.","workflowIds":["sign-envelope-field"]},
+    {"id":"sign-route","label":"signEnvelopeFieldRoute","kind":"route","system":"server","source":{"path":"packages/trpc/server/envelope-router/sign-envelope-field.ts","line":16},"detail":"Public tRPC procedure for recipient field insertion.","workflowIds":["sign-envelope-field"]},
+    {"id":"recipient-query","label":"prisma.recipient.findFirst()","kind":"query","system":"database","source":{"path":"packages/trpc/server/envelope-router/sign-envelope-field.ts","line":29},"detail":"Resolves recipient by signing token.","workflowIds":["sign-envelope-field"]},
+    {"id":"field-query","label":"prisma.field.findFirst()","kind":"query","system":"database","source":{"path":"packages/trpc/server/envelope-router/sign-envelope-field.ts","line":39},"detail":"Loads the target field and signing state.","workflowIds":["sign-envelope-field"]},
+    {"id":"signing-guards","label":"recipient and envelope signing guards","kind":"middleware","system":"server","source":{"path":"packages/trpc/server/envelope-router/sign-envelope-field.ts","line":89},"detail":"Rejects invalid assistant, completed, or closed signing paths.","workflowIds":["sign-envelope-field"]},
+    {"id":"sign-transaction","label":"prisma.$transaction()","kind":"query","system":"database","source":{"path":"packages/trpc/server/envelope-router/sign-envelope-field.ts","line":207},"detail":"Upserts signature and updates the signed field atomically.","workflowIds":["sign-envelope-field"]},
+    {"id":"signature-table","label":"Signature","kind":"table","system":"database","source":{"path":"packages/trpc/server/envelope-router/sign-envelope-field.ts","line":222},"detail":"Signature persistence model used by the transaction.","workflowIds":["sign-envelope-field"]},
+    {"id":"field-table","label":"Field","kind":"table","system":"database","source":{"path":"packages/trpc/server/envelope-router/sign-envelope-field.ts","line":207},"detail":"Field value and insertion state.","workflowIds":["sign-envelope-field"]},
+    {"id":"signing-test","label":"envelope-v2-field-insertion.spec.ts","kind":"test","system":"tooling","source":{"path":"packages/app-tests/e2e/envelopes/envelope-v2-field-insertion.spec.ts","line":12},"detail":"Exercises signature insertion and persisted field values.","workflowIds":["sign-envelope-field"]},
+    {"id":"public-procedure-gap","label":"Public-procedure token security","kind":"gap","system":"server","source":{"path":"packages/trpc/server/envelope-router/sign-envelope-field.ts","line":15},"detail":"The complete token issuance and entropy chain is outside this workflow trace.","workflowIds":["sign-envelope-field"]},
+
+    {"id":"upload-button","label":"EnvelopeUploadButton.createEnvelope()","kind":"component","system":"client","source":{"path":"apps/remix/app/components/general/envelope/envelope-upload-button.tsx","line":90},"detail":"Submits uploaded document metadata.","workflowIds":["create-envelope"]},
+    {"id":"create-envelope-route","label":"createEnvelopeRoute","kind":"route","system":"server","source":{"path":"packages/trpc/server/envelope-router/create-envelope.ts","line":22},"detail":"Authenticated tRPC envelope creation entry.","workflowIds":["create-envelope"]},
+    {"id":"authenticated-procedure","label":"authenticatedProcedure","kind":"middleware","system":"server","source":{"path":"packages/trpc/server/envelope-router/create-envelope.ts","line":22},"detail":"Requires an authenticated request context.","workflowIds":["create-envelope"]},
+    {"id":"team-query","label":"prisma.team.findFirst()","kind":"query","system":"database","source":{"path":"packages/lib/server-only/envelope/create-envelope.ts","line":152},"detail":"Resolves team and ownership context.","workflowIds":["create-envelope"]},
+    {"id":"create-envelope-core","label":"createEnvelope()","kind":"function","system":"server","source":{"path":"packages/lib/server-only/envelope/create-envelope.ts","line":114},"detail":"Coordinates validation and envelope graph creation.","workflowIds":["create-envelope"]},
+    {"id":"signature-level-guard","label":"signature-level compatibility checks","kind":"middleware","system":"server","source":{"path":"packages/lib/server-only/envelope/create-envelope.ts","line":208},"detail":"Rejects incompatible legacy envelope shapes and signing levels.","workflowIds":["create-envelope"]},
+    {"id":"envelope-transaction","label":"prisma.$transaction()","kind":"query","system":"database","source":{"path":"packages/lib/server-only/envelope/create-envelope.ts","line":355},"detail":"Creates envelope, recipients, metadata, and related records.","workflowIds":["create-envelope"]},
+    {"id":"envelope-table","label":"Envelope graph","kind":"table","system":"database","source":{"path":"packages/lib/server-only/envelope/create-envelope.ts","line":355},"detail":"Envelope and associated recipient/document records.","workflowIds":["create-envelope"]},
+
+    {"id":"trigger-webhook","label":"triggerWebhook()","kind":"function","system":"server","source":{"path":"packages/lib/server-only/webhooks/trigger/trigger-webhook.ts","line":13},"detail":"Finds matching webhooks and queues delivery jobs.","workflowIds":["create-envelope","deliver-webhook","send-signing-reminders"]},
+    {"id":"webhook-query","label":"getAllWebhooksByEventTrigger()","kind":"query","system":"database","source":{"path":"packages/lib/server-only/webhooks/trigger/trigger-webhook.ts","line":14},"detail":"Loads active subscriptions for an event.","workflowIds":["deliver-webhook"]},
+    {"id":"jobs-trigger","label":"jobs.triggerJob()","kind":"event","system":"worker","source":{"path":"packages/lib/server-only/webhooks/trigger/trigger-webhook.ts","line":23},"detail":"Enqueues one internal webhook delivery job per subscription.","workflowIds":["deliver-webhook"]},
+    {"id":"execute-webhook-job","label":"internal.execute-webhook.run()","kind":"function","system":"worker","source":{"path":"packages/lib/jobs/definitions/internal/execute-webhook.handler.ts","line":9},"detail":"Consumes a queued webhook delivery.","workflowIds":["deliver-webhook"]},
+    {"id":"execute-webhook-call","label":"executeWebhookCall()","kind":"function","system":"server","source":{"path":"packages/lib/server-only/webhooks/execute-webhook-call.ts","line":23},"detail":"Builds and sends the signed webhook HTTP request.","workflowIds":["deliver-webhook"]},
+    {"id":"remote-webhook","label":"Subscriber webhook endpoint","kind":"external-service","system":"external","source":{"path":"packages/lib/server-only/webhooks/execute-webhook-call.ts","line":23},"detail":"External HTTP destination configured by a team.","workflowIds":["deliver-webhook"]},
+    {"id":"webhook-call-table","label":"WebhookCall","kind":"table","system":"database","source":{"path":"packages/lib/jobs/definitions/internal/execute-webhook.handler.ts","line":29},"detail":"Persists request outcome and response metadata.","workflowIds":["deliver-webhook"]},
+    {"id":"webhook-test","label":"webhooks-crud.spec.ts","kind":"test","system":"tooling","source":{"path":"packages/app-tests/e2e/webhooks/webhooks-crud.spec.ts","line":1},"detail":"Exercises webhook configuration; delivery depth is limited.","workflowIds":["deliver-webhook"]},
+
+    {"id":"stripe-action","label":"POST /api/stripe/webhook action","kind":"route","system":"server","source":{"path":"apps/remix/app/routes/api+/stripe.webhook.ts","line":5},"detail":"Remix webhook entry point.","workflowIds":["stripe-webhook"]},
+    {"id":"stripe-handler","label":"stripeWebhookHandler()","kind":"function","system":"server","source":{"path":"packages/ee/server-only/stripe/webhook/handler.ts","line":27},"detail":"Reads payload, validates signature, and dispatches event handling.","workflowIds":["stripe-webhook"]},
+    {"id":"stripe-construct-event","label":"stripe.webhooks.constructEvent()","kind":"external-service","system":"external","source":{"path":"packages/ee/server-only/stripe/webhook/handler.ts","line":72},"detail":"Verifies the Stripe signature and parses the event.","workflowIds":["stripe-webhook"]},
+    {"id":"stripe-event-switch","label":"Stripe event dispatch","kind":"branch","system":"server","source":{"path":"packages/ee/server-only/stripe/webhook/handler.ts","line":75},"detail":"Selects supported subscription and checkout event behavior.","workflowIds":["stripe-webhook"]},
+    {"id":"sync-subscription","label":"syncStripeCustomerSubscription()","kind":"function","system":"server","source":{"path":"packages/ee/server-only/stripe/webhook/handler.ts","line":101},"detail":"Reconciles the customer subscription into local state.","workflowIds":["stripe-webhook"]},
+    {"id":"stripe-api","label":"Stripe subscriptions API","kind":"external-service","system":"external","source":{"path":"packages/ee/server-only/stripe/sync-stripe-customer-subscription.ts","line":39},"detail":"Loads current Stripe subscriptions.","workflowIds":["stripe-webhook"]},
+    {"id":"subscription-table","label":"Subscription","kind":"table","system":"database","source":{"path":"packages/ee/server-only/stripe/sync-stripe-customer-subscription.ts","line":39},"detail":"Local subscription and claim state updated by synchronization.","workflowIds":["stripe-webhook"]},
+    {"id":"stripe-test-gap","label":"Direct Stripe webhook test not resolved","kind":"gap","system":"tooling","source":{"path":"apps/remix/app/routes/api+/stripe.webhook.ts","line":5},"detail":"No direct webhook-handler test was found in the representative static pass.","workflowIds":["stripe-webhook"]},
+
+    {"id":"reminder-sweep","label":"send-signing-reminders-sweep.run()","kind":"function","system":"worker","source":{"path":"packages/lib/jobs/definitions/internal/send-signing-reminders-sweep.handler.ts","line":8},"detail":"Scans recipients eligible for a signing reminder.","workflowIds":["send-signing-reminders"]},
+    {"id":"reminder-query","label":"prisma.recipient.findMany()","kind":"query","system":"database","source":{"path":"packages/lib/jobs/definitions/internal/send-signing-reminders-sweep.handler.ts","line":11},"detail":"Finds unsigned recipients whose deadlines have not passed.","workflowIds":["send-signing-reminders"]},
+    {"id":"reminder-trigger","label":"jobs.triggerJob(process-signing-reminder)","kind":"event","system":"worker","source":{"path":"packages/lib/jobs/definitions/internal/send-signing-reminders-sweep.handler.ts","line":40},"detail":"Queues a job for each eligible recipient.","workflowIds":["send-signing-reminders"]},
+    {"id":"reminder-handler","label":"process-signing-reminder.run()","kind":"function","system":"worker","source":{"path":"packages/lib/jobs/definitions/internal/process-signing-reminder.handler.ts","line":32},"detail":"Consumes one recipient reminder job.","workflowIds":["send-signing-reminders"]},
+    {"id":"recipient-update","label":"prisma.recipient.updateMany()","kind":"query","system":"database","source":{"path":"packages/lib/jobs/definitions/internal/process-signing-reminder.handler.ts","line":40},"detail":"Atomically claims/update-gates the reminder.","workflowIds":["send-signing-reminders"]},
+    {"id":"reminder-context-query","label":"prisma.recipient.findFirst()","kind":"query","system":"database","source":{"path":"packages/lib/jobs/definitions/internal/process-signing-reminder.handler.ts","line":64},"detail":"Loads recipient, envelope, team, and email context.","workflowIds":["send-signing-reminders"]},
+    {"id":"signing-email","label":"sendSigningEmail()","kind":"function","system":"server","source":{"path":"packages/lib/jobs/definitions/internal/process-signing-reminder.handler.ts","line":185},"detail":"Builds and sends the recipient reminder.","workflowIds":["send-signing-reminders"]},
+    {"id":"email-transport","label":"Configured email transport","kind":"external-service","system":"external","source":{"path":"packages/lib/jobs/definitions/internal/process-signing-reminder.handler.ts","line":185},"detail":"External email delivery boundary selected by configuration.","workflowIds":["send-signing-reminders"]},
+    {"id":"audit-log-table","label":"DocumentAuditLog","kind":"table","system":"database","source":{"path":"packages/lib/jobs/definitions/internal/process-signing-reminder.handler.ts","line":224},"detail":"Records reminder delivery in the audit log.","workflowIds":["send-signing-reminders"]}
+  ],
+  "edges": [
+    {"id":"e1","from":"signing-provider","to":"sign-mutation","type":"CALLS"},{"id":"e2","from":"sign-mutation","to":"sign-route","type":"SENDS_TO"},{"id":"e3","from":"sign-route","to":"recipient-query","type":"READS"},{"id":"e4","from":"sign-route","to":"field-query","type":"READS"},{"id":"e5","from":"sign-route","to":"signing-guards","type":"AUTHORIZED_BY"},{"id":"e6","from":"sign-route","to":"sign-transaction","type":"CALLS"},{"id":"e7","from":"sign-transaction","to":"signature-table","type":"WRITES"},{"id":"e8","from":"sign-transaction","to":"field-table","type":"WRITES"},{"id":"e9","from":"signing-test","to":"sign-route","type":"TESTS"},
+    {"id":"e10","from":"upload-button","to":"create-envelope-route","type":"SENDS_TO"},{"id":"e11","from":"create-envelope-route","to":"authenticated-procedure","type":"AUTHORIZED_BY"},{"id":"e12","from":"create-envelope-route","to":"create-envelope-core","type":"CALLS"},{"id":"e13","from":"create-envelope-core","to":"team-query","type":"READS"},{"id":"e14","from":"create-envelope-core","to":"signature-level-guard","type":"AUTHORIZED_BY"},{"id":"e15","from":"create-envelope-core","to":"envelope-transaction","type":"CALLS"},{"id":"e16","from":"envelope-transaction","to":"envelope-table","type":"WRITES"},{"id":"e17","from":"create-envelope-core","to":"trigger-webhook","type":"TRIGGERS"},
+    {"id":"e18","from":"trigger-webhook","to":"webhook-query","type":"READS"},{"id":"e19","from":"trigger-webhook","to":"jobs-trigger","type":"TRIGGERS"},{"id":"e20","from":"jobs-trigger","to":"execute-webhook-job","type":"TRIGGERS"},{"id":"e21","from":"execute-webhook-job","to":"execute-webhook-call","type":"CALLS"},{"id":"e22","from":"execute-webhook-call","to":"remote-webhook","type":"SENDS_TO"},{"id":"e23","from":"execute-webhook-job","to":"webhook-call-table","type":"WRITES"},{"id":"e24","from":"webhook-test","to":"trigger-webhook","type":"TESTS"},
+    {"id":"e25","from":"stripe-action","to":"stripe-handler","type":"HANDLES_REQUEST"},{"id":"e26","from":"stripe-handler","to":"stripe-construct-event","type":"AUTHORIZED_BY"},{"id":"e27","from":"stripe-handler","to":"stripe-event-switch","type":"CALLS"},{"id":"e28","from":"stripe-event-switch","to":"sync-subscription","type":"CALLS"},{"id":"e29","from":"sync-subscription","to":"stripe-api","type":"READS"},{"id":"e30","from":"sync-subscription","to":"subscription-table","type":"WRITES"},
+    {"id":"e31","from":"reminder-sweep","to":"reminder-query","type":"READS"},{"id":"e32","from":"reminder-sweep","to":"reminder-trigger","type":"TRIGGERS"},{"id":"e33","from":"reminder-trigger","to":"reminder-handler","type":"TRIGGERS"},{"id":"e34","from":"reminder-handler","to":"recipient-update","type":"WRITES"},{"id":"e35","from":"reminder-handler","to":"reminder-context-query","type":"READS"},{"id":"e36","from":"reminder-handler","to":"signing-email","type":"CALLS"},{"id":"e37","from":"signing-email","to":"email-transport","type":"SENDS_TO"},{"id":"e38","from":"reminder-handler","to":"audit-log-table","type":"WRITES"},{"id":"e39","from":"reminder-handler","to":"trigger-webhook","type":"TRIGGERS"}
+  ],
+  "gaps": [
+    {"id":"public-procedure-gap","label":"Public-procedure token security","reason":"The complete token issuance and entropy chain was not followed in this representative pass.","source":{"path":"packages/trpc/server/envelope-router/sign-envelope-field.ts","line":15},"workflowIds":["sign-envelope-field"]},
+    {"id":"stripe-test-gap","label":"Direct Stripe webhook test not resolved","reason":"No direct webhook handler test was found by the representative static search.","source":{"path":"apps/remix/app/routes/api+/stripe.webhook.ts","line":5},"workflowIds":["stripe-webhook"]}
+  ],
+  "externalContext": []
+}

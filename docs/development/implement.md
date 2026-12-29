@@ -22,6 +22,12 @@ For this update, the user stopped poteto-mode after the initial work. The remain
 
 実装・検証・文書更新を一組にして、検証した単位ごとにコミットする。外部権限や環境が不足する場合は、対象の作業項目に保留理由と解除条件を記録し、独立して検証できる作業を続ける。
 
+## Dagu を使う場合
+
+[開発スキル](../../.agents/skills/dagu-development/SKILL.md) と [公式ループの運用手順](../../.dagu/README.md) を使う。依頼と許可範囲を新しい実行 ID に固定し、依存先と必要な実機確認を明記する。自動検査、独立レビュー、統合候補の SHA と完了記録を照合する。実装担当が提出したり別の開発 DAG を起動したりしない。
+
+`python -m unittest discover -s .dagu -p 'test_*.py'` と `dagu validate .dagu/workflows` で回帰を確認する。実モデル試験には機密のない隔離リポジトリを使う。
+
 ## 実行順
 
 1. 添付仕様を読み、公式の記録形式を比較する。記録の例と不明点を docs/LOG_FORMAT_RESEARCH.md に残す。実ログを持ち出さない。

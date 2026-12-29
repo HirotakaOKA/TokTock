@@ -1,0 +1,1433 @@
+{
+  "repository": {
+    "name": "papermark",
+    "revision": "a100d70e7a6c9529479cc488e6541a2305dbee3a",
+    "generatedAt": "2026-08-27",
+    "sourceRoot": "benchmarks/papermark",
+    "coverage": {
+      "mode": "representative-subset",
+      "mappedWorkflowCount": 5,
+      "entryPoints": {
+        "ui": 0,
+        "api": 285,
+        "worker": 19,
+        "event": 0,
+        "scheduled": 0,
+        "cli": 0,
+        "migration": 0
+      },
+      "testFileCount": 0,
+      "exclusions": [
+        "Representative workflows only; repository-wide symbol inventory is Phase 2."
+      ]
+    }
+  },
+  "workflows": [
+    {
+      "id": "email-sign-in",
+      "label": "Email sign-in",
+      "summary": "Magic-link request through NextAuth",
+      "entryNodeIds": [
+        "login-submit"
+      ],
+      "stages": [
+        {
+          "id": "email-sign-in-1",
+          "label": "Submit",
+          "system": "client",
+          "operationNodeIds": [
+            "login-submit"
+          ],
+          "branchNodeIds": []
+        },
+        {
+          "id": "email-sign-in-2",
+          "label": "Dispatch",
+          "system": "external",
+          "operationNodeIds": [
+            "nextauth-handler"
+          ],
+          "branchNodeIds": []
+        },
+        {
+          "id": "email-sign-in-3",
+          "label": "Authorize",
+          "system": "server",
+          "operationNodeIds": [
+            "signin-policy",
+            "email-provider"
+          ],
+          "branchNodeIds": []
+        },
+        {
+          "id": "email-sign-in-4",
+          "label": "Session",
+          "system": "database",
+          "operationNodeIds": [
+            "prisma-adapter",
+            "jwt-session"
+          ],
+          "branchNodeIds": []
+        },
+        {
+          "id": "email-sign-in-5",
+          "label": "After signup",
+          "system": "external",
+          "operationNodeIds": [
+            "qstash-welcome"
+          ],
+          "branchNodeIds": []
+        }
+      ]
+    },
+    {
+      "id": "document-upload",
+      "label": "Upload document",
+      "summary": "Storage, persistence, and conversion",
+      "entryNodeIds": [
+        "upload-task"
+      ],
+      "stages": [
+        {
+          "id": "document-upload-1",
+          "label": "Validate file",
+          "system": "client",
+          "operationNodeIds": [
+            "upload-task"
+          ],
+          "branchNodeIds": []
+        },
+        {
+          "id": "document-upload-2",
+          "label": "Store bytes",
+          "system": "external",
+          "operationNodeIds": [
+            "multipart-upload",
+            "resumable-upload",
+            "s3-storage"
+          ],
+          "branchNodeIds": []
+        },
+        {
+          "id": "document-upload-3",
+          "label": "Create record",
+          "system": "server",
+          "operationNodeIds": [
+            "create-document",
+            "document-route",
+            "upload-auth",
+            "upload-schema",
+            "team-membership"
+          ],
+          "branchNodeIds": []
+        },
+        {
+          "id": "document-upload-4",
+          "label": "Persist",
+          "system": "database",
+          "operationNodeIds": [
+            "process-document",
+            "document-write"
+          ],
+          "branchNodeIds": []
+        },
+        {
+          "id": "document-upload-5",
+          "label": "Convert",
+          "system": "external",
+          "operationNodeIds": [
+            "trigger-conversion"
+          ],
+          "branchNodeIds": []
+        }
+      ]
+    },
+    {
+      "id": "share-link",
+      "label": "Create share link",
+      "summary": "Access checks and transactional creation",
+      "entryNodeIds": [
+        "link-submit"
+      ],
+      "stages": [
+        {
+          "id": "share-link-1",
+          "label": "Configure",
+          "system": "client",
+          "operationNodeIds": [
+            "link-submit"
+          ],
+          "branchNodeIds": []
+        },
+        {
+          "id": "share-link-2",
+          "label": "Request",
+          "system": "external",
+          "operationNodeIds": [
+            "link-route"
+          ],
+          "branchNodeIds": []
+        },
+        {
+          "id": "share-link-3",
+          "label": "Authorize",
+          "system": "server",
+          "operationNodeIds": [
+            "link-session",
+            "link-membership",
+            "target-access"
+          ],
+          "branchNodeIds": []
+        },
+        {
+          "id": "share-link-4",
+          "label": "Validate",
+          "system": "server",
+          "operationNodeIds": [
+            "link-validation"
+          ],
+          "branchNodeIds": []
+        },
+        {
+          "id": "share-link-5",
+          "label": "Persist",
+          "system": "database",
+          "operationNodeIds": [
+            "link-transaction",
+            "link-table"
+          ],
+          "branchNodeIds": []
+        },
+        {
+          "id": "share-link-6",
+          "label": "Notify",
+          "system": "external",
+          "operationNodeIds": [
+            "link-webhook"
+          ],
+          "branchNodeIds": []
+        }
+      ]
+    },
+    {
+      "id": "open-document",
+      "label": "Open protected document",
+      "summary": "Access, view persistence, and analytics",
+      "entryNodeIds": [
+        "view-submit"
+      ],
+      "stages": [
+        {
+          "id": "open-document-1",
+          "label": "Submit access",
+          "system": "client",
+          "operationNodeIds": [
+            "view-submit"
+          ],
+          "branchNodeIds": []
+        },
+        {
+          "id": "open-document-2",
+          "label": "Resolve link",
+          "system": "server",
+          "operationNodeIds": [
+            "views-route",
+            "link-settings"
+          ],
+          "branchNodeIds": []
+        },
+        {
+          "id": "open-document-3",
+          "label": "Authorize",
+          "system": "server",
+          "operationNodeIds": [
+            "viewer-access"
+          ],
+          "branchNodeIds": []
+        },
+        {
+          "id": "open-document-4",
+          "label": "Record",
+          "system": "database",
+          "operationNodeIds": [
+            "viewer-upsert",
+            "view-create"
+          ],
+          "branchNodeIds": []
+        },
+        {
+          "id": "open-document-5",
+          "label": "Load content",
+          "system": "database",
+          "operationNodeIds": [
+            "page-load",
+            "signed-files"
+          ],
+          "branchNodeIds": []
+        },
+        {
+          "id": "open-document-6",
+          "label": "Fan out",
+          "system": "external",
+          "operationNodeIds": [
+            "background-track",
+            "tinybird",
+            "view-email",
+            "view-webhook"
+          ],
+          "branchNodeIds": []
+        }
+      ]
+    },
+    {
+      "id": "daily-digest",
+      "label": "Send daily dataroom digest",
+      "summary": "Signed cron to queued email",
+      "entryNodeIds": [
+        "digest-route"
+      ],
+      "stages": [
+        {
+          "id": "daily-digest-1",
+          "label": "Cron request",
+          "system": "client",
+          "operationNodeIds": [
+            "digest-route"
+          ],
+          "branchNodeIds": []
+        },
+        {
+          "id": "daily-digest-2",
+          "label": "Verify",
+          "system": "server",
+          "operationNodeIds": [
+            "qstash-verify"
+          ],
+          "branchNodeIds": []
+        },
+        {
+          "id": "daily-digest-3",
+          "label": "Consume queue",
+          "system": "database",
+          "operationNodeIds": [
+            "digest-process",
+            "redis-pop"
+          ],
+          "branchNodeIds": []
+        },
+        {
+          "id": "daily-digest-4",
+          "label": "Resolve recipients",
+          "system": "database",
+          "operationNodeIds": [
+            "digest-prisma"
+          ],
+          "branchNodeIds": []
+        },
+        {
+          "id": "daily-digest-5",
+          "label": "Deliver",
+          "system": "external",
+          "operationNodeIds": [
+            "digest-send",
+            "resend"
+          ],
+          "branchNodeIds": []
+        }
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "id": "login-submit",
+      "label": "signIn(\"email\")",
+      "kind": "function",
+      "system": "client",
+      "source": {
+        "path": "app/(auth)/login/page-client.tsx",
+        "line": 99
+      },
+      "detail": "Submits validated email and routes to verification.",
+      "workflowIds": [
+        "email-sign-in"
+      ]
+    },
+    {
+      "id": "nextauth-handler",
+      "label": "NextAuth handler",
+      "kind": "route",
+      "system": "server",
+      "source": {
+        "path": "pages/api/auth/[...nextauth].ts",
+        "line": 213
+      },
+      "detail": "Builds request-specific options and delegates to NextAuth.",
+      "workflowIds": [
+        "email-sign-in"
+      ]
+    },
+    {
+      "id": "signin-policy",
+      "label": "signIn callback",
+      "kind": "middleware",
+      "system": "server",
+      "source": {
+        "path": "pages/api/auth/[...nextauth].ts",
+        "line": 36
+      },
+      "detail": "Rejects blacklisted email and enforces SSO domains.",
+      "workflowIds": [
+        "email-sign-in"
+      ]
+    },
+    {
+      "id": "email-provider",
+      "label": "EmailProvider.sendVerificationRequest",
+      "kind": "external-service",
+      "system": "external",
+      "source": {
+        "path": "lib/auth/auth-options.ts",
+        "line": 57
+      },
+      "detail": "Sends a verification link through the configured email helper.",
+      "workflowIds": [
+        "email-sign-in"
+      ]
+    },
+    {
+      "id": "prisma-adapter",
+      "label": "PrismaAdapter",
+      "kind": "external-service",
+      "system": "database",
+      "source": {
+        "path": "lib/auth/auth-options.ts",
+        "line": 181
+      },
+      "detail": "NextAuth adapter boundary for users, accounts, and verification tokens.",
+      "workflowIds": [
+        "email-sign-in"
+      ]
+    },
+    {
+      "id": "jwt-session",
+      "label": "jwt + session callbacks",
+      "kind": "function",
+      "system": "server",
+      "source": {
+        "path": "lib/auth/auth-options.ts",
+        "line": 195
+      },
+      "detail": "Copies user data into JWT and session.",
+      "workflowIds": [
+        "email-sign-in"
+      ]
+    },
+    {
+      "id": "qstash-welcome",
+      "label": "qstash.publishJSON",
+      "kind": "external-service",
+      "system": "external",
+      "source": {
+        "path": "lib/auth/auth-options.ts",
+        "line": 249
+      },
+      "detail": "Schedules the welcome-user endpoint after account creation.",
+      "workflowIds": [
+        "email-sign-in"
+      ]
+    },
+    {
+      "id": "upload-task",
+      "label": "uploadTasks",
+      "kind": "function",
+      "system": "client",
+      "source": {
+        "path": "components/upload-zone.tsx",
+        "line": 851
+      },
+      "detail": "Validates page count and chooses upload transport per file.",
+      "workflowIds": [
+        "document-upload"
+      ]
+    },
+    {
+      "id": "multipart-upload",
+      "label": "multipartUpload()",
+      "kind": "function",
+      "system": "client",
+      "source": {
+        "path": "components/upload-zone.tsx",
+        "line": 897
+      },
+      "detail": "Uploads large files using presigned S3 multipart requests.",
+      "workflowIds": [
+        "document-upload"
+      ]
+    },
+    {
+      "id": "resumable-upload",
+      "label": "resumableUpload()",
+      "kind": "function",
+      "system": "client",
+      "source": {
+        "path": "components/upload-zone.tsx",
+        "line": 913
+      },
+      "detail": "Uses TUS for resumable upload of other files.",
+      "workflowIds": [
+        "document-upload"
+      ]
+    },
+    {
+      "id": "s3-storage",
+      "label": "S3 / TUS storage",
+      "kind": "external-service",
+      "system": "external",
+      "source": {
+        "path": "components/upload-zone.tsx",
+        "line": 883
+      },
+      "detail": "Byte-storage boundary; exact provider behavior depends on configuration.",
+      "workflowIds": [
+        "document-upload"
+      ]
+    },
+    {
+      "id": "create-document",
+      "label": "createDocument()",
+      "kind": "function",
+      "system": "client",
+      "source": {
+        "path": "lib/documents/create-document.ts",
+        "line": 15
+      },
+      "detail": "POSTs stored-file metadata to the team documents route.",
+      "workflowIds": [
+        "document-upload"
+      ]
+    },
+    {
+      "id": "document-route",
+      "label": "POST /api/teams/[teamId]/documents",
+      "kind": "route",
+      "system": "server",
+      "source": {
+        "path": "pages/api/teams/[teamId]/documents/index.ts",
+        "line": 370
+      },
+      "detail": "Authenticates, validates, resolves team access, and creates the document.",
+      "workflowIds": [
+        "document-upload"
+      ]
+    },
+    {
+      "id": "upload-auth",
+      "label": "token or session authentication",
+      "kind": "middleware",
+      "system": "server",
+      "source": {
+        "path": "pages/api/teams/[teamId]/documents/index.ts",
+        "line": 370
+      },
+      "detail": "Accepts restricted bearer token or NextAuth session.",
+      "workflowIds": [
+        "document-upload"
+      ]
+    },
+    {
+      "id": "upload-schema",
+      "label": "documentUploadSchema.safeParseAsync",
+      "kind": "function",
+      "system": "server",
+      "source": {
+        "path": "pages/api/teams/[teamId]/documents/index.ts",
+        "line": 405
+      },
+      "detail": "Validates the request body.",
+      "workflowIds": [
+        "document-upload"
+      ]
+    },
+    {
+      "id": "team-membership",
+      "label": "team membership query",
+      "kind": "query",
+      "system": "database",
+      "source": {
+        "path": "pages/api/teams/[teamId]/documents/index.ts",
+        "line": 433
+      },
+      "detail": "Requires the user to belong to the requested team.",
+      "workflowIds": [
+        "document-upload"
+      ]
+    },
+    {
+      "id": "process-document",
+      "label": "processDocument()",
+      "kind": "function",
+      "system": "server",
+      "source": {
+        "path": "lib/api/documents/process-document.ts",
+        "line": 30
+      },
+      "detail": "Classifies the document, persists records, and dispatches conversion.",
+      "workflowIds": [
+        "document-upload"
+      ]
+    },
+    {
+      "id": "document-write",
+      "label": "Document + DocumentVersion",
+      "kind": "table",
+      "system": "database",
+      "source": {
+        "path": "lib/api/documents/process-document.ts",
+        "line": 100
+      },
+      "detail": "Creates the document and initial primary version.",
+      "workflowIds": [
+        "document-upload"
+      ]
+    },
+    {
+      "id": "trigger-conversion",
+      "label": "Trigger.dev conversion task",
+      "kind": "external-service",
+      "system": "external",
+      "source": {
+        "path": "lib/api/documents/process-document.ts",
+        "line": 144
+      },
+      "detail": "Dispatches file-type-specific conversion with idempotency and queue controls.",
+      "workflowIds": [
+        "document-upload"
+      ]
+    },
+    {
+      "id": "link-submit",
+      "label": "handleSubmit()",
+      "kind": "function",
+      "system": "client",
+      "source": {
+        "path": "components/links/link-sheet/index.tsx",
+        "line": 371
+      },
+      "detail": "Validates link form data and submits create/update request.",
+      "workflowIds": [
+        "share-link"
+      ]
+    },
+    {
+      "id": "link-route",
+      "label": "POST /api/links",
+      "kind": "route",
+      "system": "server",
+      "source": {
+        "path": "pages/api/links/index.ts",
+        "line": 62
+      },
+      "detail": "Creates document or dataroom share links.",
+      "workflowIds": [
+        "share-link"
+      ]
+    },
+    {
+      "id": "link-session",
+      "label": "getServerSession",
+      "kind": "middleware",
+      "system": "server",
+      "source": {
+        "path": "pages/api/links/index.ts",
+        "line": 68
+      },
+      "detail": "Requires an authenticated NextAuth session.",
+      "workflowIds": [
+        "share-link"
+      ]
+    },
+    {
+      "id": "link-membership",
+      "label": "UserTeam lookup",
+      "kind": "query",
+      "system": "database",
+      "source": {
+        "path": "pages/api/links/index.ts",
+        "line": 88
+      },
+      "detail": "Resolves team membership and role.",
+      "workflowIds": [
+        "share-link"
+      ]
+    },
+    {
+      "id": "target-access",
+      "label": "dataroom/document entitlement",
+      "kind": "function",
+      "system": "server",
+      "source": {
+        "path": "pages/api/links/index.ts",
+        "line": 103
+      },
+      "detail": "Applies role-scoped target access checks.",
+      "workflowIds": [
+        "share-link"
+      ]
+    },
+    {
+      "id": "link-validation",
+      "label": "target + domain + folder validation",
+      "kind": "function",
+      "system": "server",
+      "source": {
+        "path": "pages/api/links/index.ts",
+        "line": 138
+      },
+      "detail": "Validates target, custom domain, watermark, groups, and upload folders.",
+      "workflowIds": [
+        "share-link"
+      ]
+    },
+    {
+      "id": "link-transaction",
+      "label": "prisma.$transaction",
+      "kind": "query",
+      "system": "database",
+      "source": {
+        "path": "pages/api/links/index.ts",
+        "line": 332
+      },
+      "detail": "Creates the link and related configuration atomically.",
+      "workflowIds": [
+        "share-link"
+      ]
+    },
+    {
+      "id": "link-table",
+      "label": "Link",
+      "kind": "table",
+      "system": "database",
+      "source": {
+        "path": "prisma/schema/link.prisma",
+        "line": 13
+      },
+      "detail": "Stores protection, target, domain, permission, and notification configuration.",
+      "workflowIds": [
+        "share-link"
+      ]
+    },
+    {
+      "id": "link-webhook",
+      "label": "sendLinkCreatedWebhook",
+      "kind": "external-service",
+      "system": "external",
+      "source": {
+        "path": "pages/api/links/index.ts",
+        "line": 482
+      },
+      "detail": "Emits the link-created integration event after persistence.",
+      "workflowIds": [
+        "share-link"
+      ]
+    },
+    {
+      "id": "view-submit",
+      "label": "handleSubmission()",
+      "kind": "function",
+      "system": "client",
+      "source": {
+        "path": "components/view/document-view.tsx",
+        "line": 142
+      },
+      "detail": "Submits link credentials, viewer identity, and document version.",
+      "workflowIds": [
+        "open-document"
+      ]
+    },
+    {
+      "id": "views-route",
+      "label": "POST /api/views",
+      "kind": "route",
+      "system": "server",
+      "source": {
+        "path": "app/api/views/route.ts",
+        "line": 53
+      },
+      "detail": "Evaluates a document-view request.",
+      "workflowIds": [
+        "open-document"
+      ]
+    },
+    {
+      "id": "link-settings",
+      "label": "Link settings query",
+      "kind": "query",
+      "system": "database",
+      "source": {
+        "path": "app/api/views/route.ts",
+        "line": 113
+      },
+      "detail": "Loads protection, expiry, audience, agreement, and team settings.",
+      "workflowIds": [
+        "open-document"
+      ]
+    },
+    {
+      "id": "viewer-access",
+      "label": "viewer access guards",
+      "kind": "middleware",
+      "system": "server",
+      "source": {
+        "path": "app/api/views/route.ts",
+        "line": 200
+      },
+      "detail": "Covers archive, expiry, password, email, agreement, preview, and block rules.",
+      "workflowIds": [
+        "open-document"
+      ]
+    },
+    {
+      "id": "viewer-upsert",
+      "label": "Viewer find/create/update",
+      "kind": "query",
+      "system": "database",
+      "source": {
+        "path": "app/api/views/route.ts",
+        "line": 690
+      },
+      "detail": "Resolves a team-scoped viewer identity.",
+      "workflowIds": [
+        "open-document"
+      ]
+    },
+    {
+      "id": "view-create",
+      "label": "View.create",
+      "kind": "query",
+      "system": "database",
+      "source": {
+        "path": "app/api/views/route.ts",
+        "line": 725
+      },
+      "detail": "Persists a non-preview document view.",
+      "workflowIds": [
+        "open-document"
+      ]
+    },
+    {
+      "id": "page-load",
+      "label": "DocumentPage / DocumentVersion query",
+      "kind": "query",
+      "system": "database",
+      "source": {
+        "path": "app/api/views/route.ts",
+        "line": 766
+      },
+      "detail": "Loads initial pages or the original version.",
+      "workflowIds": [
+        "open-document"
+      ]
+    },
+    {
+      "id": "signed-files",
+      "label": "getFile()",
+      "kind": "external-service",
+      "system": "external",
+      "source": {
+        "path": "app/api/views/route.ts",
+        "line": 808
+      },
+      "detail": "Produces signed access for the initial content window.",
+      "workflowIds": [
+        "open-document"
+      ]
+    },
+    {
+      "id": "background-track",
+      "label": "waitUntil(recordLinkView)",
+      "kind": "event",
+      "system": "server",
+      "source": {
+        "path": "app/api/views/route.ts",
+        "line": 909
+      },
+      "detail": "Runs analytics and notifications after the response path.",
+      "workflowIds": [
+        "open-document"
+      ]
+    },
+    {
+      "id": "tinybird",
+      "label": "recordLinkViewTB",
+      "kind": "external-service",
+      "system": "external",
+      "source": {
+        "path": "lib/tracking/record-link-view.ts",
+        "line": 105
+      },
+      "detail": "Writes view analytics to Tinybird.",
+      "workflowIds": [
+        "open-document"
+      ]
+    },
+    {
+      "id": "view-email",
+      "label": "sendNotification",
+      "kind": "external-service",
+      "system": "external",
+      "source": {
+        "path": "lib/tracking/record-link-view.ts",
+        "line": 109
+      },
+      "detail": "Optionally sends a view notification email.",
+      "workflowIds": [
+        "open-document"
+      ]
+    },
+    {
+      "id": "view-webhook",
+      "label": "sendLinkViewWebhook",
+      "kind": "external-service",
+      "system": "external",
+      "source": {
+        "path": "lib/tracking/record-link-view.ts",
+        "line": 112
+      },
+      "detail": "Emits a link-view webhook when billing state permits.",
+      "workflowIds": [
+        "open-document"
+      ]
+    },
+    {
+      "id": "digest-route",
+      "label": "POST daily digest cron",
+      "kind": "route",
+      "system": "server",
+      "source": {
+        "path": "app/api/cron/dataroom-digest/daily/route.ts",
+        "line": 10
+      },
+      "detail": "Receives the scheduled daily digest request.",
+      "workflowIds": [
+        "daily-digest"
+      ]
+    },
+    {
+      "id": "qstash-verify",
+      "label": "receiver.verify",
+      "kind": "middleware",
+      "system": "external",
+      "source": {
+        "path": "app/api/cron/dataroom-digest/daily/route.ts",
+        "line": 12
+      },
+      "detail": "Verifies Upstash signature when running on Vercel.",
+      "workflowIds": [
+        "daily-digest"
+      ]
+    },
+    {
+      "id": "digest-process",
+      "label": "processDataroomDigest()",
+      "kind": "function",
+      "system": "server",
+      "source": {
+        "path": "lib/emails/process-dataroom-digest.ts",
+        "line": 11
+      },
+      "detail": "Processes queue batches and isolates per-viewer failures.",
+      "workflowIds": [
+        "daily-digest"
+      ]
+    },
+    {
+      "id": "redis-pop",
+      "label": "popDigestQueue",
+      "kind": "query",
+      "system": "external",
+      "source": {
+        "path": "lib/emails/process-dataroom-digest.ts",
+        "line": 12
+      },
+      "detail": "Consumes pending digest batches from Redis.",
+      "workflowIds": [
+        "daily-digest"
+      ]
+    },
+    {
+      "id": "digest-prisma",
+      "label": "processBatch database reads",
+      "kind": "query",
+      "system": "database",
+      "source": {
+        "path": "lib/emails/process-dataroom-digest.ts",
+        "line": 36
+      },
+      "detail": "Loads viewer, dataroom, sender, prior link, and document names.",
+      "workflowIds": [
+        "daily-digest"
+      ]
+    },
+    {
+      "id": "digest-send",
+      "label": "sendDataroomDigestNotification",
+      "kind": "function",
+      "system": "server",
+      "source": {
+        "path": "lib/emails/process-dataroom-digest.ts",
+        "line": 115
+      },
+      "detail": "Builds digest delivery input and unsubscribe URL.",
+      "workflowIds": [
+        "daily-digest"
+      ]
+    },
+    {
+      "id": "resend",
+      "label": "sendEmail / Resend",
+      "kind": "external-service",
+      "system": "external",
+      "source": {
+        "path": "lib/emails/send-dataroom-digest-notification.ts",
+        "line": 30
+      },
+      "detail": "Sends the rendered digest email.",
+      "workflowIds": [
+        "daily-digest"
+      ]
+    },
+    {
+      "id": "user-table",
+      "label": "User + VerificationToken",
+      "kind": "table",
+      "system": "database",
+      "source": {
+        "path": "prisma/schema/schema.prisma",
+        "line": 40
+      },
+      "detail": "NextAuth persistence models used by the adapter.",
+      "workflowIds": []
+    },
+    {
+      "id": "tests-gap",
+      "label": "Automated tests not discovered",
+      "kind": "gap",
+      "system": "tooling",
+      "source": {
+        "path": "package.json",
+        "line": 1
+      },
+      "detail": "No conventional test/spec files or test script were found by the static repository pass.",
+      "workflowIds": []
+    },
+    {
+      "id": "auth-library-gap",
+      "label": "NextAuth adapter internals",
+      "kind": "gap",
+      "system": "external",
+      "source": {
+        "path": "lib/auth/auth-options.ts",
+        "line": 181
+      },
+      "detail": "Writes performed inside the external adapter cannot be resolved from repository source.",
+      "workflowIds": []
+    },
+    {
+      "id": "storage-config-gap",
+      "label": "Storage transport is configuration-dependent",
+      "kind": "gap",
+      "system": "external",
+      "source": {
+        "path": "components/upload-zone.tsx",
+        "line": 883
+      },
+      "detail": "Static source exposes S3 multipart and TUS branches but not the active deployed choice.",
+      "workflowIds": []
+    }
+  ],
+  "edges": [
+    {
+      "id": "edge-1",
+      "from": "login-submit",
+      "to": "nextauth-handler",
+      "type": "SENDS_TO",
+      "detail": ""
+    },
+    {
+      "id": "edge-2",
+      "from": "nextauth-handler",
+      "to": "signin-policy",
+      "type": "AUTHORIZED_BY",
+      "detail": ""
+    },
+    {
+      "id": "edge-3",
+      "from": "nextauth-handler",
+      "to": "email-provider",
+      "type": "CALLS",
+      "detail": ""
+    },
+    {
+      "id": "edge-4",
+      "from": "nextauth-handler",
+      "to": "prisma-adapter",
+      "type": "CALLS",
+      "detail": ""
+    },
+    {
+      "id": "edge-5",
+      "from": "prisma-adapter",
+      "to": "user-table",
+      "type": "WRITES",
+      "detail": ""
+    },
+    {
+      "id": "edge-6",
+      "from": "prisma-adapter",
+      "to": "auth-library-gap",
+      "type": "SENDS_TO",
+      "detail": ""
+    },
+    {
+      "id": "edge-7",
+      "from": "nextauth-handler",
+      "to": "jwt-session",
+      "type": "CALLS",
+      "detail": ""
+    },
+    {
+      "id": "edge-8",
+      "from": "email-provider",
+      "to": "qstash-welcome",
+      "type": "TRIGGERS",
+      "detail": ""
+    },
+    {
+      "id": "edge-9",
+      "from": "upload-task",
+      "to": "multipart-upload",
+      "type": "CALLS",
+      "detail": ""
+    },
+    {
+      "id": "edge-10",
+      "from": "upload-task",
+      "to": "resumable-upload",
+      "type": "CALLS",
+      "detail": ""
+    },
+    {
+      "id": "edge-11",
+      "from": "multipart-upload",
+      "to": "s3-storage",
+      "type": "SENDS_TO",
+      "detail": ""
+    },
+    {
+      "id": "edge-12",
+      "from": "resumable-upload",
+      "to": "s3-storage",
+      "type": "SENDS_TO",
+      "detail": ""
+    },
+    {
+      "id": "edge-13",
+      "from": "upload-task",
+      "to": "storage-config-gap",
+      "type": "SENDS_TO",
+      "detail": ""
+    },
+    {
+      "id": "edge-14",
+      "from": "upload-task",
+      "to": "create-document",
+      "type": "CALLS",
+      "detail": ""
+    },
+    {
+      "id": "edge-15",
+      "from": "create-document",
+      "to": "document-route",
+      "type": "SENDS_TO",
+      "detail": ""
+    },
+    {
+      "id": "edge-16",
+      "from": "document-route",
+      "to": "upload-auth",
+      "type": "AUTHORIZED_BY",
+      "detail": ""
+    },
+    {
+      "id": "edge-17",
+      "from": "document-route",
+      "to": "upload-schema",
+      "type": "CALLS",
+      "detail": ""
+    },
+    {
+      "id": "edge-18",
+      "from": "document-route",
+      "to": "team-membership",
+      "type": "AUTHORIZED_BY",
+      "detail": ""
+    },
+    {
+      "id": "edge-19",
+      "from": "document-route",
+      "to": "process-document",
+      "type": "CALLS",
+      "detail": ""
+    },
+    {
+      "id": "edge-20",
+      "from": "process-document",
+      "to": "document-write",
+      "type": "WRITES",
+      "detail": ""
+    },
+    {
+      "id": "edge-21",
+      "from": "process-document",
+      "to": "trigger-conversion",
+      "type": "TRIGGERS",
+      "detail": ""
+    },
+    {
+      "id": "edge-22",
+      "from": "link-submit",
+      "to": "link-route",
+      "type": "SENDS_TO",
+      "detail": ""
+    },
+    {
+      "id": "edge-23",
+      "from": "link-route",
+      "to": "link-session",
+      "type": "AUTHORIZED_BY",
+      "detail": ""
+    },
+    {
+      "id": "edge-24",
+      "from": "link-route",
+      "to": "link-membership",
+      "type": "AUTHORIZED_BY",
+      "detail": ""
+    },
+    {
+      "id": "edge-25",
+      "from": "link-route",
+      "to": "target-access",
+      "type": "AUTHORIZED_BY",
+      "detail": ""
+    },
+    {
+      "id": "edge-26",
+      "from": "link-route",
+      "to": "link-validation",
+      "type": "CALLS",
+      "detail": ""
+    },
+    {
+      "id": "edge-27",
+      "from": "link-route",
+      "to": "link-transaction",
+      "type": "CALLS",
+      "detail": ""
+    },
+    {
+      "id": "edge-28",
+      "from": "link-transaction",
+      "to": "link-table",
+      "type": "WRITES",
+      "detail": ""
+    },
+    {
+      "id": "edge-29",
+      "from": "link-transaction",
+      "to": "link-webhook",
+      "type": "TRIGGERS",
+      "detail": ""
+    },
+    {
+      "id": "edge-30",
+      "from": "view-submit",
+      "to": "views-route",
+      "type": "SENDS_TO",
+      "detail": ""
+    },
+    {
+      "id": "edge-31",
+      "from": "views-route",
+      "to": "link-settings",
+      "type": "READS",
+      "detail": ""
+    },
+    {
+      "id": "edge-32",
+      "from": "views-route",
+      "to": "viewer-access",
+      "type": "AUTHORIZED_BY",
+      "detail": ""
+    },
+    {
+      "id": "edge-33",
+      "from": "views-route",
+      "to": "viewer-upsert",
+      "type": "CALLS",
+      "detail": ""
+    },
+    {
+      "id": "edge-34",
+      "from": "viewer-upsert",
+      "to": "user-table",
+      "type": "READS",
+      "detail": ""
+    },
+    {
+      "id": "edge-35",
+      "from": "views-route",
+      "to": "view-create",
+      "type": "CALLS",
+      "detail": ""
+    },
+    {
+      "id": "edge-36",
+      "from": "view-create",
+      "to": "link-table",
+      "type": "READS",
+      "detail": ""
+    },
+    {
+      "id": "edge-37",
+      "from": "views-route",
+      "to": "page-load",
+      "type": "CALLS",
+      "detail": ""
+    },
+    {
+      "id": "edge-38",
+      "from": "page-load",
+      "to": "signed-files",
+      "type": "CALLS",
+      "detail": ""
+    },
+    {
+      "id": "edge-39",
+      "from": "views-route",
+      "to": "background-track",
+      "type": "TRIGGERS",
+      "detail": ""
+    },
+    {
+      "id": "edge-40",
+      "from": "background-track",
+      "to": "tinybird",
+      "type": "SENDS_TO",
+      "detail": ""
+    },
+    {
+      "id": "edge-41",
+      "from": "background-track",
+      "to": "view-email",
+      "type": "SENDS_TO",
+      "detail": ""
+    },
+    {
+      "id": "edge-42",
+      "from": "background-track",
+      "to": "view-webhook",
+      "type": "SENDS_TO",
+      "detail": ""
+    },
+    {
+      "id": "edge-43",
+      "from": "digest-route",
+      "to": "qstash-verify",
+      "type": "AUTHORIZED_BY",
+      "detail": ""
+    },
+    {
+      "id": "edge-44",
+      "from": "digest-route",
+      "to": "digest-process",
+      "type": "CALLS",
+      "detail": ""
+    },
+    {
+      "id": "edge-45",
+      "from": "digest-process",
+      "to": "redis-pop",
+      "type": "READS",
+      "detail": ""
+    },
+    {
+      "id": "edge-46",
+      "from": "digest-process",
+      "to": "digest-prisma",
+      "type": "CALLS",
+      "detail": ""
+    },
+    {
+      "id": "edge-47",
+      "from": "digest-prisma",
+      "to": "user-table",
+      "type": "READS",
+      "detail": ""
+    },
+    {
+      "id": "edge-48",
+      "from": "digest-prisma",
+      "to": "link-table",
+      "type": "READS",
+      "detail": ""
+    },
+    {
+      "id": "edge-49",
+      "from": "digest-process",
+      "to": "digest-send",
+      "type": "CALLS",
+      "detail": ""
+    },
+    {
+      "id": "edge-50",
+      "from": "digest-send",
+      "to": "resend",
+      "type": "SENDS_TO",
+      "detail": ""
+    }
+  ],
+  "gaps": [
+    {
+      "id": "tests-gap",
+      "label": "Automated tests not discovered",
+      "reason": "No conventional test/spec files or test script were found by the static repository pass.",
+      "source": {
+        "path": "package.json",
+        "line": 1
+      },
+      "workflowIds": []
+    },
+    {
+      "id": "auth-library-gap",
+      "label": "NextAuth adapter internals",
+      "reason": "Writes performed inside the external adapter cannot be resolved from repository source.",
+      "source": {
+        "path": "lib/auth/auth-options.ts",
+        "line": 181
+      },
+      "workflowIds": []
+    },
+    {
+      "id": "storage-config-gap",
+      "label": "Storage transport is configuration-dependent",
+      "reason": "Static source exposes S3 multipart and TUS branches but not the active deployed choice.",
+      "source": {
+        "path": "components/upload-zone.tsx",
+        "line": 883
+      },
+      "workflowIds": []
+    }
+  ],
+  "externalContext": []
+}
